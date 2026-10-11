@@ -1,0 +1,132 @@
+from typing import Optional, List, Any
+from datetime import datetime
+from pydantic import BaseModel, Field, validator
+
+class MembershipLevelBase(BaseModel):
+    name: str = Field(..., max_length=50)
+    persian_name: str = Field(..., max_length=50)
+    min_points: int = Field(default=0, ge=0)
+    discount_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    perk_description: Optional[str] = None
+    is_active: bool = True
+
+class MembershipLevelCreate(MembershipLevelBase):
+    pass
+
+class MembershipLevelUpdate(BaseModel):
+    name: Optional[str] = None
+    persian_name: Optional[str] = None
+    min_points: Optional[int] = Field(None, ge=0)
+    discount_percent: Optional[float] = Field(None, ge=0.0, le=100.0)
+    perk_description: Optional[str] = None
+    is_active: Optional[bool] = None
+
+class MembershipLevelOut(MembershipLevelBase):
+    id: int
+    created_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+class PointsTransactionOut(BaseModel):
+    id: int
+    customer_id: int
+    points_change: int
+    reason: str
+    session_id: Optional[int] = None
+    order_id: Optional[int] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+class CustomerVisitCreate(BaseModel):
+    arrival_time: Optional[datetime] = None
+    table_id: Optional[int] = None
+    number_of_people: int = Field(default=1, ge=1)
+    notes: Optional[str] = None
+
+class CustomerVisitOut(BaseModel):
+    id: int
+    customer_id: int
+    arrival_time: datetime
+    departure_time: Optional[datetime] = None
+    table_id: Optional[int] = None
+    number_of_people: int
+    notes: Optional[str] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+class CustomerBase(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    phone: Optional[str] = None
+    is_club_member: bool = True
+    notes: Optional[str] = None
+
+    @validator("phone")
+    def validate_phone(cls, v):
+        if v is not None and v != "":
+            cleaned = "".join([c for c in v if c.isdigit() or c == "+"])
+            if len(cleaned) < 10:
+                raise ValueError("شماره تلفن نامعتبر است (حداقل ۱۰ رقم)")
+            return cleaned
+        return v
+
+class CustomerCreate(CustomerBase):
+    membership_level_id: Optional[int] = None
+    points: Optional[int] = Field(default=0, ge=0)
+
+class CustomerUpdate(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    is_club_member: Optional[bool] = None
+    membership_level_id: Optional[int] = None
+    points: Optional[int] = None
+    notes: Optional[str] = None
+
+    @validator("phone")
+    def validate_phone(cls, v):
+        if v is not None and v != "":
+            cleaned = "".join([c for c in v if c.isdigit() or c == "+"])
+            if len(cleaned) < 10:
+                raise ValueError("شماره تلفن نامعتبر است")
+            return cleaned
+        return v
+
+class CustomerOut(BaseModel):
+    id: int
+    name: str = ""
+    phone: Optional[str] = None
+    is_club_member: bool = True
+    notes: Optional[str] = None
+    registration_date: Optional[datetime] = None
+    membership_level_id: Optional[int] = None
+    membership_level: Optional[MembershipLevelOut] = None
+    points: int = 0
+    total_visits: int = 0
+    total_game_hours: float = 0.0
+    total_spending: float = 0.0
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+class CustomerDetailOut(CustomerOut):
+    visits: List[CustomerVisitOut] = []
+    points_transactions: List[PointsTransactionOut] = []
+    recent_sessions: List[Any] = []
+    recent_orders: List[Any] = []
+
+    class Config:
+        from_attributes = True
+
+class CustomerPointsAdjust(BaseModel):
+    points_change: int
+    reason: Optional[str] = None
+
+class UpgradeSubscriptionRequest(BaseModel):
+    level_name: str  # "Gold", "Platinum", "طلایی", "پلاتینیومی"
+    notes: Optional[str] = None

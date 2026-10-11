@@ -1,0 +1,162 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+from app.api.deps import get_db, get_current_user, require_manager_or_admin
+from app.models.user import User
+from app.models.setting import AppSetting
+from app.schemas.setting import SettingsOut, SettingsUpdate
+from app.services.billing_service import (
+    get_game_service_hourly_price,
+    get_billing_interval_minutes,
+    get_points_award_rate,
+    get_boardgame_team_cafe_share_rate,
+    get_boardgame_team_game_share_rate,
+    get_max_billable_hours
+)
+from app.services.audit_service import log_action
+
+router = APIRouter()
+
+def _set_setting_value(db: Session, key: str, val: str, desc: str = ""):
+    row = db.query(AppSetting).filter(AppSetting.key == key).first()
+    if row:
+        row.value = val
+    else:
+        row = AppSetting(key=key, value=val, description=desc)
+        db.add(row)
+
+@router.get("", response_model=SettingsOut)
+def get_settings(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    rate = get_game_service_hourly_price(db)
+    interval = get_billing_interval_minutes(db)
+    pts = get_points_award_rate(db)
+    cafe_share = get_boardgame_team_cafe_share_rate(db)
+    game_share = get_boardgame_team_game_share_rate(db)
+
+    max_hours = get_max_billable_hours(db)
+
+    return SettingsOut(
+        game_service_hourly_price_per_person=rate,
+        billing_interval_minutes=interval,
+        points_award_rate=pts,
+        hourly_rate_per_person=rate,
+        rounding_minutes=interval,
+        boardgame_team_cafe_share_rate=cafe_share,
+        boardgame_team_game_share_rate=game_share,
+        max_billable_hours_per_person=max_hours,
+        max_game_service_hours=max_hours
+    )
+
+@router.put("", response_model=SettingsOut)
+def update_settings(
+    payload: SettingsUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager_or_admin)
+):
+    # Handle price update (accept either key name)
+    new_price = payload.game_service_hourly_price_per_person
+    if new_price is None:
+        new_price = payload.hourly_rate_per_person
+
+    if new_price is not None:
+        old_price = get_game_service_hourly_price(db)
+        _set_setting_value(db, "game_service_hourly_price_per_person", str(new_price), "نرخ ساعتی بازی برای هر نفر")
+        _set_setting_value(db, "hourly_rate_per_person", str(new_price), "نرخ ساعتی بازی برای هر نفر")
+        
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_GAME_PRICE",
+            entity="AppSetting",
+            entity_id="game_service_hourly_price_per_person",
+            details=f"تغییر نرخ ساعتی خدمات بردگیم برای هر نفر از {int(old_price):,} به {int(new_price):,} تومان",
+            user_id=current_user.id
+        )
+
+    # Handle interval update (accept either key name)
+    new_interval = payload.billing_interval_minutes
+    if new_interval is None:
+        new_interval = payload.rounding_minutes
+
+    if new_interval is not None:
+        _set_setting_value(db, "billing_interval_minutes", str(new_interval), "بازه رند کردن زمان بازی (دقیقه به سمت بالا)")
+        _set_setting_value(db, "rounding_minutes", str(new_interval), "بازه رند کردن زمان بازی (دقیقه به سمت بالا)")
+
+    # Handle points award rate
+    if payload.points_award_rate is not None:
+        _set_setting_value(db, "points_award_rate", str(payload.points_award_rate), "درصد تبدیل مبلغ فاکتور به امتیاز باشگاه")
+
+    # Handle boardgame team share rates
+    if payload.boardgame_team_cafe_share_rate is not None:
+        _set_setting_value(db, "boardgame_team_cafe_share_rate", str(payload.boardgame_team_cafe_share_rate), "ضریب سهم تیم بردگیم از فروش کافه")
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="boardgame_team_cafe_share_rate",
+            details=f"تغییر ضریب سهم تیم بردگیم از فروش کافه به {payload.boardgame_team_cafe_share_rate}",
+            user_id=current_user.id
+        )
+
+    if payload.boardgame_team_game_share_rate is not None:
+        _set_setting_value(db, "boardgame_team_game_share_rate", str(payload.boardgame_team_game_share_rate), "ضریب سهم تیم بردگیم از فروش خدمات بازی")
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="boardgame_team_game_share_rate",
+            details=f"تغییر ضریب سهم تیم بردگیم از فروش خدمات بازی به {payload.boardgame_team_game_share_rate}",
+            user_id=current_user.id
+        )
+
+    # Handle max billable hours cap
+    new_max_hours = payload.max_billable_hours_per_person
+    if new_max_hours is None and payload.max_game_service_hours is not None:
+        new_max_hours = payload.max_game_service_hours
+
+    fields_set = getattr(payload, '__fields_set__', set())
+    if 'max_billable_hours_per_person' in fields_set or 'max_game_service_hours' in fields_set or new_max_hours is not None:
+        if new_max_hours is not None and float(new_max_hours) > 0:
+            val_str = str(float(new_max_hours))
+            desc = f"سقف ساعت محاسبه بازی برای هر نفر ({new_max_hours} ساعت)"
+        else:
+            val_str = ""
+            desc = "بدون سقف ساعت بازی"
+        _set_setting_value(db, "max_billable_hours_per_person", val_str, desc)
+        _set_setting_value(db, "max_game_service_hours", val_str, desc)
+        _set_setting_value(db, "max_game_hours_cap", val_str, desc)
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="max_billable_hours_per_person",
+            details=f"تنظیم سقف ساعت محاسبه بازی برای هر نفر به {new_max_hours if (new_max_hours and new_max_hours > 0) else 'نامحدود (بدون سقف)'}",
+            user_id=current_user.id
+        )
+
+    db.commit()
+
+    rate = get_game_service_hourly_price(db)
+    interval = get_billing_interval_minutes(db)
+    pts = get_points_award_rate(db)
+    cafe_share = get_boardgame_team_cafe_share_rate(db)
+    game_share = get_boardgame_team_game_share_rate(db)
+
+    max_hours = get_max_billable_hours(db)
+
+    return SettingsOut(
+        game_service_hourly_price_per_person=rate,
+        billing_interval_minutes=interval,
+        points_award_rate=pts,
+        hourly_rate_per_person=rate,
+        rounding_minutes=interval,
+        boardgame_team_cafe_share_rate=cafe_share,
+        boardgame_team_game_share_rate=game_share,
+        max_billable_hours_per_person=max_hours,
+        max_game_service_hours=max_hours
+    )

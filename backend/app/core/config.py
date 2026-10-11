@@ -1,0 +1,44 @@
+import os
+from typing import List
+
+try:
+    from pydantic_settings import BaseSettings
+except ImportError:
+    try:
+        from pydantic.v1 import BaseSettings
+    except ImportError:
+        from pydantic import BaseSettings
+
+class Settings(BaseSettings):
+    PROJECT_NAME: str = "سامانه مدیریت کافه بردگیم (Boardgame Café System)"
+    VERSION: str = "1.0.0"
+    API_V1_STR: str = "/api/v1"
+    
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "boardgame_cafe_super_secret_jwt_key_2026_change_in_production")
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
+    
+    # Database - explicitly use postgresql+psycopg2 driver
+    DATABASE_URL: str = os.getenv(
+        "DATABASE_URL", 
+        "postgresql+psycopg2://postgres:postgres@localhost:5432/boardgame_cafe"
+    )
+    
+    # CORS
+    BACKEND_CORS_ORIGINS: List[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ]
+
+    # Business Defaults
+    DEFAULT_HOURLY_RATE_PER_PERSON: float = 80000.0  # Tomans per hour per player
+    POINTS_AWARD_RATE: float = 0.01  # 1% of total spend converted to points
+
+    class Config:
+        case_sensitive = True
+        env_file = ".env"
+        extra = "allow"
+
+settings = Settings()

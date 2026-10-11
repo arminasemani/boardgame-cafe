@@ -1,0 +1,1608 @@
+from app.models.game_service import GameServiceItem, SessionGameService
+import math
+from datetime import datetime, timezone
+from typing import Optional, Tuple, Dict, Any, List
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.models.table import CafeTable
+from app.models.boardgame import Boardgame
+from app.models.session import GameSession, GameSessionSegment, SessionParticipant, Checkout
+from app.models.order import Order, OrderItem
+from app.models.customer import Customer, CustomerVisit, CustomerPointsTransaction
+from app.models.invoice import Invoice, InvoiceItem, Payment
+from app.services.billing_service import (
+    get_game_service_hourly_price,
+    get_billing_interval_minutes,
+    get_points_award_rate,
+    calculate_billable_minutes,
+    calculate_participant_cost,
+    get_max_billable_hours,
+    format_duration_persian,
+    distribute_loyalty_points,
+    recalculate_customer_stats
+)
+from app.services.customer_service import award_customer_points, recalculate_customer_membership
+from app.services.audit_service import log_action
+
+
+def to_utc_naive(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if getattr(dt, "tzinfo", None) is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+def get_current_hourly_rate(db: Session) -> float:
+    return get_game_service_hourly_price(db)
+
+def get_rounding_minutes(db: Session) -> int:
+    return get_billing_interval_minutes(db)
+
+def calculate_billed_duration(duration_minutes: float, rounding_step: int = 30) -> Tuple[float, float]:
+    billable_min = calculate_billable_minutes(duration_minutes, rounding_step)
+    return billable_min, billable_min / 60.0
+
+def start_game_session(
+    db: Session,
+    table_id: int,
+    boardgame_id: int,
+    number_of_players: int,
+    customer_id: Optional[int] = None,
+    customer_ids: Optional[List[int]] = None,
+    staff_user_id: Optional[int] = None,
+    notes: Optional[str] = None
+) -> GameSession:
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+    
+    if table.status in ["Occupied", "Out of service"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"امکان شروع بازی روی میز {table.table_number} وجود ندارد (وضعیت فعلی: {table.status})"
+        )
+    
+    boardgame = db.query(Boardgame).filter(Boardgame.id == boardgame_id).first()
+    if not boardgame:
+        raise HTTPException(status_code=404, detail="بردگیم مورد نظر یافت نشد")
+    
+    # Check physical copies availability
+    active_playing_count = db.query(GameSessionSegment).join(GameSession).filter(
+        GameSessionSegment.boardgame_id == boardgame_id,
+        GameSessionSegment.end_time.is_(None),
+        GameSession.status == "active"
+    ).count()
+    total_copies = getattr(boardgame, 'total_copies', 1) or 1
+    if active_playing_count >= total_copies:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"تمام {total_copies} نسخه فیزیکی بردگیم '{boardgame.persian_name}' در حال حاضر روی میزهای دیگر در حال استفاده است."
+        )
+
+    now = datetime.utcnow()
+    table_rate = getattr(table, 'custom_hourly_rate', None)
+    current_hourly_rate = float(table_rate) if (table_rate is not None and table_rate > 0) else get_game_service_hourly_price(db)
+
+    all_c_ids: List[int] = []
+    if customer_id:
+        all_c_ids.append(customer_id)
+    if customer_ids:
+        for cid in customer_ids:
+            if cid and cid not in all_c_ids:
+                all_c_ids.append(cid)
+
+    primary_customer_id = all_c_ids[0] if all_c_ids else None
+    total_slots = max(number_of_players, len(all_c_ids))
+
+    session = GameSession(
+        table_id=table_id,
+        boardgame_id=boardgame_id,
+        customer_id=primary_customer_id,
+        staff_user_id=staff_user_id,
+        number_of_players=total_slots,
+        start_time=now,
+        status="active",
+        notes=notes
+    )
+    db.add(session)
+    db.flush()
+
+    segment = GameSessionSegment(
+        session_id=session.id,
+        boardgame_id=boardgame_id,
+        start_time=now,
+        end_time=None,
+        created_by_id=staff_user_id,
+        notes=f"شروع بازی با {boardgame.persian_name}"
+    )
+    db.add(segment)
+
+    # Transfer existing unpaid cafe orders on this table into the new session as shared orders
+    existing_unpaid_orders = db.query(Order).filter(
+        Order.table_id == table_id,
+        Order.session_id.is_(None),
+        Order.status != "cancelled",
+        Order.payment_status.in_(["unpaid", "pending", "partial"])
+    ).all()
+    for o in existing_unpaid_orders:
+        o.session_id = session.id
+        for it in o.items:
+            if not it.participant_id:
+                it.is_shared = True
+
+    for i in range(total_slots):
+        c_id = all_c_ids[i] if i < len(all_c_ids) else None
+        c_obj = db.query(Customer).filter(Customer.id == c_id).first() if c_id else None
+        p_name = c_obj.name if c_obj else f"بازیکن {i+1}"
+        p_phone = c_obj.phone if c_obj else None
+        
+        participant = SessionParticipant(
+            session_id=session.id,
+            customer_id=c_id,
+            name=p_name,
+            phone=p_phone,
+            join_time=now,
+            leave_time=None,
+            status="active",
+            applied_hourly_rate=current_hourly_rate
+        )
+        db.add(participant)
+        
+        if c_obj:
+            visit = CustomerVisit(
+                customer_id=c_obj.id,
+                arrival_time=now,
+                table_id=table_id,
+                number_of_people=total_slots,
+                notes=f"بازی: {boardgame.persian_name}"
+            )
+            db.add(visit)
+
+    # No initial dummy 0-amount invoice is created on session start; invoice is created upon checkout/settlement
+
+    table.status = "Occupied"
+    table.current_session_id = session.id
+    boardgame.status = "In Use"
+    
+    db.commit()
+    db.refresh(session)
+
+    staff_username = "پرسنل"
+    if staff_user_id:
+        from app.models.user import User
+        u = db.query(User).filter(User.id == staff_user_id).first()
+        if u:
+            staff_username = u.username
+
+    log_action(
+        db,
+        username=staff_username,
+        action="START_SESSION",
+        entity="GameSession",
+        entity_id=str(session.id),
+        details=f"شروع بازی {boardgame.persian_name} روی میز {table.table_number} برای {total_slots} نفر",
+        user_id=staff_user_id
+    )
+
+    return session
+
+def change_boardgame_during_session(
+    db: Session,
+    session_id: int,
+    new_boardgame_id: int,
+    staff_user_id: Optional[int] = None,
+    notes: Optional[str] = None,
+    mode: str = "replace"
+) -> GameSession:
+    if mode == "add":
+        add_boardgame_to_session(db, session_id, new_boardgame_id, staff_user_id, notes)
+        return db.query(GameSession).filter(GameSession.id == session_id).first()
+    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
+    if session.status != "active":
+        raise HTTPException(status_code=400, detail="این نشست بازی دیگر فعال نیست")
+
+    if session.boardgame_id == new_boardgame_id:
+        raise HTTPException(status_code=400, detail="بردگیم انتخابی همان بازی در حال اجرای فعلی است")
+
+    new_boardgame = db.query(Boardgame).filter(Boardgame.id == new_boardgame_id).first()
+    if not new_boardgame:
+        raise HTTPException(status_code=404, detail="بردگیم جدید یافت نشد")
+        
+    # Check physical copies availability for new game
+    active_playing_count = db.query(GameSessionSegment).join(GameSession).filter(
+        GameSessionSegment.boardgame_id == new_boardgame_id,
+        GameSessionSegment.end_time.is_(None),
+        GameSession.status == "active",
+        GameSession.id != session_id
+    ).count()
+    total_copies = getattr(new_boardgame, 'total_copies', 1) or 1
+    if active_playing_count >= total_copies:
+        raise HTTPException(
+            status_code=400,
+            detail=f"تمام {total_copies} نسخه فیزیکی بردگیم '{new_boardgame.persian_name}' در حال حاضر روی میزهای دیگر در حال استفاده است."
+        )
+
+    now = datetime.utcnow()
+
+    # Close active segment
+    active_segment = db.query(GameSessionSegment).filter(
+        GameSessionSegment.session_id == session.id,
+        GameSessionSegment.end_time.is_(None)
+    ).order_by(GameSessionSegment.start_time.desc()).first()
+
+    old_game_name = "بازی قبلی"
+    if active_segment:
+        active_segment.end_time = now
+        old_bg = db.query(Boardgame).filter(Boardgame.id == active_segment.boardgame_id).first()
+        if old_bg:
+            old_bg.status = "Available"
+            seg_minutes = max(0.0, (to_utc_naive(now) - to_utc_naive(active_segment.start_time)).total_seconds() / 60.0)
+            old_bg.times_played += 1
+            old_bg.total_play_minutes += seg_minutes
+            old_game_name = old_bg.persian_name
+
+    prev_boardgame = session.boardgame
+    if prev_boardgame and prev_boardgame.status == "In Use":
+        prev_boardgame.status = "Available"
+
+    new_boardgame.status = "In Use"
+    session.boardgame_id = new_boardgame.id
+
+    new_segment = GameSessionSegment(
+        session_id=session.id,
+        boardgame_id=new_boardgame.id,
+        start_time=now,
+        end_time=None,
+        created_by_id=staff_user_id,
+        notes=notes or f"تغییر بازی از {old_game_name} به {new_boardgame.persian_name}"
+    )
+    db.add(new_segment)
+
+    db.commit()
+    db.refresh(session)
+
+    staff_username = "سیستم"
+    if staff_user_id:
+        from app.models.user import User
+        u = db.query(User).filter(User.id == staff_user_id).first()
+        if u:
+            staff_username = u.username
+
+    log_action(
+        db,
+        username=staff_username,
+        action="CHANGE_GAME",
+        entity="GameSession",
+        entity_id=str(session.id),
+        details=f"تغییر بازی میز {session.table.table_number if session.table else ''} از {old_game_name} به {new_boardgame.persian_name}",
+        user_id=staff_user_id
+    )
+
+    return session
+
+def add_boardgame_to_session(
+    db: Session,
+    session_id: int,
+    boardgame_id: int,
+    staff_user_id: Optional[int] = None,
+    notes: Optional[str] = None
+) -> GameSessionSegment:
+    """
+    Adds an additional simultaneous boardgame to an active table session (e.g. 2 players playing Chess, 2 players playing Backgammon).
+    """
+    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
+    if session.status != "active":
+        raise HTTPException(status_code=400, detail="این نشست بازی دیگر فعال نیست")
+
+    # Check if this boardgame is already actively on this table
+    existing_active = db.query(GameSessionSegment).filter(
+        GameSessionSegment.session_id == session.id,
+        GameSessionSegment.boardgame_id == boardgame_id,
+        GameSessionSegment.end_time.is_(None)
+    ).first()
+    if existing_active:
+        raise HTTPException(status_code=400, detail="این بردگیم هم‌اکنون به صورت فعال روی این میز قرار دارد")
+
+    new_boardgame = db.query(Boardgame).filter(Boardgame.id == boardgame_id).first()
+    if not new_boardgame:
+        raise HTTPException(status_code=404, detail="بردگیم مورد نظر یافت نشد")
+
+    # Check physical copy availability across all active sessions
+    active_playing_count = db.query(GameSessionSegment).join(GameSession).filter(
+        GameSessionSegment.boardgame_id == boardgame_id,
+        GameSessionSegment.end_time.is_(None),
+        GameSession.status == "active"
+    ).count()
+    total_copies = getattr(new_boardgame, 'total_copies', 1) or 1
+    if active_playing_count >= total_copies:
+        raise HTTPException(
+            status_code=400,
+            detail=f"تمام {total_copies} نسخه فیزیکی بردگیم '{new_boardgame.persian_name}' در حال حاضر روی میزهای دیگر در حال استفاده است."
+        )
+
+    now = datetime.utcnow()
+    new_boardgame.status = "In Use"
+
+    new_segment = GameSessionSegment(
+        session_id=session.id,
+        boardgame_id=new_boardgame.id,
+        start_time=now,
+        end_time=None,
+        created_by_id=staff_user_id,
+        notes=notes or f"افزودن بازی همزمان '{new_boardgame.persian_name}' به میز"
+    )
+    db.add(new_segment)
+    db.commit()
+    db.refresh(new_segment)
+    db.refresh(session)
+
+    staff_username = "سیستم"
+    if staff_user_id:
+        from app.models.user import User
+        u = db.query(User).filter(User.id == staff_user_id).first()
+        if u:
+            staff_username = u.username
+
+    log_action(
+        db,
+        username=staff_username,
+        action="ADD_BOARDGAME_TO_SESSION",
+        entity="GameSessionSegment",
+        entity_id=str(new_segment.id),
+        details=f"افزودن بردگیم همزمان '{new_boardgame.persian_name}' به میز {session.table.table_number if session.table else ''}",
+        user_id=staff_user_id
+    )
+
+    return new_segment
+
+def stop_session_segment(
+    db: Session,
+    session_id: int,
+    segment_id: int,
+    staff_user_id: Optional[int] = None
+) -> GameSessionSegment:
+    """
+    Stops a specific active boardgame segment on the table without closing the entire session or other active games.
+    """
+    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
+
+    seg = db.query(GameSessionSegment).filter(
+        GameSessionSegment.id == segment_id,
+        GameSessionSegment.session_id == session_id
+    ).first()
+    if not seg:
+        raise HTTPException(status_code=404, detail="سگمنت بازی یافت نشد")
+    if seg.end_time is not None:
+        raise HTTPException(status_code=400, detail="این بازی قبلاً متوقف شده است")
+
+    now = datetime.utcnow()
+    seg.end_time = now
+
+    bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
+    if bg:
+        # Check if any OTHER active segment in this session or other active sessions still uses this bg
+        other_active = db.query(GameSessionSegment).join(GameSession).filter(
+            GameSessionSegment.boardgame_id == bg.id,
+            GameSessionSegment.end_time.is_(None),
+            GameSession.status == "active",
+            GameSessionSegment.id != seg.id
+        ).count()
+        if other_active == 0:
+            bg.status = "Available"
+        seg_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(seg.start_time)).total_seconds() / 60.0)
+        bg.times_played += 1
+        bg.total_play_minutes += seg_dur
+
+    db.commit()
+    db.refresh(seg)
+
+    staff_username = "سیستم"
+    if staff_user_id:
+        from app.models.user import User
+        u = db.query(User).filter(User.id == staff_user_id).first()
+        if u:
+            staff_username = u.username
+
+    log_action(
+        db,
+        username=staff_username,
+        action="STOP_BOARDGAME_SEGMENT",
+        entity="GameSessionSegment",
+        entity_id=str(seg.id),
+        details=f"پایان بازی '{bg.persian_name if bg else ''}' روی میز {session.table.table_number if session.table else ''}",
+        user_id=staff_user_id
+    )
+
+    return seg
+
+def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
+    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
+    
+    now = datetime.utcnow()
+    interval_minutes = get_billing_interval_minutes(db)
+    current_hourly_rate = get_game_service_hourly_price(db)
+    max_hours = get_max_billable_hours(db)
+    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+    max_hours = get_max_billable_hours(db)
+    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+
+    total_game_fee = 0.0
+    payable_game_fee = 0.0
+    participants_summary = []
+    registered_customer_ids: List[int] = []
+
+    for p in session.participants:
+        indiv_inv = db.query(Invoice).filter(
+            Invoice.session_id == session.id,
+            Invoice.participant_id == p.id,
+            Invoice.is_deleted == False,
+            Invoice.status.in_(["PAID", "paid"])
+        ).first()
+        is_already_settled = (indiv_inv is not None)
+
+        if p.status == "paused" or is_already_settled or (p.leave_time is not None and p.status != "active"):
+            act_dur = float(p.actual_minutes or 0.0)
+        else:
+            running_min = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
+            act_dur = float(p.actual_minutes or 0.0) + running_min
+        rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate > 0) else table_effective_rate
+        b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, max_hours=max_hours)
+
+        charge = p.total_charge if (is_already_settled and p.total_charge > 0) else cost
+
+        total_game_fee += charge
+        if not is_already_settled:
+            payable_game_fee += charge
+            if p.customer_id:
+                registered_customer_ids.append(p.customer_id)
+
+        p_disc_pct = 0.0
+        p_disc_name = None
+        if p.customer and p.is_club_member and p.customer.membership_level and p.customer.membership_level.discount_percent > 0:
+            p_disc_pct = float(p.customer.membership_level.discount_percent)
+            p_disc_name = p.customer.membership_level.persian_name
+        p_disc_amt = round((charge * p_disc_pct) / 100.0, 2)
+
+        participants_summary.append({
+            "id": p.id,
+            "name": p.name,
+            "phone": p.phone,
+            "customer_id": p.customer_id,
+            "is_club_member": p.is_club_member,
+            "membership_level_name": p_disc_name,
+            "discount_percent": p_disc_pct,
+            "discount_amount": p_disc_amt,
+            "join_time": p.join_time,
+            "leave_time": p.leave_time,
+            "status": p.status,
+            "is_active": p.leave_time is None and p.status == "active",
+            "is_settled": is_already_settled,
+            "actual_minutes": round(act_dur, 1),
+            "billable_minutes": b_min,
+            "billable_hours": round(b_hrs, 2),
+            "applied_hourly_rate": rate,
+            "total_charge": charge,
+            "points_earned": p.points_earned,
+            "formatted_duration": f"{int(act_dur)} دقیقه (رند به {int(b_min)} دقیقه)"
+        })
+
+    # Orders fee: only sum UNPAID order items
+    orders = db.query(Order).filter(
+        (Order.session_id == session.id) | 
+        ((Order.table_id == session.table_id) & (Order.payment_status == "unpaid"))
+    ).all()
+    
+    orders_summary = []
+    payable_orders_fee = 0.0
+    for order in orders:
+        for item in order.items:
+            if not getattr(item, 'is_paid', False) and order.payment_status == "unpaid":
+                payable_orders_fee += item.total_price
+            orders_summary.append({
+                "id": item.id,
+                "order_id": order.id,
+                "product_name": item.product.persian_name if item.product else "آیتم",
+                "quantity": item.quantity,
+                "unit_price": item.unit_price,
+                "total_price": item.total_price,
+                "participant_id": item.participant_id,
+                "is_shared": getattr(item, 'is_shared', False),
+                "is_paid": getattr(item, 'is_paid', False)
+            })
+
+    # Include unpaid session game services (Mafia admission, events, etc.)
+    unpaid_game_services = db.query(SessionGameService).filter(
+        SessionGameService.session_id == session.id,
+        SessionGameService.is_paid == False
+    ).all()
+    game_services_fee = sum(float(gs.total_price) for gs in unpaid_game_services)
+    
+    game_services_summary = []
+    for gs in unpaid_game_services:
+        game_services_summary.append({
+            "id": gs.id,
+            "game_service_id": gs.game_service_id,
+            "name": gs.service_item.name if gs.service_item else "خدمت بازی",
+            "category": gs.service_item.category if gs.service_item else "رویداد و ایونت",
+            "participant_id": gs.participant_id,
+            "participant_name": gs.participant.name if gs.participant else None,
+            "quantity": gs.quantity,
+            "unit_price": gs.unit_price,
+            "total_price": gs.total_price,
+            "is_paid": gs.is_paid,
+            "notes": gs.notes
+        })
+
+    hourly_game_fee = payable_game_fee
+    total_payable_game_fee = hourly_game_fee + game_services_fee
+    subtotal = total_payable_game_fee + payable_orders_fee
+
+    # Requirement 2: Calculate membership discount strictly per player on their OWN boardgame fee
+    total_membership_discount = 0.0
+    best_discount_percent = 0.0
+    attached_customers = []
+    for p in session.participants:
+        indiv_inv = db.query(Invoice).filter(
+            Invoice.session_id == session.id,
+            Invoice.participant_id == p.id,
+            Invoice.is_deleted == False,
+            Invoice.status.in_(["PAID", "paid"])
+        ).first()
+        if not indiv_inv:
+            if p.customer:
+                c = p.customer
+                if c.is_club_member:
+                    attached_customers.append(c)
+                    if c.membership_level and c.membership_level.discount_percent > 0:
+                        p_fee = float(p.total_charge or 0.0)
+                        disc_pct = float(c.membership_level.discount_percent)
+                        if disc_pct > best_discount_percent:
+                            best_discount_percent = disc_pct
+                        p_disc = round((p_fee * disc_pct) / 100.0, 2)
+                        total_membership_discount += p_disc
+
+    discount_amount = total_membership_discount
+    final_amount = max(0.0, subtotal - discount_amount)
+
+    award_rate = get_points_award_rate(db)
+    points_to_earn = int(final_amount * award_rate / 100) if attached_customers else 0
+    
+    customer_points_map = distribute_loyalty_points(points_to_earn, [c.id for c in attached_customers], db=db)
+    points_per_customer = points_to_earn // len(customer_points_map) if customer_points_map else 0
+
+    session_start = session.start_time
+    session_end = now
+    total_session_minutes = max(0.0, (to_utc_naive(session_end) - to_utc_naive(session_start)).total_seconds() / 60.0)
+
+    # Segments history
+    segments_summary = []
+    for seg in session.segments:
+        s_end = seg.end_time or now
+        s_dur = max(0.0, (to_utc_naive(s_end) - to_utc_naive(seg.start_time)).total_seconds() / 60.0)
+        segments_summary.append({
+            "id": seg.id,
+            "boardgame_name": seg.boardgame.persian_name if seg.boardgame else "",
+            "start_time": seg.start_time,
+            "end_time": seg.end_time,
+            "duration_minutes": round(s_dur, 1),
+            "formatted_duration": format_duration_persian(s_dur)
+        })
+
+    return {
+        "session_id": session.id,
+        "table_id": session.table_id,
+        "table_number": session.table.table_number if session.table else 0,
+        "boardgame_name": session.boardgame.persian_name if session.boardgame else "",
+        "number_of_players": len(participants_summary),
+        "start_time": session_start,
+        "end_time": session_end,
+        "duration_minutes": round(total_session_minutes, 1),
+        "formatted_duration": format_duration_persian(total_session_minutes),
+        "game_hourly_rate": current_hourly_rate,
+        "hourly_game_fee": hourly_game_fee,
+        "game_services_fee": game_services_fee,
+        "game_services_items": game_services_summary,
+        "game_fee": total_payable_game_fee,
+        "total_historical_game_fee": total_game_fee + game_services_fee,
+        "orders_fee": payable_orders_fee,
+        "subtotal": subtotal,
+        "membership_discount_percent": best_discount_percent,
+        "discount_amount": discount_amount,
+        "final_amount": final_amount,
+        "points_to_earn": points_to_earn,
+        "points_per_customer": points_per_customer,
+        "orders_items": orders_summary,
+        "customers": [
+            {
+                "id": c.id,
+                "name": c.name,
+                "phone": c.phone or "",
+                "is_club_member": c.is_club_member,
+                "level": c.membership_level.persian_name if c.membership_level else "عادی",
+                "discount": c.membership_level.discount_percent if c.membership_level else 0
+            }
+            for c in attached_customers
+        ],
+        "participants": participants_summary,
+        "game_segments": segments_summary
+    }
+
+def settle_individual_participant(
+    db: Session,
+    session_id: int,
+    participant_id: int,
+    payment_method: str = "card",
+    custom_fee: Optional[float] = None,
+    leave_time: Optional[datetime] = None,
+    notes: Optional[str] = None,
+    staff_user_id: Optional[int] = None,
+    include_orders: bool = True,
+    order_item_ids: Optional[List[int]] = None,
+    include_game_services: bool = True,
+    game_service_ids: Optional[List[int]] = None
+) -> Dict[str, Any]:
+    """
+    Partial / Individual checkout for a single participant:
+    - Billed for their own game service duration (rounded to 30 min)
+    - Billed for any café orders specifically allocated to them
+    - Generates an individual PAID invoice
+    - Marks participant completed and leaves
+    - Table session remains ACTIVE if other active players exist
+    - If last active participant checks out, closes entire session!
+    """
+    participant = db.query(SessionParticipant).filter(
+        SessionParticipant.id == participant_id,
+        SessionParticipant.session_id == session_id
+    ).first()
+    if not participant:
+        raise HTTPException(status_code=404, detail="شرکت‌کننده یافت نشد")
+    if participant.status == "completed":
+        raise HTTPException(status_code=400, detail="این بازیکن قبلاً تسویه شده است")
+
+    now = leave_time or datetime.utcnow()
+    participant.leave_time = now
+    participant.status = "completed"
+
+    interval_minutes = get_billing_interval_minutes(db)
+    max_hours = get_max_billable_hours(db)
+    dur_min = max(0.0, (to_utc_naive(now) - to_utc_naive(participant.join_time)).total_seconds() / 60.0)
+    tbl_rate = getattr(participant.session.table, 'custom_hourly_rate', None) if (participant.session and participant.session.table) else None
+    eff_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else get_game_service_hourly_price(db)
+    rate = participant.applied_hourly_rate if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate > 0) else eff_rate
+    
+    b_min, b_hrs, cost = calculate_participant_cost(dur_min, rate, interval_minutes, max_hours=max_hours)
+    game_fee = float(custom_fee) if custom_fee is not None else cost
+
+    participant.actual_minutes = round(dur_min, 1)
+    participant.billable_minutes = b_min
+    participant.total_charge = game_fee
+    participant.notes = notes
+
+    # Check for dedicated order items allocated to this participant
+    allocated_orders_fee = 0.0
+    allocated_items = []
+    if include_orders:
+        allocated_items_query = db.query(OrderItem).join(Order, OrderItem.order_id == Order.id).filter(
+            OrderItem.participant_id == participant.id,
+            OrderItem.is_paid == False,
+            Order.status != "cancelled"
+        )
+        if order_item_ids:
+            allocated_items_query = allocated_items_query.filter(OrderItem.id.in_(order_item_ids))
+        allocated_items = allocated_items_query.all()
+        for it in allocated_items:
+            allocated_orders_fee += it.total_price
+            it.is_paid = True
+
+        orders_affected = set(it.order for it in allocated_items if it.order)
+        for ord_obj in orders_affected:
+            if all(getattr(item, 'is_paid', False) for item in ord_obj.items):
+                ord_obj.payment_status = "paid"
+            elif any(getattr(item, 'is_paid', False) for item in ord_obj.items):
+                ord_obj.payment_status = "partial"
+
+    # Check for dedicated session game services (Mafia, events) allocated to this participant
+    allocated_services_fee = 0.0
+    services_billed = []
+    if include_game_services:
+        services_query = db.query(SessionGameService).filter(
+            SessionGameService.session_id == session_id,
+            SessionGameService.is_paid == False
+        )
+        if game_service_ids:
+            services_query = services_query.filter(SessionGameService.id.in_(game_service_ids))
+        else:
+            services_query = services_query.filter(SessionGameService.participant_id == participant.id)
+        services_billed = services_query.all()
+        for gs in services_billed:
+            allocated_services_fee += float(gs.total_price)
+            gs.is_paid = True
+
+    total_game_fee = game_fee + allocated_services_fee
+    total_subtotal = total_game_fee + allocated_orders_fee
+
+    # Loyalty points & Membership discount: ONLY on game fee for Club Members!
+    is_member = participant.is_club_member
+    disc_amount = 0.0
+    if is_member and participant.customer and participant.customer.membership_level:
+        disc_pct = participant.customer.membership_level.discount_percent
+        disc_amount = round((game_fee * disc_pct) / 100.0, 2)
+
+    final_amount = max(0.0, total_subtotal - disc_amount)
+    pts = 0
+    if is_member and participant.customer_id:
+        award_rate = get_points_award_rate(db)
+        pts = int(final_amount * award_rate / 100)
+        participant.points_earned = pts
+        
+        c = participant.customer
+        if c and pts > 0:
+            award_customer_points(
+                db=db,
+                customer=c,
+                points_change=pts,
+                reason=f"تسویه اختصاصی روی میز {participant.session.table.table_number if participant.session and participant.session.table else ''}",
+                session_id=session_id
+            )
+        recalculate_customer_stats(db, c.id)
+
+    # Create individual paid Invoice for this participant
+    inv_num = f"INV-INDIV-{session_id}-{participant.id}-{int(now.timestamp())}"
+    indiv_invoice = Invoice(
+        invoice_number=inv_num,
+        session_id=session_id,
+        table_id=participant.session.table_id if participant.session else None,
+        customer_id=participant.customer_id,
+        participant_id=participant.id,
+        created_by_id=staff_user_id,
+        status="PAID",
+        payment_status="paid",
+        payment_method=payment_method,
+        subtotal=total_subtotal,
+        game_service_fee=total_game_fee,
+        orders_fee=allocated_orders_fee,
+        discount_amount=disc_amount,
+        final_amount=final_amount,
+        points_earned=pts,
+        created_at=now,
+        notes=f"تسویه اختصاصی بازیکن {participant.name}"
+    )
+    db.add(indiv_invoice)
+    db.flush()
+
+    # Add game service invoice item
+    inv_item = InvoiceItem(
+        invoice_id=indiv_invoice.id,
+        item_type="game_service",
+        participant_id=participant.id,
+        title=f"خدمات بازی ({participant.name} - {participant.session.boardgame.persian_name if participant.session and participant.session.boardgame else ''})",
+        quantity=1.0,
+        unit_price=game_fee,
+        total_price=game_fee,
+        actual_minutes=round(dur_min, 1),
+        billable_minutes=b_min
+    )
+    db.add(inv_item)
+
+    # Add allocated game services (Mafia, events) to invoice
+    for gs in services_billed:
+        item_title = gs.service_item.name if gs.service_item else "خدمت رویداد/بازی"
+        db.add(InvoiceItem(
+            invoice_id=indiv_invoice.id,
+            item_type="game_service",
+            participant_id=participant.id,
+            title=f"{item_title} ({int(gs.quantity)} عدد)",
+            quantity=float(gs.quantity),
+            unit_price=gs.unit_price,
+            total_price=gs.total_price
+        ))
+
+    # Add allocated order items to invoice
+    for it in allocated_items:
+        prod_title = it.product.persian_name if it.product else "سفارش کافه"
+        db.add(InvoiceItem(
+            invoice_id=indiv_invoice.id,
+            item_type="product",
+            product_id=it.product_id,
+            order_item_id=it.id,
+            participant_id=participant.id,
+            title=f"{prod_title} ({int(it.quantity)} عدد)",
+            quantity=float(it.quantity),
+            unit_price=it.unit_price,
+            total_price=it.total_price
+        ))
+    db.flush()
+
+    # Add payment record
+    db.add(Payment(
+        invoice_id=indiv_invoice.id,
+        amount=final_amount,
+        payment_method=payment_method,
+        status="success",
+        staff_user_id=staff_user_id,
+        created_at=now
+    ))
+
+    session = participant.session
+    if session and session.number_of_players > 1:
+        session.number_of_players -= 1
+
+    # Check remaining active participants in the session
+    remaining_active = db.query(SessionParticipant).filter(
+        SessionParticipant.session_id == session_id,
+        SessionParticipant.status == "active",
+        SessionParticipant.id != participant.id
+    ).count()
+
+    is_session_closed = False
+    if remaining_active == 0 and session:
+        # Last participant checked out! Close session and release table/boardgame
+        session.status = "completed"
+        session.end_time = now
+        calc_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(session.start_time)).total_seconds() / 60.0)
+        max_p_dur = 0.0
+        for p in session.participants:
+            max_p_dur = max(max_p_dur, float(p.actual_minutes or 0.0), float(p.billable_minutes or 0.0))
+        if max_p_dur > calc_dur:
+            calc_dur = max_p_dur
+        session.duration_minutes = round(calc_dur, 1)
+        
+        # Close open segment
+        for seg in session.segments:
+            if seg.end_time is None:
+                seg.end_time = now
+                
+        if session.table:
+            session.table.status = "Available"
+            session.table.current_session_id = None
+        if session.boardgame:
+            session.boardgame.status = "Available"
+            
+        is_session_closed = True
+
+    from app.services.inventory_service import deduct_inventory_for_invoice
+    deduct_inventory_for_invoice(db, indiv_invoice, user_id=staff_user_id)
+
+    db.commit()
+    db.refresh(participant)
+
+    staff_username = "پرسنل"
+    if staff_user_id:
+        from app.models.user import User
+        u = db.query(User).filter(User.id == staff_user_id).first()
+        if u:
+            staff_username = u.username
+
+    log_action(
+        db,
+        username=staff_username,
+        action="PARTIAL_CHECKOUT",
+        entity="SessionParticipant",
+        entity_id=str(participant.id),
+        details=f"تسویه اختصاصی '{participant.name}' به مبلغ {int(final_amount):,} تومان (فاکتور {indiv_invoice.invoice_number})",
+        user_id=staff_user_id
+    )
+
+    return {
+        "participant_id": participant.id,
+        "player_id": participant.id,
+        "name": participant.name,
+        "player_name": participant.name,
+        "invoice_id": indiv_invoice.id,
+        "invoice_number": indiv_invoice.invoice_number,
+        "actual_minutes": round(dur_min, 1),
+        "billable_minutes": b_min,
+        "billable_hours": b_hrs,
+        "game_service_charge": total_game_fee,
+        "hourly_game_fee": game_fee,
+        "extra_game_services_fee": allocated_services_fee,
+        "orders_charge": allocated_orders_fee,
+        "total_charge": final_amount,
+        "settled_fee": final_amount,
+        "points_earned": pts,
+        "is_session_closed": is_session_closed,
+        "message": f"بازیکن '{participant.name}' با موفقیت تسویه شد و فاکتور مستقل صادر گردید."
+    }
+
+settle_individual_player = settle_individual_participant
+
+def update_participant_times(
+    db: Session,
+    session_id: int,
+    participant_id: int,
+    join_time: datetime,
+    leave_time: Optional[datetime],
+    name: Optional[str] = None,
+    phone: Optional[str] = None,
+    customer_id: Optional[int] = None,
+    staff_user_id: Optional[int] = None
+) -> SessionParticipant:
+    participant = db.query(SessionParticipant).filter(
+        SessionParticipant.id == participant_id,
+        SessionParticipant.session_id == session_id
+    ).first()
+    if not participant:
+        raise HTTPException(status_code=404, detail="شرکت‌کننده یافت نشد")
+
+    join_time = to_utc_naive(join_time)
+    if not join_time:
+        join_time = to_utc_naive(participant.join_time) or (to_utc_naive(participant.session.start_time) if participant.session else datetime.utcnow())
+    leave_time = to_utc_naive(leave_time)
+
+    if leave_time and join_time > leave_time:
+        raise HTTPException(
+            status_code=400,
+            detail="زمان ورود نمی‌تواند پس از زمان خروج باشد"
+        )
+
+    old_join = participant.join_time
+    old_leave = participant.leave_time
+
+    participant.join_time = join_time
+    participant.leave_time = leave_time
+    # Setting leave_time only determines the player's billable interval and stops timer.
+    # It does NOT assume them to be settled (status remains active unless already completed via invoice).
+    if participant.status != "completed":
+        participant.status = "active"
+
+    if name:
+        participant.name = name
+    if phone is not None:
+        participant.phone = phone
+    if customer_id is not None:
+        participant.customer_id = customer_id
+        c_obj = db.query(Customer).filter(Customer.id == customer_id).first()
+        if c_obj:
+            participant.name = c_obj.name
+            participant.phone = c_obj.phone
+
+    interval_minutes = get_billing_interval_minutes(db)
+    ref_end = leave_time or datetime.utcnow()
+    act_dur = max(0.0, (to_utc_naive(ref_end) - to_utc_naive(join_time)).total_seconds() / 60.0)
+    max_hours = get_max_billable_hours(db)
+    rate = float(participant.applied_hourly_rate) if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate > 0) else get_game_service_hourly_price(db)
+    b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, max_hours=max_hours)
+
+    participant.actual_minutes = round(act_dur, 1)
+    participant.billable_minutes = b_min
+    participant.total_charge = cost
+
+    db.commit()
+    db.refresh(participant)
+
+    if participant.customer_id:
+        try:
+            recalculate_customer_stats(db, participant.customer_id)
+            db.commit()
+        except Exception:
+            db.rollback()
+
+    staff_username = "پرسنل"
+    if staff_user_id:
+        from app.models.user import User
+        u = db.query(User).filter(User.id == staff_user_id).first()
+        if u:
+            staff_username = u.username
+
+    log_action(
+        db,
+        username=staff_username,
+        action="EDIT_PLAYER_TIME",
+        entity="SessionParticipant",
+        entity_id=str(participant.id),
+        details=f"ویرایش زمان‌های بازیکن '{participant.name}': ورود قبلی {old_join} ← جدید {join_time} | خروج قبلی {old_leave} ← جدید {leave_time}",
+        user_id=staff_user_id
+    )
+
+    return participant
+
+def complete_session_checkout(
+    db: Session,
+    session_id: int,
+    staff_user_id: Optional[int] = None,
+    payment_method: str = "card",
+    custom_discount_amount: float = 0.0,
+    customer_id: Optional[int] = None,
+    customer_ids: Optional[List[int]] = None,
+    notes: Optional[str] = None,
+    selected_participant_ids: Optional[List[int]] = None,
+    selected_order_item_ids: Optional[List[int]] = None,
+    selected_game_service_ids: Optional[List[int]] = None,
+    is_early_settlement: bool = False,
+    checkout_data: Optional[Any] = None
+) -> Dict[str, Any]:
+    if checkout_data is not None:
+        if hasattr(checkout_data, "payment_method"):
+            payment_method = checkout_data.payment_method
+            custom_discount_amount = getattr(checkout_data, "custom_discount_amount", custom_discount_amount)
+            customer_id = getattr(checkout_data, "customer_id", customer_id)
+            customer_ids = getattr(checkout_data, "customer_ids", customer_ids)
+            notes = getattr(checkout_data, "notes", notes)
+            selected_participant_ids = getattr(checkout_data, "selected_participant_ids", selected_participant_ids)
+            selected_order_item_ids = getattr(checkout_data, "selected_order_item_ids", selected_order_item_ids)
+            selected_game_service_ids = getattr(checkout_data, "selected_game_service_ids", selected_game_service_ids)
+            is_early_settlement = getattr(checkout_data, "is_early_settlement", is_early_settlement)
+    """
+    Checkout operation (supports both full session checkout and early/partial checkout):
+    - Requirement 1: In dashboard checkout, any cafe item and any player entry can be selected for early settlement.
+      When settled, those items are removed from the table and a separate invoice is issued.
+      The settled player is decremented from the table's active player count.
+      This partial invoice is NOT a new session and does NOT count as a table session in table occupancy calculations.
+    - Requirement 2: If a player has a specific customer club membership level, their discount applies ONLY
+      to their own boardgame service fee, NOT the whole table's boardgame service fee.
+    """
+    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
+    if session.status != "active":
+        raise HTTPException(status_code=400, detail="این نشست بازی قبلاً تسویه یا لغو شده است")
+
+    now = datetime.utcnow()
+    interval_minutes = get_billing_interval_minutes(db)
+    current_hourly_rate = get_game_service_hourly_price(db)
+    max_hours = get_max_billable_hours(db)
+    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+    max_hours = get_max_billable_hours(db)
+    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+
+    # 1. Identify which participants to bill
+    all_unsettled_participants = []
+    for p in session.participants:
+        indiv_inv = db.query(Invoice).filter(
+            Invoice.session_id == session.id,
+            Invoice.participant_id == p.id,
+            Invoice.is_deleted == False,
+            Invoice.status.in_(["PAID", "paid"])
+        ).first()
+        if not indiv_inv:
+            all_unsettled_participants.append(p)
+
+    if selected_participant_ids is not None:
+        active_participants_billed = [p for p in all_unsettled_participants if p.id in selected_participant_ids]
+    else:
+        active_participants_billed = [p for p in all_unsettled_participants if p.status == "active" or (p.leave_time is not None and p.status != "cancelled")]
+
+    # 2. Identify which order items to bill
+    orders = db.query(Order).filter(
+        (Order.session_id == session.id) | 
+        ((Order.table_id == session.table_id) & (Order.payment_status.in_(["unpaid", "partial"])))
+    ).all()
+    
+    all_unpaid_items = []
+    for order in orders:
+        for it in order.items:
+            if not getattr(it, 'is_paid', False):
+                all_unpaid_items.append(it)
+
+    if selected_order_item_ids is not None:
+        order_items_billed = [it for it in all_unpaid_items if it.id in selected_order_item_ids]
+    else:
+        order_items_billed = all_unpaid_items
+
+    if not active_participants_billed and not order_items_billed:
+        raise HTTPException(status_code=400, detail="هیچ بازیکن یا آیتم سفارشی برای تسویه انتخاب نشده است")
+
+    # 3. Calculate game fee and club discount per player (Requirement 2)
+    total_game_fee = 0.0
+    total_membership_discount = 0.0
+    all_club_members: List[Customer] = []
+
+    for p in active_participants_billed:
+        if p.status == "paused" or (p.leave_time is not None and p.status != "active"):
+            act_dur = float(p.actual_minutes or 0.0)
+        else:
+            running_min = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
+            act_dur = float(p.actual_minutes or 0.0) + running_min
+        rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate > 0) else table_effective_rate
+        b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, max_hours=max_hours)
+        p.actual_minutes = round(act_dur, 1)
+        p.billable_minutes = b_min
+        p.total_charge = cost
+        if p.leave_time is None:
+            p.leave_time = now
+        p.status = "completed"
+        total_game_fee += cost
+
+        # Requirement 2: discount ONLY on player's own fee
+        p_disc = 0.0
+        if p.customer and p.is_club_member:
+            c = p.customer
+            all_club_members.append(c)
+            if c.membership_level and c.membership_level.discount_percent > 0:
+                p_disc = round((cost * float(c.membership_level.discount_percent)) / 100.0, 2)
+        total_membership_discount += p_disc
+
+    # 4. Calculate orders fee and mark items paid
+    orders_fee = 0.0
+    for it in order_items_billed:
+        orders_fee += it.total_price
+        it.is_paid = True
+
+    for order in orders:
+        if all(getattr(it, 'is_paid', False) for it in order.items):
+            order.payment_status = "paid"
+        elif any(getattr(it, 'is_paid', False) for it in order.items):
+            order.payment_status = "partial"
+
+    # 4.5 Include unpaid session game services (e.g. Mafia, event admission)
+    unpaid_game_services = db.query(SessionGameService).filter(
+        SessionGameService.session_id == session.id,
+        SessionGameService.is_paid == False
+    ).all()
+    if selected_game_service_ids is not None:
+        services_to_bill = [gs for gs in unpaid_game_services if gs.id in selected_game_service_ids]
+    elif is_early_settlement and selected_participant_ids:
+        services_to_bill = [gs for gs in unpaid_game_services if gs.participant_id in selected_participant_ids]
+    else:
+        services_to_bill = unpaid_game_services
+
+    extra_services_fee = sum(float(gs.total_price) for gs in services_to_bill)
+    total_game_fee += extra_services_fee
+
+    # 5. Financial totals
+    subtotal = total_game_fee + orders_fee
+    total_discount = total_membership_discount + custom_discount_amount
+    final_amount = max(0.0, subtotal - total_discount)
+
+    award_rate = get_points_award_rate(db)
+    points_earned = int(final_amount * award_rate / 100) if all_club_members else 0
+
+    club_member_ids = [c.id for c in all_club_members]
+    points_distribution = distribute_loyalty_points(points_earned, club_member_ids, db=db)
+    for p in active_participants_billed:
+        if p.customer_id and p.customer_id in points_distribution:
+            p.points_earned = points_distribution[p.customer_id]
+
+    # 6. Check if this is full checkout closing the table or partial early checkout
+    remaining_active_p = [p for p in session.participants if p not in active_participants_billed and p.status == "active"]
+    remaining_unpaid_items = [it for it in all_unpaid_items if it not in order_items_billed]
+    remaining_unpaid_services = [gs for gs in unpaid_game_services if gs not in services_to_bill]
+
+    is_full_close = (not remaining_active_p and not remaining_unpaid_items and not remaining_unpaid_services) and not is_early_settlement
+
+    if is_full_close:
+        # Full close: close session and release table and boardgames
+        session.status = "completed"
+        session.end_time = now
+        total_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(session.start_time)).total_seconds() / 60.0)
+        max_p_dur = max([float(p.actual_minutes or 0.0) for p in session.participants if p.actual_minutes] + [total_dur])
+        session.duration_minutes = round(max_p_dur, 1)
+
+        # Close all open segments and free boardgames
+        for seg in session.segments:
+            if seg.end_time is None:
+                seg.end_time = now
+                bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
+                if bg:
+                    seg_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(seg.start_time)).total_seconds() / 60.0)
+                    bg.times_played += 1
+                    bg.total_play_minutes += seg_dur
+
+        if session.table:
+            session.table.status = "Available"
+            session.table.current_session_id = None
+        for seg in session.segments:
+            bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
+            if bg:
+                bg.status = "Available"
+        if session.boardgame:
+            session.boardgame.status = "Available"
+
+        inv_num = f"INV-FINAL-{session.id}-{int(now.timestamp())}"
+        inv_part_id = None
+        inv_cust_id = customer_id or session.customer_id
+        inv_notes = notes or "تسویه کامل و بستن میز"
+    else:
+        # Partial / Early settlement: table remains occupied, session remains active!
+        # Decrement active players count on session
+        session.number_of_players = max(1, len(remaining_active_p))
+
+        if len(active_participants_billed) == 1:
+            inv_num = f"INV-PART-{session.id}-{active_participants_billed[0].id}-{int(now.timestamp())}"
+            inv_part_id = active_participants_billed[0].id
+            inv_cust_id = active_participants_billed[0].customer_id or session.customer_id
+        else:
+            inv_num = f"INV-EARLY-{session.id}-{int(now.timestamp())}"
+            inv_part_id = None
+            inv_cust_id = customer_id or session.customer_id
+        inv_notes = notes or "تسویه زودهنگام اقلام و ورودی‌های انتخابی میز"
+
+    # 7. Create separate Invoice
+    inv = Invoice(
+        invoice_number=inv_num,
+        session_id=session.id,
+        table_id=session.table_id,
+        customer_id=inv_cust_id,
+        participant_id=inv_part_id,
+        created_by_id=staff_user_id,
+        created_at=now,
+        status="PAID",
+        payment_status="paid",
+        payment_method=payment_method,
+        game_service_fee=total_game_fee,
+        orders_fee=orders_fee,
+        subtotal=subtotal,
+        discount_amount=total_discount,
+        final_amount=final_amount,
+        points_earned=points_earned,
+        notes=inv_notes
+    )
+    db.add(inv)
+    db.flush()
+
+    # Add game service invoice items
+    for p in active_participants_billed:
+        db.add(InvoiceItem(
+            invoice_id=inv.id,
+            item_type="game_service",
+            participant_id=p.id,
+            title=f"سرویس بازی ({p.name})",
+            quantity=1.0,
+            unit_price=p.total_charge,
+            total_price=p.total_charge,
+            actual_minutes=p.actual_minutes,
+            billable_minutes=p.billable_minutes
+        ))
+
+    # Add extra game services (Mafia, event admission) to invoice
+    for gs in services_to_bill:
+        item_title = gs.service_item.name if gs.service_item else "خدمت رویداد/بازی"
+        db.add(InvoiceItem(
+            invoice_id=inv.id,
+            item_type="game_service",
+            participant_id=gs.participant_id,
+            title=f"{item_title} ({int(gs.quantity)} عدد)",
+            quantity=float(gs.quantity),
+            unit_price=gs.unit_price,
+            total_price=gs.total_price
+        ))
+        gs.is_paid = True
+
+    # Add product invoice items
+    for it in order_items_billed:
+        db.add(InvoiceItem(
+            invoice_id=inv.id,
+            item_type="product",
+            product_id=it.product_id,
+            order_item_id=it.id,
+            participant_id=it.participant_id,
+            title=f"{it.product.persian_name if it.product else 'کالا'} ({int(it.quantity)} عدد)",
+            quantity=float(it.quantity),
+            unit_price=it.unit_price,
+            total_price=it.total_price
+        ))
+    db.flush()
+
+    # Add payment
+    db.add(Payment(
+        invoice_id=inv.id,
+        amount=final_amount,
+        payment_method=payment_method,
+        status="success",
+        staff_user_id=staff_user_id,
+        created_at=now
+    ))
+
+    # Recalculate customer points and stats
+    for cid, pts in points_distribution.items():
+        c_obj = db.query(Customer).filter(Customer.id == cid).first()
+        if c_obj and pts > 0:
+            award_customer_points(
+                db=db,
+                customer=c_obj,
+                points_change=pts,
+                reason=f"تسویه فاکتور {inv.invoice_number} میز {session.table.table_number if session.table else ''}",
+                session_id=session.id
+            )
+        recalculate_customer_stats(db, cid)
+
+    # If full close, also record Checkout record for backward compatibility
+    if is_full_close:
+        co = db.query(Checkout).filter(Checkout.session_id == session.id).first()
+        if not co:
+            co = Checkout(
+                session_id=session.id,
+                table_id=session.table_id,
+                customer_id=customer_id or session.customer_id,
+                start_time=session.start_time,
+                end_time=now,
+                duration_minutes=session.duration_minutes,
+                game_fee=total_game_fee,
+                orders_fee=orders_fee,
+                total_amount=subtotal,
+                discount_amount=total_discount,
+                final_amount=final_amount,
+                points_earned=points_earned,
+                payment_method=payment_method,
+                staff_user_id=staff_user_id,
+                notes=notes,
+                created_at=now
+            )
+            db.add(co)
+
+    from app.services.inventory_service import deduct_inventory_for_invoice
+    deduct_inventory_for_invoice(db, inv, user_id=staff_user_id)
+
+    db.commit()
+    db.refresh(session)
+
+    staff_username = "پرسنل"
+    if staff_user_id:
+        from app.models.user import User
+        u = db.query(User).filter(User.id == staff_user_id).first()
+        if u:
+            staff_username = u.username
+
+    action_name = "FINAL_CHECKOUT" if is_full_close else "EARLY_CHECKOUT"
+    log_action(
+        db,
+        username=staff_username,
+        action=action_name,
+        entity="GameSession",
+        entity_id=str(session.id),
+        details=f"تسویه {'نهایی' if is_full_close else 'زودهنگام'} میز {session.table.table_number if session.table else ''} به مبلغ {int(final_amount):,} تومان (فاکتور {inv.invoice_number})",
+        user_id=staff_user_id
+    )
+
+    return {
+        "session_id": session.id,
+        "table_id": session.table_id,
+        "invoice_id": inv.id,
+        "invoice_number": inv.invoice_number,
+        "game_fee": total_game_fee,
+        "hourly_game_fee": total_game_fee - extra_services_fee,
+        "game_services_fee": extra_services_fee,
+        "orders_fee": orders_fee,
+        "subtotal": subtotal,
+        "discount_amount": total_discount,
+        "membership_discount": total_membership_discount,
+        "final_amount": final_amount,
+        "points_earned": points_earned,
+        "payment_method": payment_method,
+        "is_early_settlement": not is_full_close,
+        "is_session_closed": is_full_close,
+        "settled_participants": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "total_charge": p.total_charge,
+                "billable_minutes": p.billable_minutes,
+                "actual_minutes": p.actual_minutes
+            } for p in active_participants_billed
+        ],
+        "settled_orders": [
+            {
+                "id": it.id,
+                "product_name": it.product.persian_name if it.product else "کالا",
+                "quantity": it.quantity,
+                "total_price": it.total_price
+            } for it in order_items_billed
+        ],
+        "message": "تسویه حساب نهایی میز و بستن نشست با موفقیت انجام شد." if is_full_close else "تسویه زودهنگام اقلام انتخابی انجام شد و فاکتور تفکیکی صادر گردید."
+    }
+
+def stop_game_session(
+    db: Session,
+    session_id: int,
+    staff_user_id: Optional[int] = None
+) -> GameSession:
+    """
+    Requirement 5:
+    Stops the active game on a table/session:
+    - Sets leave_time for all active participants so player timers stop
+    - Calculates and freezes actual_minutes, billable_minutes, and total_charge
+    - Closes any active game segments
+    - Increments times_played and total_play_minutes on the boardgame(s)
+    - Returns boardgame to 'Available'
+    - Preserves session.status = 'active' and table.status = 'Occupied' so invoice and table remain open until checkout
+    """
+    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
+    if session.status != "active":
+        raise HTTPException(status_code=400, detail="این نشست دیگر فعال نیست")
+
+    now = datetime.utcnow()
+    interval_minutes = get_billing_interval_minutes(db)
+    current_hourly_rate = get_game_service_hourly_price(db)
+    max_hours = get_max_billable_hours(db)
+    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+    max_hours = get_max_billable_hours(db)
+    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+
+    # 1. Close any open game segments and release boardgame to Available
+    for seg in session.segments:
+        if seg.end_time is None:
+            seg.end_time = now
+            bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
+            if bg:
+                seg_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(seg.start_time)).total_seconds() / 60.0)
+                bg.times_played += 1
+                bg.total_play_minutes += seg_dur
+                bg.status = "Available"
+
+    if session.boardgame:
+        session.boardgame.status = "Available"
+
+    # 2. Record leave_time and accumulate duration for all active participants
+    for p in session.participants:
+        if p.status == "active":
+            part_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
+            p.actual_minutes = round(float(p.actual_minutes or 0.0) + part_dur, 1)
+            max_hours = get_max_billable_hours(db)
+            rate = p.applied_hourly_rate if p.applied_hourly_rate > 0 else current_hourly_rate
+            b_min, b_hrs, cost = calculate_participant_cost(p.actual_minutes, rate, interval_minutes, max_hours=max_hours)
+            p.billable_minutes = b_min
+            p.total_charge = cost
+            p.leave_time = now
+            p.status = "paused"
+
+    session.end_time = now
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def resume_game_session(
+    db: Session,
+    session_id: int,
+    staff_user_id: Optional[int] = None
+) -> GameSession:
+    """
+    Resumes a paused table game session:
+    - Sets session.end_time = None
+    - Opens a new GameSessionSegment for the boardgame
+    - Sets boardgame.status = 'In Use'
+    - Resumes all paused participants (p.status = 'active', p.join_time = now, p.leave_time = None)
+    """
+    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
+    if session.status != "active":
+        raise HTTPException(status_code=400, detail="این نشست دیگر فعال نیست")
+
+    now = datetime.utcnow()
+
+    # Re-occupy boardgame
+    if session.boardgame:
+        session.boardgame.status = "In Use"
+
+    # Open new segment if no open segment exists
+    open_seg = db.query(GameSessionSegment).filter(
+        GameSessionSegment.session_id == session.id,
+        GameSessionSegment.end_time.is_(None)
+    ).first()
+    if not open_seg:
+        new_seg = GameSessionSegment(
+            session_id=session.id,
+            boardgame_id=session.boardgame_id,
+            start_time=now,
+            end_time=None,
+            created_by_id=staff_user_id,
+            notes="ادامه بازی پس از توقف موقت"
+        )
+        db.add(new_seg)
+
+    # Resume paused participants
+    for p in session.participants:
+        if p.status == "paused" or (p.status == "active" and p.leave_time is not None):
+            p.status = "active"
+            p.join_time = now
+            p.leave_time = None
+
+    session.end_time = None
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def pause_individual_player(
+    db: Session,
+    session_id: int,
+    participant_id: int,
+    staff_user_id: Optional[int] = None
+) -> SessionParticipant:
+    p = db.query(SessionParticipant).filter(
+        SessionParticipant.id == participant_id,
+        SessionParticipant.session_id == session_id
+    ).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="شرکت‌کننده یافت نشد")
+    if p.status != "active":
+        return p
+
+    now = datetime.utcnow()
+    interval_minutes = get_billing_interval_minutes(db)
+    current_hourly_rate = get_game_service_hourly_price(db)
+    max_hours = get_max_billable_hours(db)
+    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+    rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate > 0) else table_effective_rate
+
+    part_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
+    p.actual_minutes = round(float(p.actual_minutes or 0.0) + part_dur, 1)
+    b_min, b_hrs, cost = calculate_participant_cost(p.actual_minutes, rate, interval_minutes, max_hours=max_hours)
+    p.billable_minutes = b_min
+    p.total_charge = cost
+    p.leave_time = now
+    p.status = "paused"
+
+    # If all participants in session are now paused/left, also mark table game stopped
+    active_count = db.query(SessionParticipant).filter(
+        SessionParticipant.session_id == session_id,
+        SessionParticipant.status == "active",
+        SessionParticipant.id != p.id
+    ).count()
+    if active_count == 0:
+        session = p.session
+        if session:
+            session.end_time = now
+            if session.boardgame:
+                session.boardgame.status = "Available"
+            for seg in session.segments:
+                if seg.end_time is None:
+                    seg.end_time = now
+
+    db.commit()
+    db.refresh(p)
+    return p
+
+
+def resume_individual_player(
+    db: Session,
+    session_id: int,
+    participant_id: int,
+    staff_user_id: Optional[int] = None
+) -> SessionParticipant:
+    p = db.query(SessionParticipant).filter(
+        SessionParticipant.id == participant_id,
+        SessionParticipant.session_id == session_id
+    ).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="شرکت‌کننده یافت نشد")
+    if p.status == "completed":
+        raise HTTPException(status_code=400, detail="این بازیکن قبلاً تسویه شده است")
+
+    now = datetime.utcnow()
+    p.status = "active"
+    p.join_time = now
+    p.leave_time = None
+
+    session = p.session
+    if session:
+        session.end_time = None
+        if session.boardgame:
+            session.boardgame.status = "In Use"
+        # Ensure open segment exists
+        open_seg = db.query(GameSessionSegment).filter(
+            GameSessionSegment.session_id == session.id,
+            GameSessionSegment.end_time.is_(None)
+        ).first()
+        if not open_seg:
+            db.add(GameSessionSegment(
+                session_id=session.id,
+                boardgame_id=session.boardgame_id,
+                start_time=now,
+                end_time=None,
+                created_by_id=staff_user_id,
+                notes="ادامه بازی با بازگشت بازیکن"
+            ))
+
+    db.commit()
+    db.refresh(p)
+    return p

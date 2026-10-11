@@ -1,0 +1,62 @@
+from app.core.database import Base
+from app.models.user import User
+from app.models.employee import Employee, EmployeeShift
+from app.models.customer import MembershipLevel, Customer, CustomerPointsTransaction, CustomerVisit
+from app.models.shelf import Shelf, ShelfPosition
+from app.models.boardgame import Boardgame
+from app.models.table import CafeTable
+from app.models.session import GameSession, GameSessionSegment, SessionParticipant, SessionPlayer, Checkout
+from app.models.setting import AppSetting
+from app.models.reservation import Reservation
+from app.models.order import Product, Order, OrderItem
+from app.models.audit import AuditLog
+from app.models.invoice import Invoice, InvoiceItem, Payment
+from app.models.inventory import (
+    InventoryItem, StockReceipt, StockReceiptLine,
+    InventoryTransaction, Recipe, RecipeIngredient, ShoppingListEntry,
+    InventoryBatch, InventoryBatchAllocation, InventoryDiscrepancy,
+    InvoiceInventoryProcessing
+)
+from app.models.game_service import GameServiceItem, SessionGameService
+
+__all__ = [
+    "Base",
+    "User",
+    "Employee",
+    "EmployeeShift",
+    "MembershipLevel",
+    "Customer",
+    "CustomerPointsTransaction",
+    "CustomerVisit",
+    "Shelf",
+    "ShelfPosition",
+    "Boardgame",
+    "CafeTable",
+    "GameSession",
+    "GameSessionSegment",
+    "SessionParticipant",
+    "SessionPlayer",
+    "Checkout",
+    "AppSetting",
+    "Reservation",
+    "Product",
+    "Order",
+    "OrderItem",
+    "AuditLog",
+    "Invoice",
+    "InvoiceItem",
+    "Payment",
+    "InventoryItem",
+    "StockReceipt",
+    "StockReceiptLine",
+    "InventoryTransaction",
+    "Recipe",
+    "RecipeIngredient",
+    "ShoppingListEntry",
+    "InventoryBatch",
+    "InventoryBatchAllocation",
+    "InventoryDiscrepancy",
+    "InvoiceInventoryProcessing",
+    "GameServiceItem",
+    "SessionGameService"
+]

@@ -1,0 +1,37 @@
+import datetime
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float
+from sqlalchemy.orm import relationship
+from app.core.database import Base
+
+class Employee(Base):
+    __tablename__ = "employees"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    name = Column(String(100), nullable=False)
+    phone = Column(String(20), unique=True, index=True, nullable=False)
+    username = Column(String(50), nullable=True)
+    role = Column(String(20), default="staff", nullable=False)  # admin, manager, staff
+    is_active = Column(Boolean, default=True, nullable=False)
+    hire_date = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+    notes = Column(String(500), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+
+    # Relationships
+    user = relationship("User", back_populates="employee")
+    shifts = relationship("EmployeeShift", back_populates="employee", cascade="all, delete-orphan")
+
+
+class EmployeeShift(Base):
+    __tablename__ = "employee_shifts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    employee_id = Column(Integer, ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True)
+    start_time = Column(DateTime, nullable=False, default=datetime.datetime.utcnow)
+    end_time = Column(DateTime, nullable=True)
+    duration_minutes = Column(Float, nullable=True)
+    notes = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+
+    # Relationships
+    employee = relationship("Employee", back_populates="shifts")

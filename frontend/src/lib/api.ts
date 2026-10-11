@@ -1,0 +1,680 @@
+import { getToken, clearAuth } from './auth';
+
+const BASE_URL = process.env.NEXT_PUBLIC_API_URL 
+  ? `${process.env.NEXT_PUBLIC_API_URL}/api/v1` 
+  : '/api/v1';
+
+interface RequestOptions extends RequestInit {
+  requiresAuth?: boolean;
+}
+
+async function request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
+  const { requiresAuth = true, headers = {}, ...rest } = options;
+  const token = getToken();
+
+  const reqHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(headers as Record<string, string>),
+  };
+
+  if (requiresAuth && token) {
+    reqHeaders['Authorization'] = `Bearer ${token}`;
+  }
+
+  const url = `${BASE_URL}${endpoint}`;
+  const response = await fetch(url, {
+    headers: reqHeaders,
+    ...rest,
+  });
+
+  if (response.status === 401) {
+    if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+      clearAuth();
+      window.location.href = '/login';
+    }
+    throw new Error('نشست شما منقضی شده است. لطفاً مجدداً وارد شوید.');
+  }
+
+  if (!response.ok) {
+    let errorDetail = 'خطایی در برقراری ارتباط با سرور رخ داد';
+    try {
+      const errJson = await response.json();
+      if (errJson.detail) {
+        if (typeof errJson.detail === 'string') {
+          errorDetail = errJson.detail;
+        } else if (Array.isArray(errJson.detail)) {
+          errorDetail = errJson.detail.map((e: any) => e.msg || e.message).join('، ');
+        }
+      }
+    } catch {
+      // Ignored if not json
+    }
+    throw new Error(errorDetail);
+  }
+
+  if (response.status === 204) {
+    return {} as T;
+  }
+
+  return response.json();
+}
+
+export const api = {
+  auth: {
+    login: (credentialsOrUsername: string | { username: string; password?: string }, password?: string) => {
+      let bodyData: { username: string; password?: string };
+      if (typeof credentialsOrUsername === 'object' && credentialsOrUsername !== null) {
+        bodyData = credentialsOrUsername;
+      } else {
+        bodyData = { username: credentialsOrUsername, password };
+      }
+      return request<any>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(bodyData),
+        requiresAuth: false,
+      });
+    },
+    me: () => request<any>('/auth/me'),
+  },
+
+  users: {
+    list: () => request<any[]>('/users'),
+    create: (data: any) => request<any>('/users', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: any) => request<any>(`/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: number) => request<any>(`/users/${id}`, { method: 'DELETE' }),
+  },
+
+  tables: {
+    list: (params?: { status?: string }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') {
+            q.append(k, String(v));
+          }
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/tables${qs ? `?${qs}` : ''}`);
+    },
+    getVisual: () => request<any[]>('/tables/visual'),
+    create: (data: any) => request<any>('/tables', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: any) => request<any>(`/tables/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    updateHourlyRate: (tableId: number, hourlyRate: number | null) =>
+      request<any>(`/tables/${tableId}/hourly-rate`, {
+        method: 'PUT',
+        body: JSON.stringify({ custom_hourly_rate: hourlyRate }),
+      }),
+    delete: (id: number) => request<any>(`/tables/${id}`, { method: 'DELETE' }),
+    changeGame: (tableId: number, data: { new_boardgame_id?: number; game_id?: number; boardgame_id?: number; mode?: string; add_simultaneous?: boolean; notes?: string }) =>
+      request<any>(`/tables/${tableId}/change-game`, { method: 'POST', body: JSON.stringify(data) }),
+    addGame: (tableId: number, data: { new_boardgame_id?: number; game_id?: number; boardgame_id?: number; notes?: string }) =>
+      request<any>(`/tables/${tableId}/add-game`, { method: 'POST', body: JSON.stringify(data) }),
+    stopSegment: (tableId: number, segmentId: number) =>
+      request<any>(`/tables/${tableId}/segments/${segmentId}/stop`, { method: 'POST' }),
+    stopGame: (tableId: number) =>
+      request<any>(`/tables/${tableId}/stop-game`, { method: 'POST' }),
+    resumeGame: (tableId: number) =>
+      request<any>(`/tables/${tableId}/resume-game`, { method: 'POST' }),
+    cancel: (tableId: number) =>
+      request<any>(`/tables/${tableId}/cancel`, { method: 'POST' }),
+    transfer: (tableId: number, targetTableId: number, notes?: string) =>
+      request<any>(`/tables/${tableId}/transfer`, {
+        method: 'POST',
+        body: JSON.stringify({ target_table_id: targetTableId, notes }),
+      }),
+    getPlayers: (tableId: number) => request<any[]>(`/tables/${tableId}/players`),
+    occupyNonBoardgame: (tableId: number) =>
+      request<any>(`/tables/${tableId}/occupy-non-boardgame`, { method: 'POST' }),
+    getCheckoutPreview: (tableId: number) =>
+      request<any>(`/tables/${tableId}/checkout-preview`),
+    checkout: (tableId: number, data: any) =>
+      request<any>(`/tables/${tableId}/checkout`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+  },
+
+  boardgames: {
+    list: (params?: { category?: string; status?: string; search?: string; difficulty?: string; players?: number; shelf_id?: number }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/boardgames${qs ? `?${qs}` : ''}`);
+    },
+    get: (id: number) => request<any>(`/boardgames/${id}`),
+    create: (data: any) => request<any>('/boardgames', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: any) => request<any>(`/boardgames/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: number) => request<any>(`/boardgames/${id}`, { method: 'DELETE' }),
+    getByQr: (qrCode: string) => request<any>(`/boardgames/qr/${qrCode}`),
+  },
+
+  shelves: {
+    list: () => request<any[]>('/shelves'),
+    getAvailablePositions: () => request<any[]>('/shelves/positions/available'),
+    create: (data: any) => request<any>('/shelves', { method: 'POST', body: JSON.stringify(data) }),
+    createPosition: (shelfId: number, data: any) =>
+      request<any>(`/shelves/${shelfId}/positions`, { method: 'POST', body: JSON.stringify(data) }),
+    deletePosition: (positionId: number) => request<any>(`/shelves/positions/${positionId}`, { method: 'DELETE' }),
+    delete: (shelfId: number, force: boolean = true) => request<any>(`/shelves/${shelfId}?force=${force}`, { method: 'DELETE' }),
+  },
+
+  sessions: {
+    list: (params?: { status?: string; table_id?: number }) => {
+      const q = new URLSearchParams(params as any).toString();
+      return request<any[]>(`/sessions${q ? `?${q}` : ''}`);
+    },
+    getActive: () => request<any[]>('/sessions/active'),
+    get: (id: number) => request<any>(`/sessions/${id}`),
+    // Both start and create are supported for starting a session
+    start: (data: { table_id: number; boardgame_id: number; number_of_players: number; customer_id?: number; customer_ids?: number[]; notes?: string }) =>
+      request<any>('/sessions', { method: 'POST', body: JSON.stringify(data) }),
+    create: (data: { table_id: number; boardgame_id: number; number_of_players: number; customer_id?: number; customer_ids?: number[]; notes?: string }) =>
+      request<any>('/sessions', { method: 'POST', body: JSON.stringify(data) }),
+    changeGame: (sessionId: number, data: { new_boardgame_id?: number; game_id?: number; boardgame_id?: number; mode?: string; add_simultaneous?: boolean; notes?: string }) =>
+      request<any>(`/sessions/${sessionId}/change-game`, { method: 'POST', body: JSON.stringify(data) }),
+    addGame: (sessionId: number, data: { new_boardgame_id?: number; game_id?: number; boardgame_id?: number; notes?: string }) =>
+      request<any>(`/sessions/${sessionId}/add-game`, { method: 'POST', body: JSON.stringify(data) }),
+    stopSegment: (sessionId: number, segmentId: number) =>
+      request<any>(`/sessions/${sessionId}/segments/${segmentId}/stop`, { method: 'POST' }),
+    getSegments: (sessionId: number) => request<any[]>(`/sessions/${sessionId}/segments`),
+    getCheckoutPreview: (sessionId: number) => request<any>(`/sessions/${sessionId}/checkout-preview`),
+    checkout: (sessionId: number, data: { payment_method: string; custom_discount_amount?: number; customer_id?: number; customer_ids?: number[]; notes?: string; selected_participant_ids?: number[]; selected_order_item_ids?: number[]; is_early_settlement?: boolean }) =>
+      request<any>(`/sessions/${sessionId}/checkout`, { method: 'POST', body: JSON.stringify(data) }),
+    cancel: (sessionId: number) => request<any>(`/sessions/${sessionId}/cancel`, { method: 'POST' }),
+    delete: (sessionId: number) => request<any>(`/sessions/${sessionId}`, { method: 'DELETE' }),
+    stopGame: (sessionId: number) => request<any>(`/sessions/${sessionId}/stop-game`, { method: 'POST' }),
+    resumeGame: (sessionId: number) => request<any>(`/sessions/${sessionId}/resume-game`, { method: 'POST' }),
+    pausePlayer: (sessionId: number, playerId: number) => request<any>(`/sessions/${sessionId}/players/${playerId}/pause`, { method: 'POST' }),
+    resumePlayer: (sessionId: number, playerId: number) => request<any>(`/sessions/${sessionId}/players/${playerId}/resume`, { method: 'POST' }),
+    setCustomer: (sessionId: number, customerId: number | null) =>
+      request<any>(`/sessions/${sessionId}/customer?customer_id=${customerId !== null ? customerId : ""}`, { method: 'PUT' }),
+    getPlayers: (sessionId: number) => request<any[]>(`/sessions/${sessionId}/players`),
+    getParticipants: (sessionId: number) => request<any[]>(`/sessions/${sessionId}/players`),
+    addPlayer: (sessionId: number, data: any) =>
+      request<any>(`/sessions/${sessionId}/players`, { method: 'POST', body: JSON.stringify(data) }),
+    addParticipant: (sessionId: number, data: any) =>
+      request<any>(`/sessions/${sessionId}/players`, { method: 'POST', body: JSON.stringify(data) }),
+    updatePlayer: (sessionId: number, playerId: number, data: any) =>
+      request<any>(`/sessions/${sessionId}/players/${playerId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    updateParticipant: (sessionId: number, playerId: number, data: any) =>
+      request<any>(`/sessions/${sessionId}/players/${playerId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    removePlayer: (sessionId: number, playerId: number) =>
+      request<any>(`/sessions/${sessionId}/players/${playerId}`, { method: 'DELETE' }),
+    removeParticipant: (sessionId: number, playerId: number) =>
+      request<any>(`/sessions/${sessionId}/players/${playerId}`, { method: 'DELETE' }),
+    settlePlayer: (sessionId: number, playerId: number, data?: any) =>
+      request<any>(`/sessions/${sessionId}/players/${playerId}/settle`, { method: 'POST', body: JSON.stringify(data || {}) }),
+    settleParticipant: (sessionId: number, playerId: number, data?: any) =>
+      request<any>(`/sessions/${sessionId}/players/${playerId}/settle`, { method: 'POST', body: JSON.stringify(data || {}) }),
+    registerPlayerToClub: (sessionId: number, playerId: number, data: { name?: string; phone: string; notes?: string }) =>
+      request<any>(`/sessions/${sessionId}/players/${playerId}/register-club`, { method: 'POST', body: JSON.stringify(data) }),
+    upgradePlayerSubscription: (sessionId: number, playerId: number, data: { level_name: string; phone?: string; name?: string; notes?: string }) =>
+      request<any>(`/sessions/${sessionId}/players/${playerId}/upgrade-subscription`, { method: 'POST', body: JSON.stringify(data) }),
+  },
+
+
+  gameServices: {
+    list: (params?: { is_active?: boolean }) => {
+      const q = new URLSearchParams();
+      if (params?.is_active !== undefined) q.append('is_active', String(params.is_active));
+      const qs = q.toString();
+      return request<any[]>(`/game-services${qs ? `?${qs}` : ''}`);
+    },
+    get: (id: number) => request<any>(`/game-services/${id}`),
+    create: (data: any) => request<any>('/game-services', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: any) => request<any>(`/game-services/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: number) => request<any>(`/game-services/${id}`, { method: 'DELETE' }),
+    permanentDelete: (id: number) => request<any>(`/game-services/${id}/permanent`, { method: 'DELETE' }),
+    listTableServices: (tableId: number) => request<any[]>(`/game-services/tables/${tableId}`),
+    addServiceToTable: (tableId: number, data: { game_service_id: number; quantity?: number; participant_id?: number; notes?: string }) =>
+      request<any>(`/game-services/tables/${tableId}`, { method: 'POST', body: JSON.stringify(data) }),
+    removeServiceFromTable: (tableId: number, serviceId: number) =>
+      request<any>(`/game-services/tables/${tableId}/${serviceId}`, { method: 'DELETE' }),
+  },
+
+  invoices: {
+    list: (params?: any) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      return request<any[]>(`/invoices?${q.toString()}`);
+    },
+    get: (id: number) => request<any>(`/invoices/${id}`),
+    update: (id: number, data: any) => request<any>(`/invoices/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    void: (id: number, data?: { reason?: string }) => request<any>(`/invoices/${id}/void`, { method: 'POST', body: JSON.stringify(data || {}) }),
+    cancel: (id: number, data?: { reason?: string }) => request<any>(`/invoices/${id}/cancel`, { method: 'POST', body: JSON.stringify(data || {}) }),
+    delete: (id: number) => request<any>(`/invoices/${id}`, { method: 'DELETE' }),
+    permanentDelete: (id: number) => request<any>(`/invoices/${id}/permanent`, { method: 'DELETE' }),
+    restore: (id: number) => request<any>(`/invoices/${id}/restore`, { method: 'POST' }),
+    exportExcel: async (params?: any, filename?: string) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+        });
+      }
+      const token = getToken();
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
+      }
+      const qs = q.toString();
+      const url = `${BASE_URL}/invoices/export/excel${qs ? `?${qs}` : ""}`;
+      const response = await fetch(url, { headers });
+      if (!response.ok) {
+        throw new Error("خطا در دریافت فایل اکسل فاکتورها");
+      }
+      const blob = await response.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = downloadUrl;
+      a.download = filename || `invoices_export_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+    },
+  },
+
+  reservations: {
+    list: (params?: { status?: string; phone?: string; reservation_date?: string; table_id?: number }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/reservations${qs ? `?${qs}` : ''}`);
+    },
+    create: (data: any) => request<any>('/reservations', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: any) => request<any>(`/reservations/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: number) => request<any>(`/reservations/${id}`, { method: 'DELETE' }),
+  },
+
+  customers: {
+    list: (params?: string | { search?: string; level_id?: number | string; membership_level_id?: number | string; is_club_member?: boolean }) => {
+      const q = new URLSearchParams();
+      if (typeof params === 'string') {
+        if (params) q.append('search', params);
+      } else if (params && typeof params === 'object') {
+        if (params.search) q.append('search', params.search);
+        const lvl = params.membership_level_id ?? params.level_id;
+        if (lvl) q.append('membership_level_id', String(lvl));
+      }
+      const qs = q.toString();
+      return request<any[]>(`/customers${qs ? `?${qs}` : ''}`);
+    },
+    get: (id: number) => request<any>(`/customers/${id}`),
+    create: (data: any) => request<any>('/customers', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: any) => request<any>(`/customers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: number) => request<any>(`/customers/${id}`, { method: 'DELETE' }),
+    adjustPoints: (id: number, pointsChange: number, reason: string) =>
+      request<any>(`/customers/${id}/points`, { method: 'POST', body: JSON.stringify({ points_change: pointsChange, reason }) }),
+    getMembershipLevels: () => request<any[]>('/customers/membership-levels'),
+    updateMembershipLevel: (levelId: number, data: any) =>
+      request<any>(`/customers/membership-levels/${levelId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    upgradeSubscription: (id: number, levelName: string, notes?: string) =>
+      request<any>(`/customers/${id}/upgrade-subscription`, { method: 'POST', body: JSON.stringify({ level_name: levelName, notes }) }),
+  },
+
+  products: {
+    list: (category?: string) => request<any[]>(`/products${category ? `?category=${category}` : ''}`),
+    create: (data: any) => request<any>('/products', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: any) => request<any>(`/products/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: number) => request<any>(`/products/${id}`, { method: 'DELETE' }),
+  },
+
+  orders: {
+    list: (params?: { table_id?: number; session_id?: number; customer_id?: number; payment_status?: string }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') {
+            q.append(k, String(v));
+          }
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/orders${qs ? `?${qs}` : ''}`);
+    },
+    create: (data: { table_id?: number | null; session_id?: number | null; items: Array<{ product_id: number; quantity: number; participant_id?: number; is_shared?: boolean }>; notes?: string }) =>
+      request<any>('/orders', { method: 'POST', body: JSON.stringify(data) }),
+    updateItem: (orderId: number, itemId: number, data: { quantity: number; participant_id?: number; is_shared?: boolean }) =>
+      request<any>(`/orders/${orderId}/items/${itemId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    addItem: (orderId: number, data: { product_id: number; quantity: number; participant_id?: number; is_shared?: boolean }) =>
+      request<any>(`/orders/${orderId}/items`, { method: 'POST', body: JSON.stringify(data) }),
+    deleteItem: (orderId: number, itemId: number) =>
+      request<any>(`/orders/${orderId}/items/${itemId}`, { method: 'DELETE' }),
+    pay: (orderId: number) => request<any>(`/orders/${orderId}/pay`, { method: 'POST' }),
+  },
+
+  employees: {
+    list: (isActive?: boolean) =>
+      request<any[]>(`/employees${isActive !== undefined ? `?is_active=${isActive}` : ''}`),
+    create: (data: any) => request<any>('/employees', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: any) => request<any>(`/employees/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (employeeId: number) => request<any>(`/employees/${employeeId}`, { method: 'DELETE' }),
+    getMyStatus: () => request<any>('/employees/my-status'),
+    getAttendanceSummary: (period = 'daily') => request<any>(`/employees/attendance/summary?period=${period}`),
+    clockIn: (employeeId: number, notes?: string) =>
+      request<any>(`/employees/${employeeId}/clock-in`, { method: 'POST', body: JSON.stringify({ notes }) }),
+    clockOut: (employeeId: number, notes?: string) =>
+      request<any>(`/employees/${employeeId}/clock-out`, { method: 'POST', body: JSON.stringify({ notes }) }),
+    listShifts: (params?: { employee_id?: number; start_date?: string; end_date?: string }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/employees/shifts/all${qs ? `?${qs}` : ''}`);
+    },
+    updateShift: (shiftId: number, data: { start_time?: string; end_time?: string; notes?: string }) =>
+      request<any>(`/employees/shifts/${shiftId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    deleteShift: (shiftId: number) =>
+      request<any>(`/employees/shifts/${shiftId}`, { method: 'DELETE' }),
+    setAccount: (employeeId: number, data: any) =>
+      request<any>(`/employees/${employeeId}/account`, { method: 'POST', body: JSON.stringify(data) }),
+  },
+
+  reports: {
+    getDashboard: () => request<any>('/reports/dashboard'),
+    getCustomers: () => request<any>('/reports/customers'),
+    getBoardgames: () => request<any>('/reports/boardgames'),
+    getTables: () => request<any>('/reports/tables'),
+    getFinancial: () => request<any>('/reports/financial'),
+    getPopularCafeItems: () => request<any>('/reports/cafe-items'),
+    getCafeItems: () => request<any>('/reports/cafe-items'),
+    exportBoardgamesExcel: async (filename?: string) => {
+      const token = getToken();
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const url = `${BASE_URL}/reports/boardgames/export/excel`;
+      const response = await fetch(url, { headers });
+      if (!response.ok) throw new Error("خطا در دریافت فایل اکسل گزارش بردگیم‌ها");
+      const blob = await response.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = downloadUrl;
+      a.download = filename || `boardgames_report_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+    },
+    exportCafeItemsExcel: async (filename?: string) => {
+      const token = getToken();
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const url = `${BASE_URL}/reports/cafe-items/export/excel`;
+      const response = await fetch(url, { headers });
+      if (!response.ok) throw new Error("خطا در دریافت فایل اکسل گزارش اقلام کافه");
+      const blob = await response.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = downloadUrl;
+      a.download = filename || `popular_cafe_items_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+    },
+    exportTablesExcel: async (filename?: string) => {
+      const token = getToken();
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const url = `${BASE_URL}/reports/tables/export/excel`;
+      const response = await fetch(url, { headers });
+      if (!response.ok) throw new Error("خطا در دریافت فایل اکسل گزارش کارکرد میزها");
+      const blob = await response.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = downloadUrl;
+      a.download = filename || `tables_report_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+    },
+  },
+
+  settings: {
+    get: () => request<any>('/settings'),
+    update: (data: any) => request<any>('/settings', { method: 'PUT', body: JSON.stringify(data) }),
+  },
+
+  audit: {
+    list: (paramsOrSkip: any = 0, maybeLimit = 50) => {
+      const q = new URLSearchParams();
+      if (typeof paramsOrSkip === 'object' && paramsOrSkip !== null) {
+        Object.entries(paramsOrSkip).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      } else {
+        q.append('skip', String(paramsOrSkip || 0));
+        q.append('limit', String(maybeLimit || 50));
+      }
+      const qs = q.toString();
+      return request<any[]>(`/audit${qs ? `?${qs}` : ''}`);
+    },
+  },
+
+  backup: {
+    export: (filePath?: string) =>
+      request<any>('/backup/export', {
+        method: 'POST',
+        body: JSON.stringify({ file_path: filePath || undefined }),
+      }),
+    downloadUrl: () => {
+      const token = getToken();
+      return `${BASE_URL}/backup/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+    },
+    downloadBlob: async () => {
+      const token = getToken();
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      const url = `${BASE_URL}/backup/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+      const res = await fetch(url, {
+        method: 'GET',
+        headers,
+      });
+      if (!res.ok) {
+        let errDetail = 'خطا در دانلود فایل پشتیبان';
+        try {
+          const errJson = await res.json();
+          if (errJson.detail) {
+            errDetail = typeof errJson.detail === 'string' ? errJson.detail : JSON.stringify(errJson.detail);
+          }
+        } catch {}
+        throw new Error(errDetail);
+      }
+      return await res.blob();
+    },
+    import: (data: { file_path?: string; backup_data?: any; wipe_existing?: boolean }) =>
+      request<any>('/backup/import', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+    upload: async (file: File, wipeExisting = true) => {
+      const token = getToken();
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch(`${BASE_URL}/backup/upload?wipe_existing=${wipeExisting}`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: formData,
+      });
+
+      if (res.status === 401) {
+        if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+          clearAuth();
+          window.location.href = '/login';
+        }
+        throw new Error('نشست کاربری شما منقضی شده است. لطفاً مجدداً وارد سامانه شوید.');
+      }
+
+      if (!res.ok) {
+        let err = 'خطا در بارگذاری فایل پشتیبان';
+        try {
+          const text = await res.text();
+          try {
+            const j = JSON.parse(text);
+            if (j.detail) {
+              if (typeof j.detail === 'string') {
+                err = j.detail;
+              } else if (Array.isArray(j.detail)) {
+                err = j.detail.map((e: any) => e.msg || e.message || JSON.stringify(e)).join('، ');
+              } else {
+                err = JSON.stringify(j.detail);
+              }
+            } else if (j.message) {
+              err = j.message;
+            }
+          } catch {
+            if (text && text.length < 250) {
+              err = text;
+            }
+          }
+        } catch {}
+        throw new Error(err);
+      }
+      return res.json();
+    },
+  },
+  inventory: {
+    getItems: (params?: { search?: string; category?: string; stock_status?: string; is_active?: boolean; skip?: number; limit?: number }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/inventory/items${qs ? `?${qs}` : ""}`);
+    },
+    getItem: (id: number) => request<any>(`/inventory/items/${id}`),
+    createItem: (data: any) => request<any>("/inventory/items", { method: "POST", body: JSON.stringify(data) }),
+    updateItem: (id: number, data: any) => request<any>(`/inventory/items/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+    deactivateItem: (id: number) => request<any>(`/inventory/items/${id}/deactivate`, { method: "POST" }),
+    permanentDeleteItem: (id: number) => request<any>(`/inventory/items/${id}/permanent`, { method: "DELETE" }),
+    deleteItem: (id: number, permanent = false) => request<any>(`/inventory/items/${id}${permanent ? '?permanent=true' : ''}`, { method: "DELETE" }),
+    getItemTransactions: (id: number, params?: { skip?: number; limit?: number }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/inventory/items/${id}/transactions${qs ? `?${qs}` : ""}`);
+    },
+    getCategories: () => request<string[]>("/inventory/categories"),
+    getReceipts: (params?: { supplier?: string; start_date?: string; end_date?: string; skip?: number; limit?: number }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/inventory/receipts${qs ? `?${qs}` : ""}`);
+    },
+    getReceipt: (id: number) => request<any>(`/inventory/receipts/${id}`),
+    createReceipt: (data: any) => request<any>("/inventory/receipts", { method: "POST", body: JSON.stringify(data) }),
+    createAdjustment: (data: any) => request<any>("/inventory/adjustments", { method: "POST", body: JSON.stringify(data) }),
+    getRecipes: (isActive?: boolean) =>
+      request<any[]>(`/inventory/recipes${isActive !== undefined ? `?is_active=${isActive}` : ""}`),
+    getRecipe: (productId: number) => request<any>(`/inventory/recipes/${productId}`),
+    saveRecipe: (productId: number, data: any) =>
+      request<any>(`/inventory/recipes/${productId}`, { method: "POST", body: JSON.stringify(data) }),
+    deleteRecipe: (productId: number) =>
+      request<any>(`/inventory/recipes/${productId}`, { method: "DELETE" }),
+    getShoppingList: (includePurchased = false) =>
+      request<any[]>(`/inventory/shopping-list?include_purchased=${includePurchased}`),
+    addShoppingListEntry: (data: any) =>
+      request<any>("/inventory/shopping-list", { method: "POST", body: JSON.stringify(data) }),
+    updateShoppingListEntry: (id: number, data: any) =>
+      request<any>(`/inventory/shopping-list/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+    deleteShoppingListEntry: (id: number) =>
+      request<any>(`/inventory/shopping-list/${id}`, { method: "DELETE" }),
+    toggleShoppingListPurchased: (id: number) =>
+      request<any>(`/inventory/shopping-list/${id}/mark-purchased`, { method: "POST" }),
+    autoGenerateShoppingList: () =>
+      request<any>("/inventory/shopping-list/auto-generate", { method: "POST" }),
+    getDashboardStats: () => request<any>("/inventory/reports/dashboard"),
+    getBatches: (params?: { item_id?: number; only_available?: boolean; skip?: number; limit?: number }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/inventory/batches${qs ? `?${qs}` : ""}`);
+    },
+    getItemBatches: (itemId: number) => request<any[]>(`/inventory/items/${itemId}/batches`),
+    getDiscrepancies: (params?: { status?: string; invoice_id?: number; item_id?: number; skip?: number; limit?: number }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/inventory/discrepancies${qs ? `?${qs}` : ""}`);
+    },
+    getDiscrepancy: (id: number) => request<any>(`/inventory/discrepancies/${id}`),
+    resolveDiscrepancy: (id: number, data: { status: "REVIEWED" | "RESOLVED"; resolution_notes?: string }) =>
+      request<any>(`/inventory/discrepancies/${id}/resolve`, { method: "PUT", body: JSON.stringify(data) }),
+    getAllocations: (params?: { invoice_id?: number; batch_id?: number; item_id?: number; skip?: number; limit?: number }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/inventory/allocations${qs ? `?${qs}` : ""}`);
+    },
+    getItemMovementReport: (itemId: number, dateFrom: string, dateTo: string) =>
+      request<any>(`/inventory/reports/movement?item_id=${itemId}&date_from=${encodeURIComponent(dateFrom)}&date_to=${encodeURIComponent(dateTo)}`),
+    exportMovementReportCsv: async (itemId: number, dateFrom: string, dateTo: string) => {
+      const token = getToken();
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const url = `${BASE_URL}/inventory/reports/movement/export/csv?item_id=${itemId}&date_from=${encodeURIComponent(dateFrom)}&date_to=${encodeURIComponent(dateTo)}`;
+      const res = await fetch(url, { headers });
+      if (!res.ok) throw new Error("خطا در دریافت خروجی CSV");
+      const blob = await res.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = downloadUrl;
+      a.download = `inventory_movement_${itemId}_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    },
+    getTransactions: (params?: { item_id?: number; transaction_type?: string; invoice_id?: number; receipt_id?: number; start_date?: string; end_date?: string; skip?: number; limit?: number }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/inventory/transactions${qs ? `?${qs}` : ""}`);
+    },
+  },
+};

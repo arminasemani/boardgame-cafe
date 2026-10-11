@@ -1,0 +1,460 @@
+'use client';
+
+import { useState } from 'react';
+import { api } from '@/lib/api';
+import { showToast } from '@/components/Toast';
+import { canAccessManagement, getStoredUser } from '@/lib/auth';
+import { toPersianDigits, formatDate, formatDateTime } from '@/lib/utils';
+
+export default function BackupPage() {
+  const user = getStoredUser();
+  const isMgmt = canAccessManagement(user?.role);
+
+  const [activeTab, setActiveTab] = useState<'export' | 'import'>('export');
+
+  // Export State
+  const [exportPath, setExportPath] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [lastExportResult, setLastExportResult] = useState<any>(null);
+
+  // Import State
+  const [importPath, setImportPath] = useState('');
+  const [wipeExisting, setWipeExisting] = useState(true);
+  const [importing, setImporting] = useState(false);
+  const [lastImportResult, setLastImportResult] = useState<any>(null);
+
+  // Upload State
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  // 1. Handle Export to Server Path
+  async function handleExportToServer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!exportPath.trim()) {
+      showToast('لطفاً مسیر ذخیره‌سازی را مشخص کنید', 'error');
+      return;
+    }
+
+    setExporting(true);
+    try {
+      const res = await api.backup.export(exportPath.trim());
+      setLastExportResult(res);
+      showToast(res.message || 'پشتیبان‌گیری در مسیر سرور با موفقیت انجام شد', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'خطا در پشتیبان‌گیری', 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  // 2. Handle Browser Download
+  async function handleDownloadBackup() {
+    setExporting(true);
+    try {
+      showToast('در حال آماده‌سازی و دانلود فایل پشتیبان...', 'info');
+      const blob = await api.backup.downloadBlob();
+      const blobUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = `boardgame_cafe_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(blobUrl);
+      document.body.removeChild(a);
+      showToast('فایل پشتیبان دیتابیس با موفقیت دانلود شد', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'خطا در دانلود فایل پشتیبان', 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  // 3. Handle Import from Server Path
+  async function handleImportFromServer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!importPath.trim()) {
+      showToast('لطفاً مسیر فایل پشتیبان در سرور را وارد کنید', 'error');
+      return;
+    }
+
+    const confirmMsg = wipeExisting
+      ? 'آیا از بازیابی اطلاعات اطمینان دارید؟ تمامی داده‌های فعلی پاک و با محتوای این فایل جایگزین خواهند شد.'
+      : 'آیا از بازیابی اطلاعات اطمینان دارید؟';
+    if (!confirm(confirmMsg)) return;
+
+    setImporting(true);
+    try {
+      const res = await api.backup.import({
+        file_path: importPath.trim(),
+        wipe_existing: wipeExisting,
+      });
+      setLastImportResult(res);
+      showToast(res.message || 'اطلاعات دیتابیس با موفقیت بازیابی شد', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'خطا در بازیابی اطلاعات', 'error');
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  // 4. Handle File Upload Import
+  async function handleUploadBackup(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedFile) {
+      showToast('لطفاً یک فایل پشتیبان با پسوند .json انتخاب کنید', 'error');
+      return;
+    }
+
+    const confirmMsg = wipeExisting
+      ? 'آیا از بارگذاری و بازیابی این فایل اطمینان دارید؟ تمامی داده‌های فعلی پاک و اطلاعات این فایل جایگزین خواهند شد.'
+      : 'آیا از بارگذاری و بازیابی اطلاعات این فایل اطمینان دارید؟';
+    if (!confirm(confirmMsg)) return;
+
+    setUploading(true);
+    try {
+      showToast('در حال بررسی فایل و بازیابی اطلاعات پایگاه داده...', 'info');
+
+      // 1. Read and parse JSON client-side first
+      const fileContent = await selectedFile.text();
+      let backupData: any = null;
+      try {
+        backupData = JSON.parse(fileContent);
+      } catch (parseErr: any) {
+        throw new Error('فایل انتخاب‌شده یک فایل JSON معتبر نیست. لطفاً فایل خروجی پشتیبان را انتخاب نمایید.');
+      }
+
+      // 2. Primary method: send parsed JSON directly via api.backup.import
+      try {
+        const res = await api.backup.import({
+          backup_data: backupData,
+          wipe_existing: wipeExisting,
+        });
+        setLastImportResult(res);
+        showToast(res.message || 'فایل پشتیبان با موفقیت بازیابی شد', 'success');
+        setSelectedFile(null);
+        return;
+      } catch (importErr: any) {
+        console.warn('Direct JSON import error, falling back to upload endpoint:', importErr);
+        // 3. Fallback method: send multipart file to api.backup.upload
+        const res = await api.backup.upload(selectedFile, wipeExisting);
+        setLastImportResult(res);
+        showToast(res.message || 'فایل پشتیبان با موفقیت بازیابی شد', 'success');
+        setSelectedFile(null);
+      }
+    } catch (err: any) {
+      showToast(err.message || 'خطا در بارگذاری و بازیابی فایل پشتیبان', 'error');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  const tableLabels: Record<string, string> = {
+    users: 'کاربران سیستم',
+    employees: 'پرسنل و کارمندان',
+    employee_shifts: 'شیفت‌های کاری پرسنل',
+    membership_levels: 'سطوح عضویت باشگاه',
+    customers: 'مشتریان و اعضا',
+    customer_points_transactions: 'تراکنش‌های امتیاز وفاداری',
+    customer_visits: 'سوابق مراجعه مشتریان',
+    cafe_tables: 'میزهای کافه',
+    shelves: 'قفسه‌های سالن',
+    shelf_positions: 'جایگاه‌های بازی‌ها',
+    boardgames: 'آرشیو بردگیم‌ها',
+    game_sessions: 'نشست‌های بازی',
+    game_session_segments: 'سگمنت‌های بازی در نشست‌ها',
+    session_participants: 'بازیکنان و مراجعین نشست‌ها',
+    checkouts: 'سوابق تسویه گذشته',
+    reservations: 'رزرواسیون‌ها',
+    products: 'منوی کافه و کالاها',
+    orders: 'سفارشات ثبت‌شده',
+    order_items: 'اقلام سفارشات',
+    invoices: 'فاکتورهای مالی',
+    invoice_items: 'اقلام فاکتورها',
+    payments: 'پرداخت‌ها و تراکنش‌ها',
+    settings: 'تنظیمات پایه سیستم',
+    audit_logs: 'لاگ‌های امنیتی و رویدادها',
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div>
+          <h2 className="text-xl font-extrabold text-slate-800 flex items-center gap-2">
+            <span>💾</span> پشتیبان‌گیری و بازیابی داده‌ها (Backup & Restore)
+          </h2>
+          <p className="text-xs text-slate-500 mt-1">
+            تهیه خروجی کامل از کلیه دیتابیس‌ها در مسیر دلخواه سرور یا فایل دانلودی، و بازیابی اطلاعات از مسیر دلخواه یا فایل بارگذاری‌شده.
+          </p>
+        </div>
+
+        {/* Tab Switcher */}
+        <div className="flex bg-slate-100 p-1 rounded-xl">
+          <button
+            onClick={() => setActiveTab('export')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+              activeTab === 'export' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            📤 تهیه پشتیبان (Export)
+          </button>
+          <button
+            onClick={() => setActiveTab('import')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+              activeTab === 'import' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            📥 بازیابی اطلاعات (Restore)
+          </button>
+        </div>
+      </div>
+
+      {/* Access Guard */}
+      {!isMgmt && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl p-4 text-xs font-bold">
+          ⚠️ توجه: عملیات پشتیبان‌گیری و بازیابی تنها برای مدیران سیستم (مدیر ارشد و مدیر شیفت) مجاز است.
+        </div>
+      )}
+
+      {/* EXPORT TAB */}
+      {activeTab === 'export' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Main Export Card */}
+          <div className="lg:col-span-2 space-y-6">
+            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 mb-1">
+                  روش اول: ذخیره فایل پشتیبان در مسیر دلخواه سرور
+                </h3>
+                <p className="text-xs text-slate-500">
+                  می‌توانید فایل JSON حاوی اطلاعات کامل ۲۴ جدول دیتابیس را مستقیماً در یک مسیر مشخص از سرور ذخیره نمایید.
+                </p>
+              </div>
+
+              <form onSubmit={handleExportToServer} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    مسیر کامل فایل مقصد روی سرور:
+                  </label>
+                  <input
+                    type="text"
+                    value={exportPath}
+                    onChange={(e) => setExportPath(e.target.value)}
+                    placeholder="/tmp/cafe_backup_2026.json یا /data/backups/backup.json"
+                    className="w-full px-4 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 font-mono text-left"
+                    dir="ltr"
+                  />
+                  <span className="text-[11px] text-slate-400 mt-1 block">
+                    نمونه: <code className="text-amber-800">/tmp/boardgame_cafe_backup.json</code>
+                  </span>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={exporting || !isMgmt}
+                  className="py-2.5 px-5 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
+                >
+                  <span>{exporting ? '⏳' : '💾'}</span>
+                  {exporting ? 'در حال تهیه پشتیبان...' : 'ذخیره در مسیر مشخص‌شده'}
+                </button>
+              </form>
+
+              <hr className="border-slate-100" />
+
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 mb-1">
+                  روش دوم: دانلود مستقیم فایل پشتیبان روی دستگاه شما
+                </h3>
+                <p className="text-xs text-slate-500 mb-4">
+                  دانلود یک کپی استاندارد از کل داده‌های دیتابیس در قالب فایل استاندارد JSON بر روی کامپیوتر یا موبایل.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadBackup}
+                  disabled={!isMgmt || exporting}
+                  className="py-2.5 px-5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
+                >
+                  <span>⬇️</span> {exporting ? 'در حال آماده‌سازی و دریافت...' : 'دانلود مستقیم فایل کامل پشتیبان (JSON)'}
+                </button>
+              </div>
+            </div>
+
+            {/* Last Export Result */}
+            {lastExportResult && (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center gap-2 text-emerald-900 font-bold text-xs">
+                  <span>✅</span> {lastExportResult.message}
+                </div>
+                {lastExportResult.file_path && (
+                  <div className="text-xs text-emerald-800 font-mono bg-white/80 p-2.5 rounded-xl border border-emerald-100" dir="ltr">
+                    مسیر فایل: {lastExportResult.file_path}
+                  </div>
+                )}
+                <div className="text-[11px] text-emerald-700">
+                  زمان ثبت: {formatDateTime(lastExportResult.timestamp)}
+                </div>
+
+                {lastExportResult.counts && (
+                  <div className="pt-2">
+                    <div className="text-xs font-bold text-emerald-950 mb-2">تعداد رکوردهای ذخیره‌شده:</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {Object.entries(lastExportResult.counts).map(([tbl, cnt]: any) => (
+                        <div key={tbl} className="bg-white p-2 rounded-lg border border-emerald-100 text-[11px] flex justify-between">
+                          <span className="text-slate-600 truncate">{tableLabels[tbl] || tbl}:</span>
+                          <span className="font-bold text-slate-900">{toPersianDigits(cnt)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Sidebar / Info Card */}
+          <div className="space-y-4">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+              <h4 className="font-extrabold text-sm text-slate-900">محتوای بسته پشتیبان</h4>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                نسخه پشتیبان شامل تمامی داده‌های ساختاری و عملیاتی سامانه با حفظ دقیق کلیدها و روابط خارجی است:
+              </p>
+              <ul className="text-xs text-slate-600 space-y-1.5 list-disc list-inside">
+                <li>کاربران، پرسنل و سوابق شیفت‌ها</li>
+                <li>میزها، قفسه‌ها و جایگاه‌های بازی</li>
+                <li>۹۸ بازی بردگیم و کدهای QR</li>
+                <li>منوی کافه و دسته‌بندی اقلام</li>
+                <li>مشتریان و سطوح وفاداری باشگاه</li>
+                <li>نشست‌های بازی، سگمنت‌ها و بازیکنان</li>
+                <li>سفارشات، فاکتورها و پرداخت‌ها</li>
+                <li>رزرواسیون‌ها و تنظیمات نرخ و رند شدن</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IMPORT / RESTORE TAB */}
+      {activeTab === 'import' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 space-y-6">
+            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6">
+              {/* Wipe Checkbox */}
+              <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3.5 flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  id="wipeExistingCheck"
+                  checked={wipeExisting}
+                  onChange={(e) => setWipeExisting(e.target.checked)}
+                  className="w-4 h-4 text-amber-800 rounded-sm focus:ring-amber-500"
+                />
+                <label htmlFor="wipeExistingCheck" className="text-xs font-bold text-amber-900 cursor-pointer">
+                  پاک‌سازی کامل دیتابیس قبل از بازیابی داده‌های جدید (توصیه‌شده جهت جلوگیری از تکرار داده‌ها)
+                </label>
+              </div>
+
+              {/* Option A: Import from Server File Path */}
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 mb-1">
+                  روش اول: بازیابی از مسیر دلخواه در سرور
+                </h3>
+                <p className="text-xs text-slate-500 mb-3">
+                  مسیر فایل پشتیبان JSON موجود در سرور را وارد نمایید:
+                </p>
+
+                <form onSubmit={handleImportFromServer} className="space-y-4">
+                  <div>
+                    <input
+                      type="text"
+                      value={importPath}
+                      onChange={(e) => setImportPath(e.target.value)}
+                      placeholder="/tmp/cafe_backup_2026.json"
+                      className="w-full px-4 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-rose-500 font-mono text-left"
+                      dir="ltr"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={importing || !isMgmt}
+                    className="py-2.5 px-5 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
+                  >
+                    <span>{importing ? '⏳' : '📥'}</span>
+                    {importing ? 'در حال بازیابی اطلاعات...' : 'بازیابی از مسیر سرور'}
+                  </button>
+                </form>
+              </div>
+
+              <hr className="border-slate-100" />
+
+              {/* Option B: Upload file from computer */}
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 mb-1">
+                  روش دوم: بارگذاری فایل پشتیبان از دستگاه شما
+                </h3>
+                <p className="text-xs text-slate-500 mb-3">
+                  فایل پشتیبان <code className="text-slate-800 font-bold">.json</code> را انتخاب و بارگذاری نمایید:
+                </p>
+
+                <form onSubmit={handleUploadBackup} className="space-y-4">
+                  <div>
+                    <input
+                      type="file"
+                      accept=".json"
+                      onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                      className="text-xs text-slate-600 file:mr-0 file:ml-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 cursor-pointer"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={uploading || !selectedFile || !isMgmt}
+                    className="py-2.5 px-5 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
+                  >
+                    <span>{uploading ? '⏳' : '📤'}</span>
+                    {uploading ? 'در حال بارگذاری و بازیابی...' : 'بارگذاری و بازیابی دیتابیس'}
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            {/* Last Import Result */}
+            {lastImportResult && (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center gap-2 text-emerald-900 font-bold text-xs">
+                  <span>🎉</span> {lastImportResult.message}
+                </div>
+
+                {lastImportResult.restored_counts && (
+                  <div className="pt-2">
+                    <div className="text-xs font-bold text-emerald-950 mb-2">رکوردهای با موفقیت بازیابی‌شده:</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {Object.entries(lastImportResult.restored_counts).map(([tbl, cnt]: any) => (
+                        <div key={tbl} className="bg-white p-2 rounded-lg border border-emerald-100 text-[11px] flex justify-between">
+                          <span className="text-slate-600 truncate">{tableLabels[tbl] || tbl}:</span>
+                          <span className="font-bold text-slate-900">{toPersianDigits(cnt)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Safety Notice */}
+          <div className="space-y-4">
+            <div className="bg-rose-50 border border-rose-200 p-5 rounded-2xl shadow-xs space-y-2.5">
+              <h4 className="font-black text-sm text-rose-900 flex items-center gap-1.5">
+                <span>⚠️</span> احتیاط در بازیابی
+              </h4>
+              <p className="text-xs text-rose-800 leading-relaxed">
+                فرآیند بازیابی، ساختار داده‌های دیتابیس را به حالت زمان تهیه فایل بازمی‌گرداند. پیش از انجام بازیابی در محیط عملیاتی، توصیه می‌شود از داده‌های فعلی یک نسخه پشتیبان جدید تهیه فرمایید.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

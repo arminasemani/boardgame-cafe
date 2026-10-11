@@ -1,0 +1,185 @@
+@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --foreground-rgb: 30, 32, 41;
+  --background-start-rgb: 248, 249, 250;
+  --background-end-rgb: 241, 243, 245;
+}
+
+body {
+  font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  direction: rtl;
+  text-align: right;
+  background-color: #f8f9fa;
+  color: #1e2029;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Custom scrollbar for Persian RTL */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* ========================================================================= */
+/* DARK MODE OVERRIDES & THEMING */
+/* ========================================================================= */
+.dark body {
+  background-color: #0b0f19 !important;
+  color: #f1f5f9 !important;
+}
+
+.dark ::-webkit-scrollbar-track {
+  background: #111827;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #374151;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #4b5563;
+}
+
+/* Backgrounds & Cards */
+.dark .bg-white {
+  background-color: #111827 !important;
+  color: #f1f5f9;
+}
+.dark .bg-slate-50,
+.dark .bg-slate-50\/50,
+.dark .bg-slate-50\/60,
+.dark .bg-slate-50\/70,
+.dark .bg-slate-50\/80 {
+  background-color: #1a2234 !important;
+  color: #f1f5f9;
+}
+.dark .bg-slate-100 {
+  background-color: #242f42 !important;
+  color: #f1f5f9;
+}
+.dark .hover\:bg-slate-50:hover {
+  background-color: #1f293d !important;
+}
+.dark .hover\:bg-slate-100:hover {
+  background-color: #2b384e !important;
+}
+
+/* Borders */
+.dark .border-slate-100,
+.dark .border-slate-200,
+.dark .border-slate-200\/80,
+.dark .border-slate-300 {
+  border-color: #283347 !important;
+}
+.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #283347 !important;
+}
+
+/* Text Colors */
+.dark .text-slate-900,
+.dark .text-slate-800 {
+  color: #f8fafc !important;
+}
+.dark .text-slate-700,
+.dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+.dark .text-slate-500,
+.dark .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+/* Form inputs, textareas, selects */
+.dark input[type="text"],
+.dark input[type="number"],
+.dark input[type="date"],
+.dark input[type="file"],
+.dark select,
+.dark textarea {
+  background-color: #1a2234 !important;
+  border-color: #374151 !important;
+  color: #f8fafc !important;
+}
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #64748b !important;
+}
+
+/* Amber thematic accents in dark mode */
+.dark .bg-amber-50,
+.dark .bg-amber-50\/60,
+.dark .bg-amber-50\/70,
+.dark .bg-amber-50\/80 {
+  background-color: #2a1c12 !important;
+  border-color: #78350f !important;
+  color: #fde68a !important;
+}
+.dark .text-amber-900,
+.dark .text-amber-950,
+.dark .text-amber-800 {
+  color: #fde68a !important;
+}
+.dark .border-amber-100,
+.dark .border-amber-200,
+.dark .border-amber-200\/80 {
+  border-color: #78350f !important;
+}
+
+/* Status Badges */
+.dark .bg-emerald-50,
+.dark .bg-emerald-100 {
+  background-color: #063c28 !important;
+  border-color: #065f46 !important;
+  color: #6ee7b7 !important;
+}
+.dark .text-emerald-800,
+.dark .text-emerald-700,
+.dark .text-emerald-900 {
+  color: #6ee7b7 !important;
+}
+
+.dark .bg-rose-50,
+.dark .bg-rose-100 {
+  background-color: #3f1118 !important;
+  border-color: #881337 !important;
+  color: #fca5a5 !important;
+}
+.dark .text-rose-700,
+.dark .text-rose-800,
+.dark .text-rose-900 {
+  color: #fca5a5 !important;
+}
+
+/* Header & Sidebar in Dark Mode */
+.dark header {
+  background-color: #111827 !important;
+  border-color: #1f2937 !important;
+}
+.dark aside {
+  background-color: #111827 !important;
+  border-color: #1f2937 !important;
+}
+
+@keyframes pulse-subtle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.85; }
+}
+
+.animate-pulse-subtle {
+  animation: pulse-subtle 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}

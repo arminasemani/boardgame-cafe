@@ -1,0 +1,1000 @@
+from typing import List, Optional, Any
+from datetime import datetime, date, timezone, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import HTMLResponse, StreamingResponse
+import io
+from app.services.excel_export_service import build_invoices_excel
+from sqlalchemy.orm import Session
+from sqlalchemy import desc, or_
+
+from app.api.deps import get_db, get_current_user, require_staff_or_above, require_manager_or_admin
+from app.models.user import User
+from app.models.invoice import Invoice, InvoiceItem, Payment
+from app.models.customer import Customer, CustomerPointsTransaction
+from app.models.session import GameSession, SessionParticipant, Checkout
+from app.models.order import Order, OrderItem, Product
+from app.models.table import CafeTable
+from app.models.boardgame import Boardgame
+from app.schemas.invoice import InvoiceOut, InvoiceDetailOut, InvoiceUpdate, InvoiceVoidRequest
+from app.services.billing_service import (
+    recalculate_customer_stats,
+    calculate_participant_cost,
+    get_game_service_hourly_price,
+    get_billing_interval_minutes,
+    get_points_award_rate
+)
+from app.services.audit_service import log_action
+
+router = APIRouter()
+
+@router.get("", response_model=List[InvoiceOut])
+def list_invoices(
+    invoice_number: Optional[str] = None,
+    customer_id: Optional[int] = None,
+    customer_name: Optional[str] = None,
+    customer_phone: Optional[str] = None,
+    table_id: Optional[int] = None,
+    table_number: Optional[int] = None,
+    boardgame_id: Optional[int] = None,
+    product_ids: Optional[str] = None,
+    employee_id: Optional[int] = None,
+    status_filter: Optional[str] = Query(None, alias="status"),
+    payment_status: Optional[str] = None,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    min_amount: Optional[float] = None,
+    max_amount: Optional[float] = None,
+    include_voided: bool = True,
+    only_deleted: bool = False,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if only_deleted or (status_filter and status_filter.upper() in ["DELETED", "TRASH"]):
+        query = db.query(Invoice).filter(Invoice.is_deleted == True)
+    else:
+        query = db.query(Invoice).filter(Invoice.is_deleted == False)
+        if status_filter and status_filter.upper() not in ["ALL", ""]:
+            query = query.filter(Invoice.status == status_filter)
+
+    if invoice_number:
+        query = query.filter(Invoice.invoice_number.ilike(f"%{invoice_number}%"))
+    if customer_id:
+        query = query.filter(Invoice.customer_id == customer_id)
+    if customer_name or customer_phone:
+        query = query.join(Customer, Invoice.customer_id == Customer.id, isouter=True)
+        if customer_name:
+            query = query.filter(Customer.name.ilike(f"%{customer_name}%"))
+        if customer_phone:
+            query = query.filter(Customer.phone.ilike(f"%{customer_phone}%"))
+    if table_id:
+        query = query.filter(Invoice.table_id == table_id)
+    if table_number:
+        query = query.join(CafeTable, Invoice.table_id == CafeTable.id, isouter=True).filter(CafeTable.table_number == table_number)
+    if boardgame_id:
+        query = query.join(GameSession, Invoice.session_id == GameSession.id, isouter=True).filter(GameSession.boardgame_id == boardgame_id)
+    if product_ids:
+        try:
+            pids = [int(p.strip()) for p in product_ids.split(',') if p.strip()]
+            if pids:
+                query = query.join(InvoiceItem, Invoice.id == InvoiceItem.invoice_id).filter(InvoiceItem.product_id.in_(pids)).distinct()
+        except ValueError:
+            pass
+    if employee_id:
+        query = query.filter(Invoice.created_by_id == employee_id)
+    if not (only_deleted or (status_filter and status_filter.upper() in ["DELETED", "TRASH"])):
+        if payment_status:
+            query = query.filter(or_(Invoice.payment_status == payment_status, Invoice.status == payment_status.upper()))
+        if not include_voided:
+            query = query.filter(Invoice.is_voided == False, Invoice.status != "VOID", Invoice.status != "CANCELLED")
+    if start_date:
+        query = query.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+    if end_date:
+        query = query.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+    if min_amount is not None:
+        query = query.filter(Invoice.final_amount >= min_amount)
+    if max_amount is not None:
+        query = query.filter(Invoice.final_amount <= max_amount)
+
+    return query.order_by(desc(Invoice.created_at)).offset(skip).limit(limit).all()
+
+@router.get("/export/excel")
+def export_invoices_excel(
+    invoice_ids: Optional[str] = None,
+    customer_name: Optional[str] = None,
+    table_id: Optional[int] = None,
+    table_number: Optional[int] = None,
+    boardgame_id: Optional[int] = None,
+    product_ids: Optional[str] = None,
+    status_filter: Optional[str] = Query(None, alias="status"),
+    payment_method: Optional[str] = None,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    search: Optional[str] = None,
+    only_deleted: bool = False,
+    export_type: str = "all",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    query = db.query(Invoice)
+
+    if only_deleted or (status_filter and status_filter.upper() in ["DELETED", "TRASH"]):
+        query = query.filter(Invoice.is_deleted == True)
+    else:
+        query = query.filter(Invoice.is_deleted == False)
+
+    if invoice_ids:
+        try:
+            ids = [int(i.strip()) for i in invoice_ids.split(",") if i.strip()]
+            if ids:
+                query = query.filter(Invoice.id.in_(ids))
+        except ValueError:
+            pass
+
+    if status_filter and status_filter.upper() not in ["ALL", "DELETED", "TRASH"]:
+        query = query.filter(Invoice.status == status_filter)
+
+    if payment_method and payment_method.upper() != "ALL":
+        query = query.filter(Invoice.payment_method == payment_method)
+
+    if table_id:
+        query = query.filter(Invoice.table_id == table_id)
+    if boardgame_id:
+        query = query.join(GameSession, Invoice.session_id == GameSession.id, isouter=True).filter(GameSession.boardgame_id == boardgame_id)
+    if product_ids:
+        try:
+            pids = [int(p.strip()) for p in product_ids.split(',') if p.strip()]
+            if pids:
+                query = query.join(InvoiceItem, Invoice.id == InvoiceItem.invoice_id).filter(InvoiceItem.product_id.in_(pids)).distinct()
+        except ValueError:
+            pass
+
+    if start_date:
+        query = query.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+    if end_date:
+        query = query.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+
+    if search:
+        search_term = f"%{search.strip()}%"
+        query = query.outerjoin(Customer, Invoice.customer_id == Customer.id).outerjoin(CafeTable, Invoice.table_id == CafeTable.id).filter(
+            or_(
+                Invoice.invoice_number.ilike(search_term),
+                Customer.name.ilike(search_term),
+                Customer.phone.ilike(search_term),
+                Invoice.notes.ilike(search_term)
+            )
+        )
+
+    invoices = query.order_by(desc(Invoice.created_at)).all()
+    excel_bytes = build_invoices_excel(invoices, export_type=export_type)
+
+    filename = f"invoices_report_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    return StreamingResponse(
+        io.BytesIO(excel_bytes),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}",
+            "Access-Control-Expose-Headers": "Content-Disposition"
+        }
+    )
+
+
+@router.get("/{invoice_id}", response_model=InvoiceDetailOut)
+def get_invoice(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
+
+    out = InvoiceDetailOut.from_orm(invoice)
+    if invoice.session:
+        session = invoice.session
+        out.game_segments = [
+            {
+                "id": seg.id,
+                "boardgame_name": seg.boardgame.persian_name if seg.boardgame else "",
+                "start_time": seg.start_time,
+                "end_time": seg.end_time,
+                "duration_minutes": round(max(0, ((seg.end_time or invoice.created_at) - seg.start_time).total_seconds() / 60.0), 1)
+            }
+            for seg in session.segments
+        ]
+        out.participants = [
+            {
+                "id": p.id,
+                "name": p.name,
+                "customer_id": p.customer_id,
+                "is_club_member": p.is_club_member,
+                "join_time": p.join_time,
+                "leave_time": p.leave_time,
+                "actual_minutes": p.actual_minutes,
+                "billable_minutes": p.billable_minutes,
+                "total_charge": p.total_charge,
+                "status": p.status
+            }
+            for p in session.participants
+        ]
+    return out
+
+@router.put("/{invoice_id}", response_model=InvoiceOut)
+def update_invoice(
+    invoice_id: int,
+    inv_in: InvoiceUpdate,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin)
+):
+    invoice = db.query(Invoice).filter(Invoice.id == invoice_id, Invoice.is_deleted == False).first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
+
+    if invoice.is_voided:
+        raise HTTPException(status_code=400, detail="امکان ویرایش فاکتور ابطال‌شده وجود ندارد")
+
+    old_discount = invoice.discount_amount
+    old_final = invoice.final_amount
+    old_method = invoice.payment_method
+    old_created_at = invoice.created_at
+    old_game_fee = invoice.game_service_fee
+    old_orders_fee = invoice.orders_fee
+
+    update_data = inv_in.dict(exclude_unset=True)
+
+    # 1. Update basic fields
+    if "notes" in update_data:
+        invoice.notes = update_data["notes"]
+
+    if "payment_method" in update_data and update_data["payment_method"]:
+        invoice.payment_method = update_data["payment_method"]
+        for pmt in invoice.payments:
+            pmt.payment_method = update_data["payment_method"]
+
+    if "created_at" in update_data and update_data["created_at"]:
+        invoice.created_at = update_data["created_at"]
+        for pmt in invoice.payments:
+            pmt.created_at = update_data["created_at"]
+
+    if "payment_status" in update_data and update_data["payment_status"]:
+        invoice.payment_status = update_data["payment_status"]
+
+    if "status" in update_data and update_data["status"]:
+        invoice.status = update_data["status"]
+
+    # 2. Update Cafe Items if provided
+    if inv_in.cafe_items is not None:
+        existing_products = [it for it in invoice.items if it.item_type == "product"]
+        for it in existing_products:
+            db.delete(it)
+
+        for c_item in inv_in.cafe_items:
+            qty = float(c_item.quantity or 0.0)
+            if qty <= 0:
+                continue
+            prod_id = c_item.product_id
+            title = c_item.title
+            unit_price = float(c_item.unit_price or 0.0) if c_item.unit_price is not None else 0.0
+            if prod_id:
+                prod = db.query(Product).filter(Product.id == prod_id).first()
+                if prod:
+                    if not title:
+                        title = prod.persian_name or prod.name
+                    if unit_price <= 0:
+                        unit_price = float(prod.price)
+            if not title:
+                title = "کالای کافه"
+            tot_price = float(c_item.total_price) if c_item.total_price is not None else round(qty * unit_price)
+
+            new_it = InvoiceItem(
+                invoice_id=invoice.id,
+                item_type="product",
+                product_id=prod_id,
+                participant_id=c_item.participant_id,
+                title=title,
+                quantity=qty,
+                unit_price=unit_price,
+                total_price=tot_price,
+                notes=c_item.notes
+            )
+            db.add(new_it)
+
+    # 3. Update Player Numbers and Time if provided
+    if inv_in.player_numbers is not None or inv_in.game_duration_minutes is not None or inv_in.game_service_items is not None:
+        interval = get_billing_interval_minutes(db)
+
+        if inv_in.game_service_items is not None:
+            existing_gs = [it for it in invoice.items if it.item_type == "game_service"]
+            for it in existing_gs:
+                db.delete(it)
+
+            player_count = len(inv_in.game_service_items)
+            dur_mins = float(inv_in.game_duration_minutes or 0.0)
+            rate = float(inv_in.hourly_rate or get_game_service_hourly_price(db))
+            for idx, g_item in enumerate(inv_in.game_service_items):
+                act_min = float(g_item.actual_minutes if g_item.actual_minutes is not None else (inv_in.game_duration_minutes or 60.0))
+                dur_mins = max(dur_mins, act_min)
+                p_rate = float(g_item.unit_price if g_item.unit_price is not None else rate)
+                max_h = get_max_billable_hours(db)
+                b_min, b_hrs, cost = calculate_participant_cost(act_min, p_rate, interval, max_hours=max_h)
+                tot_price = float(g_item.total_price if g_item.total_price is not None else cost)
+
+                new_gs = InvoiceItem(
+                    invoice_id=invoice.id,
+                    item_type="game_service",
+                    participant_id=g_item.participant_id,
+                    title=g_item.title or f"سرویس بازی (بازیکن {idx + 1})",
+                    quantity=float(g_item.quantity or 1.0),
+                    unit_price=p_rate,
+                    total_price=tot_price,
+                    actual_minutes=act_min,
+                    billable_minutes=b_min,
+                    notes=g_item.notes
+                )
+                db.add(new_gs)
+        else:
+            existing_gs = [it for it in invoice.items if it.item_type == "game_service"]
+            for it in existing_gs:
+                db.delete(it)
+
+            player_count = int(inv_in.player_numbers if inv_in.player_numbers is not None else max(1, len(existing_gs), invoice.session.number_of_players if invoice.session else 1))
+            dur_mins = float(inv_in.game_duration_minutes if inv_in.game_duration_minutes is not None else (
+                (existing_gs[0].actual_minutes if existing_gs and existing_gs[0].actual_minutes else None) or
+                (invoice.session.duration_minutes if invoice.session else 60.0) or 60.0
+            ))
+            rate = float(inv_in.hourly_rate if inv_in.hourly_rate is not None else (
+                (existing_gs[0].unit_price if existing_gs and existing_gs[0].unit_price else None) or
+                get_game_service_hourly_price(db)
+            ))
+            max_h = get_max_billable_hours(db)
+            b_min, b_hrs, cost = calculate_participant_cost(dur_mins, rate, interval, max_hours=max_h)
+
+            if player_count > 0:
+                for idx in range(1, player_count + 1):
+                    new_gs = InvoiceItem(
+                        invoice_id=invoice.id,
+                        item_type="game_service",
+                        title=f"سرویس بازی (بازیکن {idx})",
+                        quantity=1.0,
+                        unit_price=rate,
+                        total_price=cost,
+                        actual_minutes=dur_mins,
+                        billable_minutes=b_min
+                    )
+                    db.add(new_gs)
+
+        # Synchronize linked GameSession
+        if invoice.session and player_count > 0:
+            sess = invoice.session
+            sess.number_of_players = player_count
+            sess.duration_minutes = dur_mins
+            if sess.start_time:
+                sess.end_time = sess.start_time + timedelta(minutes=dur_mins)
+            if sess.status == "cancelled":
+                sess.status = "completed"
+
+            # Sync segments
+            if sess.segments:
+                if len(sess.segments) == 1:
+                    seg = sess.segments[0]
+                    if seg.start_time:
+                        seg.end_time = seg.start_time + timedelta(minutes=dur_mins)
+                else:
+                    tot_seg = sum(max(0.0, ((s.end_time or sess.end_time or sess.created_at) - s.start_time).total_seconds() / 60.0) for s in sess.segments if s.start_time)
+                    if tot_seg > 0:
+                        scale = dur_mins / tot_seg
+                        cur_start = sess.start_time
+                        for s in sess.segments:
+                            if s.start_time and s.end_time:
+                                seg_d = max(0.0, (s.end_time - s.start_time).total_seconds() / 60.0) * scale
+                                s.start_time = cur_start
+                                s.end_time = cur_start + timedelta(minutes=seg_d)
+                                cur_start = s.end_time
+
+            # Sync participants
+            part_list = sess.participants
+            max_h = get_max_billable_hours(db)
+            b_min, b_hrs, cost = calculate_participant_cost(dur_mins, rate if "rate" in locals() else get_game_service_hourly_price(db), interval, max_hours=max_h)
+            for idx in range(min(len(part_list), player_count)):
+                p = part_list[idx]
+                p.actual_minutes = dur_mins
+                p.billable_minutes = b_min
+                p.total_charge = cost
+                if p.status == "cancelled":
+                    p.status = "completed"
+                db.add(p)
+            for idx in range(len(part_list), player_count):
+                new_p = SessionParticipant(
+                    session_id=sess.id,
+                    name=f"بازیکن {idx + 1}",
+                    status="completed",
+                    join_time=sess.start_time or invoice.created_at,
+                    leave_time=sess.end_time or invoice.created_at,
+                    actual_minutes=dur_mins,
+                    billable_minutes=b_min,
+                    applied_hourly_rate=rate if "rate" in locals() else get_game_service_hourly_price(db),
+                    total_charge=cost
+                )
+                db.add(new_p)
+            if len(part_list) > player_count:
+                for extra_p in part_list[player_count:]:
+                    db.delete(extra_p)
+
+            db.add(sess)
+
+    # 4. Flush and recalculate financial totals
+    db.flush()
+    curr_items = db.query(InvoiceItem).filter(InvoiceItem.invoice_id == invoice.id).all()
+    recalc_game_fee = sum(float(it.total_price or 0.0) for it in curr_items if it.item_type == "game_service")
+    recalc_orders_fee = sum(float(it.total_price or 0.0) for it in curr_items if it.item_type == "product")
+
+    invoice.game_service_fee = recalc_game_fee
+    invoice.orders_fee = recalc_orders_fee
+    invoice.subtotal = recalc_game_fee + recalc_orders_fee
+
+    if "discount_amount" in update_data and update_data["discount_amount"] is not None:
+        new_discount = float(update_data["discount_amount"])
+        if new_discount < 0:
+            raise HTTPException(status_code=400, detail="مبلغ تخفیف نمی‌تواند منفی باشد")
+        invoice.discount_amount = new_discount
+
+    invoice.final_amount = max(0.0, invoice.subtotal - invoice.discount_amount)
+
+    # Sync payments
+    if invoice.payments:
+        if len(invoice.payments) == 1:
+            invoice.payments[0].amount = invoice.final_amount
+            if "payment_method" in update_data and update_data["payment_method"]:
+                invoice.payments[0].payment_method = update_data["payment_method"]
+            if "created_at" in update_data and update_data["created_at"]:
+                invoice.payments[0].created_at = update_data["created_at"]
+    else:
+        pmt = Payment(
+            invoice_id=invoice.id,
+            amount=invoice.final_amount,
+            payment_method=invoice.payment_method,
+            status="success",
+            created_at=invoice.created_at
+        )
+        db.add(pmt)
+
+    pts_rate = get_points_award_rate(db)
+    invoice.points_earned = int(invoice.final_amount * (pts_rate / 100.0))
+
+    db.commit()
+    db.refresh(invoice)
+
+    # Recalculate customer statistics
+    if invoice.customer_id:
+        recalculate_customer_stats(db, invoice.customer_id)
+    if invoice.session:
+        for p in invoice.session.participants:
+            if p.customer_id:
+                recalculate_customer_stats(db, p.customer_id)
+    db.commit()
+
+    changes = []
+    if "discount_amount" in update_data and old_discount != invoice.discount_amount:
+        changes.append(f"تخفیف از {int(old_discount)} به {int(invoice.discount_amount)}")
+    if old_game_fee != invoice.game_service_fee:
+        changes.append(f"هزینه بازی از {int(old_game_fee)} به {int(invoice.game_service_fee)}")
+    if old_orders_fee != invoice.orders_fee:
+        changes.append(f"سفارشات کافه از {int(old_orders_fee)} به {int(invoice.orders_fee)}")
+    if old_final != invoice.final_amount:
+        changes.append(f"مبلغ نهایی از {int(old_final)} به {int(invoice.final_amount)}")
+    if "payment_method" in update_data and old_method != invoice.payment_method:
+        changes.append(f"روش پرداخت از {old_method} به {invoice.payment_method}")
+    if "created_at" in update_data and old_created_at != invoice.created_at:
+        changes.append(f"تاریخ ثبت به {invoice.created_at}")
+    if "notes" in update_data:
+        changes.append("یادداشت")
+
+    log_action(
+        db,
+        username=manager.username,
+        action="UPDATE_INVOICE",
+        entity="Invoice",
+        entity_id=str(invoice.id),
+        details=f"ویرایش فاکتور {invoice.invoice_number}: {', '.join(changes)}",
+        user_id=manager.id
+    )
+
+    return invoice
+
+@router.post("/{invoice_id}/void", response_model=InvoiceOut)
+@router.post("/{invoice_id}/cancel", response_model=InvoiceOut)
+def void_or_cancel_invoice(
+    invoice_id: int,
+    req: Optional[InvoiceVoidRequest] = None,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin)
+):
+    invoice = db.query(Invoice).filter(Invoice.id == invoice_id, Invoice.is_deleted == False).first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
+
+    if invoice.is_voided:
+        raise HTTPException(status_code=400, detail="این فاکتور قبلاً ابطال شده است")
+
+    reason = req.reason.strip() if req and req.reason else "ابطال توسط مدیر"
+
+    now = datetime.utcnow()
+    invoice.is_voided = True
+    invoice.voided_at = now
+    invoice.voided_by_id = manager.id
+    invoice.void_reason = reason
+    invoice.status = "VOID"
+    invoice.payment_status = "voided"
+
+    # 1. Reverse Points
+    if invoice.points_earned > 0 and invoice.customer_id:
+        rev_tx = CustomerPointsTransaction(
+            customer_id=invoice.customer_id,
+            points_change=-invoice.points_earned,
+            reason=f"ابطال امتیازات فاکتور {invoice.invoice_number} (علت: {reason})",
+            session_id=invoice.session_id,
+            created_at=now
+        )
+        db.add(rev_tx)
+
+    # 2. Release table & boardgame & cancel session only if no other paid invoice exists
+    if invoice.participant_id:
+        p = db.query(SessionParticipant).filter(SessionParticipant.id == invoice.participant_id).first()
+        if p:
+            other_part_inv = db.query(Invoice).filter(
+                Invoice.participant_id == p.id,
+                Invoice.id != invoice.id,
+                Invoice.is_deleted == False,
+                Invoice.is_voided == False,
+                Invoice.status.notin_(["VOID", "CANCELLED"]),
+                Invoice.payment_status.in_(["paid", "PAID"])
+            ).first()
+            if not other_part_inv:
+                p.status = "cancelled"
+                if p.customer_id:
+                    recalculate_customer_stats(db, p.customer_id)
+
+    if invoice.session:
+        sess = invoice.session
+        other_paid_sess_inv = db.query(Invoice).filter(
+            Invoice.session_id == sess.id,
+            Invoice.id != invoice.id,
+            Invoice.is_deleted == False,
+            Invoice.is_voided == False,
+            Invoice.status.notin_(["VOID", "CANCELLED"]),
+            Invoice.payment_status.in_(["paid", "PAID"])
+        ).first()
+
+        # If another paid invoice exists, or if this invoice was an unpaid 0-amount placeholder, do not cancel session
+        if not other_paid_sess_inv and (invoice.payment_status in ["paid", "PAID"] or float(invoice.final_amount or 0.0) > 0):
+            sess.status = "cancelled"
+            if not sess.end_time:
+                sess.end_time = now
+            if sess.table and sess.table.current_session_id == sess.id:
+                sess.table.status = "Available"
+                sess.table.current_session_id = None
+            if sess.boardgame and sess.boardgame.status == "In Use":
+                sess.boardgame.status = "Available"
+            for seg in sess.segments:
+                if seg.end_time is None:
+                    seg.end_time = now
+                    bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
+                    if bg and bg.status == "In Use":
+                        bg.status = "Available"
+            for p in sess.participants:
+                p.status = "cancelled"
+                if p.customer_id:
+                    recalculate_customer_stats(db, p.customer_id)
+
+            orders_to_delete = db.query(Order).filter(
+                (Order.session_id == sess.id) |
+                ((Order.table_id == sess.table_id) & (Order.payment_status.in_(["unpaid", "cancelled"])))
+            ).all()
+            for ord_obj in orders_to_delete:
+                db.delete(ord_obj)
+
+    # 3. Mark all payments linked to this invoice as voided
+    for pmt in invoice.payments:
+        pmt.status = "voided"
+
+    # 4. Remove any legacy Checkout record for this session
+    if invoice.session_id:
+        co = db.query(Checkout).filter(Checkout.session_id == invoice.session_id).first()
+        if co:
+            db.delete(co)
+
+    # 5. Restore consumed inventory for this invoice if any
+    from app.services.inventory_service import reverse_inventory_for_invoice
+    reverse_inventory_for_invoice(db, invoice, reason=reason, user_id=manager.id)
+
+    db.commit()
+    db.refresh(invoice)
+
+    if invoice.customer_id:
+        recalculate_customer_stats(db, invoice.customer_id)
+        db.commit()
+
+    log_action(
+        db,
+        username=manager.username,
+        action="VOID_INVOICE",
+        entity="Invoice",
+        entity_id=str(invoice.id),
+        details=f"ابطال/لغو فاکتور {invoice.invoice_number}: {reason}",
+        user_id=manager.id
+    )
+
+    return invoice
+
+@router.delete("/{invoice_id}")
+def delete_invoice(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin)
+):
+    """
+    Soft-deletes an invoice safely:
+    - Marks is_deleted = True, deleted_at = now
+    - Reverses points and customer statistics if not already voided
+    """
+    invoice = db.query(Invoice).filter(Invoice.id == invoice_id, Invoice.is_deleted == False).first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
+
+    now = datetime.utcnow()
+    invoice.is_deleted = True
+    invoice.deleted_at = now
+
+    # In case of deletion of an invoice, cancel participant/session ONLY IF no other paid invoice exists
+    if invoice.participant_id:
+        p = db.query(SessionParticipant).filter(SessionParticipant.id == invoice.participant_id).first()
+        if p:
+            other_part_inv = db.query(Invoice).filter(
+                Invoice.participant_id == p.id,
+                Invoice.id != invoice.id,
+                Invoice.is_deleted == False,
+                Invoice.is_voided == False,
+                Invoice.status.notin_(["VOID", "CANCELLED"]),
+                Invoice.payment_status.in_(["paid", "PAID"])
+            ).first()
+            if not other_part_inv:
+                p.status = "cancelled"
+                if p.customer_id:
+                    recalculate_customer_stats(db, p.customer_id)
+
+    if invoice.session:
+        sess = invoice.session
+        other_paid_sess_inv = db.query(Invoice).filter(
+            Invoice.session_id == sess.id,
+            Invoice.id != invoice.id,
+            Invoice.is_deleted == False,
+            Invoice.is_voided == False,
+            Invoice.status.notin_(["VOID", "CANCELLED"]),
+            Invoice.payment_status.in_(["paid", "PAID"])
+        ).first()
+
+        # If another paid invoice exists, or if this invoice was an unpaid 0-amount placeholder, do not cancel session
+        if not other_paid_sess_inv and (invoice.payment_status in ["paid", "PAID"] or float(invoice.final_amount or 0.0) > 0):
+            sess.status = "cancelled"
+            if not sess.end_time:
+                sess.end_time = now
+            if sess.table and sess.table.current_session_id == sess.id:
+                sess.table.status = "Available"
+                sess.table.current_session_id = None
+            if sess.boardgame and sess.boardgame.status == "In Use":
+                sess.boardgame.status = "Available"
+            for seg in sess.segments:
+                if seg.end_time is None:
+                    seg.end_time = now
+                bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
+                if bg and bg.status == "In Use":
+                    bg.status = "Available"
+            for p in sess.participants:
+                if p.status != "completed":
+                    p.status = "cancelled"
+                if p.customer_id:
+                    recalculate_customer_stats(db, p.customer_id)
+            orders_to_delete = db.query(Order).filter(
+                (Order.session_id == sess.id) |
+                ((Order.table_id == sess.table_id) & (Order.payment_status.in_(["unpaid", "cancelled"])))
+            ).all()
+            for ord_obj in orders_to_delete:
+                db.delete(ord_obj)
+
+    if invoice.session_id:
+        co = db.query(Checkout).filter(Checkout.session_id == invoice.session_id).first()
+        if co:
+            db.delete(co)
+
+    # If it wasn't voided yet, reverse points
+    if not invoice.is_voided and invoice.points_earned > 0 and invoice.customer_id:
+        rev_tx = CustomerPointsTransaction(
+            customer_id=invoice.customer_id,
+            points_change=-invoice.points_earned,
+            reason=f"حذف فاکتور {invoice.invoice_number}",
+            session_id=invoice.session_id,
+            created_at=now
+        )
+        db.add(rev_tx)
+
+    # Restore consumed inventory if not already voided/reversed
+    from app.services.inventory_service import reverse_inventory_for_invoice
+    reverse_inventory_for_invoice(db, invoice, reason="حذف فاکتور", user_id=manager.id)
+
+    db.commit()
+
+    if invoice.customer_id:
+        recalculate_customer_stats(db, invoice.customer_id)
+        db.commit()
+
+    log_action(
+        db,
+        username=manager.username,
+        action="DELETE_INVOICE",
+        entity="Invoice",
+        entity_id=str(invoice.id),
+        details=f"حذف نرم فاکتور {invoice.invoice_number} توسط {manager.username}",
+        user_id=manager.id
+    )
+
+    return {"message": f"فاکتور {invoice.invoice_number} با موفقیت حذف شد"}
+
+@router.delete("/{invoice_id}/permanent")
+def permanent_delete_invoice(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_staff_or_above)
+):
+    """
+    Permanently and completely deletes an invoice and all its dependents from the database:
+    - Items (InvoiceItem)
+    - Payments (Payment)
+    - Linked points transactions
+    - Linked checkout records
+    - Linked unpaid/cancelled orders
+    - The invoice record itself
+    - Recalculates customer stats
+    """
+    invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
+
+    invoice_number = invoice.invoice_number
+    cust_id = invoice.customer_id
+    sess_id = invoice.session_id
+
+    # 1. Delete associated points transactions for this invoice or its session
+    filters = [CustomerPointsTransaction.reason.ilike(f"%{invoice_number}%")]
+    if sess_id is not None:
+        filters.append(CustomerPointsTransaction.session_id == sess_id)
+    pts_txs = db.query(CustomerPointsTransaction).filter(or_(*filters)).all()
+    for tx in pts_txs:
+        db.delete(tx)
+
+    # 2. Delete legacy Checkout record if exists
+    if sess_id:
+        co = db.query(Checkout).filter(Checkout.session_id == sess_id).first()
+        if co:
+            db.delete(co)
+
+    # 3. Clean up any unpaid or cancelled orders associated with this session
+    if sess_id:
+        orders_to_delete = db.query(Order).filter(
+            (Order.session_id == sess_id) & (Order.payment_status.in_(["unpaid", "cancelled", "voided"]))
+        ).all()
+        for ord_obj in orders_to_delete:
+            db.delete(ord_obj)
+
+    # 4. Explicitly delete invoice items & payments
+    for it in list(invoice.items):
+        db.delete(it)
+    for pm in list(invoice.payments):
+        db.delete(pm)
+
+    # 5. Delete the Invoice itself
+    db.delete(invoice)
+    db.commit()
+
+    # 6. Recalculate customer statistics if customer exists
+    if cust_id:
+        recalculate_customer_stats(db, cust_id)
+        db.commit()
+
+    log_action(
+        db,
+        username=manager.username,
+        action="PERMANENT_DELETE_INVOICE",
+        entity="Invoice",
+        entity_id=str(invoice_id),
+        details=f"حذف کامل و دائمی فاکتور {invoice_number} و کلیه وابستگان توسط {manager.username}",
+        user_id=manager.id
+    )
+
+    return {
+        "message": f"فاکتور {invoice_number} و کلیه وابستگان آن با موفقیت بصورت دائمی حذف شدند",
+        "id": invoice_id
+    }
+
+@router.post("/{invoice_id}/restore", response_model=InvoiceOut)
+def restore_invoice(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin)
+):
+    invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
+
+    if not invoice.is_deleted:
+        return invoice
+
+    invoice.is_deleted = False
+    invoice.deleted_at = None
+    db.commit()
+    db.refresh(invoice)
+
+    if invoice.customer_id:
+        recalculate_customer_stats(db, invoice.customer_id)
+        db.commit()
+
+    log_action(
+        db,
+        username=manager.username,
+        action="RESTORE_INVOICE",
+        entity="Invoice",
+        entity_id=str(invoice.id),
+        details=f"بازیابی فاکتور حذف‌شده {invoice.invoice_number} توسط {manager.username}",
+        user_id=manager.id
+    )
+    return invoice
+
+@router.get("/{invoice_id}/print", response_class=HTMLResponse)
+@router.get("/{invoice_id}/pdf", response_class=HTMLResponse)
+def print_invoice_html(
+    invoice_id: int,
+    db: Session = Depends(get_db)
+):
+    invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
+
+    customer_name = invoice.customer.name if invoice.customer else "مشتری مهمان"
+    customer_phone = invoice.customer.phone if invoice.customer and invoice.customer.phone else ""
+    table_str = f"میز {invoice.table.table_number}" if invoice.table else "سفارش خارج از میز"
+    
+    items_html = ""
+    if invoice.items:
+        for it in invoice.items:
+            duration_str = f"{int(it.billable_minutes)} دقیقه" if (it.item_type == "game_service" and it.billable_minutes) else f"{int(it.quantity)} عدد"
+            items_html += f"""
+            <tr>
+                <td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">{it.title}</td>
+                <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: center;">{duration_str}</td>
+                <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: left; font-family: monospace;">{int(it.total_price):,} تومان</td>
+            </tr>
+            """
+    else:
+        items_html = f"""
+        <tr>
+            <td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">خدمات بازی بردگیم</td>
+            <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: center;">—</td>
+            <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: left; font-family: monospace;">{int(invoice.game_service_fee):,} تومان</td>
+        </tr>
+        """
+
+    discount_row = ""
+    if invoice.discount_amount > 0:
+        discount_row = f"""
+        <div style="display: flex; justify-content: space-between; color: #047857; font-weight: bold; margin-bottom: 4px;">
+            <span>تخفیف باشگاه مشتریان (روی بردگیم):</span>
+            <span style="font-family: monospace;">- {int(invoice.discount_amount):,} تومان</span>
+        </div>
+        """
+
+    created_at_str = invoice.created_at.strftime("%Y/%m/%d %H:%M") if invoice.created_at else ""
+    phone_html = f"<div style=\"font-family: monospace; color: #475569;\">{customer_phone}</div>" if customer_phone else ""
+
+    html = f"""<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <title>فاکتور شماره {invoice.invoice_number}</title>
+    <style>
+        body {{{{
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #f8fafc;
+            color: #0f172a;
+            margin: 0;
+            padding: 20px;
+        }}}}
+        .receipt-card {{{{
+            max-width: 480px;
+            margin: 0 auto;
+            background: #ffffff;
+            border: 2px solid #cbd5e1;
+            border-radius: 16px;
+            padding: 24px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+        }}}}
+        @media print {{{{
+            body {{{{ background: transparent; padding: 0; }}}}
+            .receipt-card {{{{ border: 1px solid #000; box-shadow: none; border-radius: 0; width: 100%; max-width: 100%; }}}}
+            .no-print {{{{ display: none !important; }}}}
+        }}}}
+        .btn {{{{
+            background: #92400e;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 8px;
+            font-weight: bold;
+            cursor: pointer;
+            font-size: 13px;
+        }}}}
+        .btn:hover {{{{ background: #78350f; }}}}
+    </style>
+</head>
+<body>
+    <div class="no-print" style="max-width: 480px; margin: 0 auto 16px auto; display: flex; justify-content: space-between; align-items: center;">
+        <span style="font-size: 13px; color: #64748b;">پیش‌نمایش چاپ فاکتور (PDF)</span>
+        <button class="btn" onclick="window.print()">🖨️ چاپ فاکتور / ذخیره PDF</button>
+    </div>
+    <div class="receipt-card">
+        <div style="text-align: center; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 16px;">
+            <h2 style="margin: 0; font-size: 18px; color: #0f172a;">کافه بردگیم</h2>
+            <p style="margin: 4px 0 0 0; font-size: 12px; color: #64748b;">صورت‌حساب رسمی و رسید مشتری</p>
+            <div style="display: flex; justify-content: space-between; margin-top: 12px; font-size: 11px; color: #475569; font-family: monospace;">
+                <span>شماره فاکتور: <strong>{invoice.invoice_number}</strong></span>
+                <span>تاریخ: <strong>{created_at_str}</strong></span>
+                <span>موقعیت: <strong>{table_str}</strong></span>
+            </div>
+        </div>
+
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; margin-bottom: 16px; font-size: 12px; display: flex; justify-content: space-between;">
+            <div><span style="color: #64748b;">طرف حساب: </span><strong>{customer_name}</strong></div>
+            {phone_html}
+            <div><span style="color: #64748b;">پرداخت: </span><strong>{invoice.payment_method}</strong></div>
+        </div>
+
+        <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 16px;">
+            <thead>
+                <tr style="border-bottom: 2px solid #cbd5e1; color: #475569;">
+                    <th style="padding: 6px 8px; text-align: right;">شرح کالا / خدمات</th>
+                    <th style="padding: 6px 8px; text-align: center;">مدت / تعداد</th>
+                    <th style="padding: 6px 8px; text-align: left;">مبلغ</th>
+                </tr>
+            </thead>
+            <tbody>
+                {items_html}
+            </tbody>
+        </table>
+
+        <div style="border-top: 2px solid #cbd5e1; padding-top: 12px; font-size: 12px;">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 4px; color: #475569;">
+                <span>جمع خدمات بردگیم:</span>
+                <span style="font-family: monospace;">{int(invoice.game_service_fee):,} تومان</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-bottom: 4px; color: #475569;">
+                <span>جمع سفارشات بوفه/کافه:</span>
+                <span style="font-family: monospace;">{int(invoice.orders_fee):,} تومان</span>
+            </div>
+            {discount_row}
+            <div style="display: flex; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e2e8f0; font-size: 15px; font-weight: bold; color: #0f172a;">
+                <span>مبلغ نهایی پرداخت‌شده:</span>
+                <span style="font-family: monospace; color: #047857;">{int(invoice.final_amount):,} تومان</span>
+            </div>
+        </div>
+
+        <div style="text-align: center; font-size: 10px; color: #94a3b8; margin-top: 20px; border-top: 1px solid #f1f5f9; padding-top: 8px;">
+            با تشکر از حضور شما • سامانه مدیریت هوشمند کافه بردگیم
+        </div>
+    </div>
+    <script>
+        if (window.location.search.includes("autoprint=1")) {{{{
+            window.onload = function() {{{{ window.print(); }}}};
+        }}}}
+    </script>
+</body>
+</html>"""
+    return HTMLResponse(content=html)

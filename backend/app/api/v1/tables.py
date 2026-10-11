@@ -1,0 +1,1008 @@
+from typing import List, Optional, Dict, Any
+from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+from sqlalchemy import or_
+
+from app.api.deps import get_db, get_current_user, require_manager_or_admin, require_staff_or_above
+from app.models.user import User
+from app.models.table import CafeTable
+from app.models.boardgame import Boardgame
+from app.models.session import GameSession, SessionParticipant, GameSessionSegment
+from app.models.order import Order
+from app.models.reservation import Reservation
+from app.models.invoice import Invoice, InvoiceItem, Payment
+from app.models.customer import CustomerVisit
+from app.schemas.table import TableOut, TableCreate, TableUpdate, TableVisualOut, TableVisualParticipant, TableVisualSegment, TableTransferRequest, TableHourlyRateUpdate
+from app.schemas.session import ChangeGameRequest, SessionOut, CheckoutCreate, CheckoutPreview, GameSessionSegmentOut
+from app.services.session_service import (
+    change_boardgame_during_session,
+    add_boardgame_to_session,
+    stop_session_segment,
+    stop_game_session,
+    resume_game_session,
+    to_utc_naive
+)
+from app.models.game_service import SessionGameService
+from app.services.billing_service import calculate_participant_cost, get_game_service_hourly_price, get_billing_interval_minutes, get_max_billable_hours
+from app.services.audit_service import log_action
+
+def to_utc_naive(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if getattr(dt, "tzinfo", None) is not None:
+        from datetime import timezone
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+router = APIRouter()
+
+@router.get("", response_model=List[TableOut])
+def list_tables(
+    status_filter: Optional[str] = Query(None, alias="status"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    query = db.query(CafeTable)
+    if status_filter:
+        query = query.filter(CafeTable.status == status_filter)
+    return query.order_by(CafeTable.table_number).all()
+
+@router.get("/visual", response_model=List[TableVisualOut])
+def get_visual_tables(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    # Clean up any leftover cancelled orders and leftover orders on Available tables
+    cancelled_orders = db.query(Order).filter(
+        (Order.status == "cancelled") |
+        (Order.payment_status == "cancelled") |
+        (Order.session_id.in_(db.query(GameSession.id).filter(GameSession.status == "cancelled")))
+    ).all()
+    if cancelled_orders:
+        for co in cancelled_orders:
+            db.delete(co)
+
+    # Clear leftover unpaid orders from tables that are currently Available
+    avail_table_ids = [tbl.id for tbl in db.query(CafeTable.id).filter(CafeTable.status == "Available").all()]
+    if avail_table_ids:
+        leftover_on_avail = db.query(Order).filter(
+            Order.table_id.in_(avail_table_ids),
+            Order.session_id.is_(None),
+            Order.payment_status.in_(["unpaid", "pending", "cancelled"])
+        ).all()
+        for lo in leftover_on_avail:
+            db.delete(lo)
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+
+    tables = db.query(CafeTable).order_by(CafeTable.table_number).all()
+    now = datetime.utcnow()
+    interval_minutes = get_billing_interval_minutes(db)
+    current_rate = get_game_service_hourly_price(db)
+    max_hours = get_max_billable_hours(db)
+    results = []
+
+    for t in tables:
+        # Check if table has an active/confirmed reservation for right now
+        table_status = t.status
+        if table_status == "Available":
+            active_res = db.query(Reservation).filter(
+                Reservation.table_id == t.id,
+                Reservation.status.in_(["Confirmed", "Active"]),
+                Reservation.start_time <= now,
+                Reservation.end_time >= now
+            ).first()
+            if active_res:
+                table_status = "Reserved"
+
+        card = TableVisualOut(
+            id=t.id,
+            table_number=t.table_number,
+            capacity=t.capacity,
+            status=table_status,
+            custom_hourly_rate=getattr(t, 'custom_hourly_rate', None),
+            current_session_id=t.current_session_id,
+            notes=t.notes,
+            created_at=t.created_at,
+            participants=[],
+            game_segments=[]
+        )
+        if t.current_session_id:
+            session = db.query(GameSession).filter(GameSession.id == t.current_session_id).first()
+            if session and session.status == "active":
+                active_segs = [s for s in session.segments if s.end_time is None]
+                if active_segs:
+                    active_names = [s.boardgame.persian_name for s in active_segs if s.boardgame and s.boardgame.persian_name]
+                    card.current_boardgame_name = " + ".join(active_names) if active_names else (session.boardgame.persian_name if session.boardgame else "")
+                    card.current_boardgame_id = active_segs[0].boardgame_id
+                else:
+                    card.current_boardgame_id = session.boardgame_id
+                    card.current_boardgame_name = session.boardgame.persian_name if session.boardgame else ""
+                is_stopped = bool(session.end_time is not None or (session.participants and all(p.leave_time is not None for p in session.participants)))
+                card.is_game_stopped = is_stopped
+                if is_stopped:
+                    card.current_players = len(session.participants) or session.number_of_players
+                    diff_sec = max(0, ((session.end_time or now) - session.start_time).total_seconds())
+                else:
+                    card.current_players = len([p for p in session.participants if p.leave_time is None]) or session.number_of_players
+                    diff_sec = max(0, (now - session.start_time).total_seconds())
+                card.session_start_time = session.start_time
+                card.current_duration_minutes = round(diff_sec / 60.0, 1)
+                if session.customer:
+                    card.current_customer_name = session.customer.name
+                    card.current_customer_phone = session.customer.phone
+
+                # Unpaid Cafe Orders: strictly for this active session (never leak old orders!)
+                orders = db.query(Order).filter(
+                    Order.session_id == session.id,
+                    Order.status != "cancelled",
+                    Order.payment_status.in_(["unpaid", "partial"])
+                ).all()
+                unpaid_count = 0
+                unpaid_sum = 0.0
+                for o in orders:
+                    for it in o.items:
+                        if not getattr(it, 'is_paid', False):
+                            unpaid_count += 1
+                            unpaid_sum += it.total_price
+                card.unpaid_orders_count = unpaid_count
+                card.unpaid_orders_total = unpaid_sum
+
+                # Game services (Mafia, events)
+                sess_game_services = db.query(SessionGameService).filter(
+                    SessionGameService.session_id == session.id,
+                    SessionGameService.is_paid == False
+                ).all()
+                card.game_services_count = sum(int(gs.quantity) for gs in sess_game_services)
+                card.game_services_total = sum(float(gs.total_price) for gs in sess_game_services)
+
+                # Participants details: completely exclude settled players! (Requirement 2-2)
+                part_list = []
+                for p in session.participants:
+                    if p.status == "completed":
+                        continue
+                    if p.status == "paused" or (p.leave_time is not None and p.status != "active"):
+                        p_dur = float(p.actual_minutes or 0.0)
+                    else:
+                        p_join = to_utc_naive(p.join_time) or (to_utc_naive(session.start_time) if session else None) or to_utc_naive(now)
+                        running = max(0.0, (to_utc_naive(now) - p_join).total_seconds() / 60.0)
+                        p_dur = float(p.actual_minutes or 0.0) + running
+                    tbl_rate = getattr(t, 'custom_hourly_rate', None)
+                    eff_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_rate
+                    rate = float(p.applied_hourly_rate) if (p.applied_hourly_rate is not None and p.applied_hourly_rate > 0) else eff_rate
+                    b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, max_hours=max_hours)
+
+                    p_orders = [it for o in orders for it in o.items if getattr(it, 'participant_id', None) == p.id and not getattr(it, 'is_paid', False)]
+                    p_orders_fee = sum(float(it.total_price) for it in p_orders)
+                    p_orders_summary = [{"id": it.id, "product_name": it.product.persian_name if it.product else "کالا", "quantity": it.quantity, "unit_price": it.unit_price, "total_price": it.total_price} for it in p_orders]
+
+                    p_services = [gs for gs in sess_game_services if getattr(gs, 'participant_id', None) == p.id and not getattr(gs, 'is_paid', False)]
+                    p_services_fee = sum(float(gs.total_price) for gs in p_services)
+                    p_services_summary = [{"id": gs.id, "name": gs.service_item.name if gs.service_item else "خدمت بازی", "quantity": gs.quantity, "unit_price": gs.unit_price, "total_price": gs.total_price} for gs in p_services]
+
+                    p_total_with_all = cost + p_orders_fee + p_services_fee
+
+                    part_list.append(TableVisualParticipant(
+                        id=p.id,
+                        session_id=session.id,
+                        name=p.name,
+                        phone=p.phone,
+                        customer_id=p.customer_id,
+                        is_club_member=p.is_club_member,
+                        join_time=p.join_time,
+                        leave_time=p.leave_time,
+                        status=p.status,
+                        is_active=(p.leave_time is None and p.status == "active"),
+                        is_paused=(p.status == "paused"),
+                        actual_minutes=round(p_dur, 1),
+                        billable_minutes=b_min,
+                        game_fee=cost,
+                        orders_fee=p_orders_fee,
+                        allocated_order_items=p_orders_summary,
+                        game_services_fee=p_services_fee,
+                        allocated_game_services=p_services_summary,
+                        total_with_orders=p_total_with_all,
+                        total_charge=p_total_with_all
+                    ))
+                card.participants = part_list
+                card.current_players = len(part_list)
+
+                # Game Segments
+                seg_list = []
+                for seg in session.segments:
+                    seg_list.append(TableVisualSegment(
+                        id=seg.id,
+                        boardgame_id=seg.boardgame_id,
+                        boardgame_name=seg.boardgame.persian_name if seg.boardgame else "",
+                        start_time=seg.start_time,
+                        end_time=seg.end_time,
+                        is_active=seg.end_time is None
+                    ))
+                card.game_segments = seg_list
+        elif t.status in ["Non-boardgame", "غیر بردگیم"]:
+            orders = db.query(Order).filter(
+                Order.table_id == t.id,
+                Order.status != "cancelled",
+                Order.payment_status.in_(["unpaid", "partial"])
+            ).all()
+            unpaid_count = 0
+            unpaid_sum = 0.0
+            for o in orders:
+                for it in o.items:
+                    if not getattr(it, "is_paid", False):
+                        unpaid_count += 1
+                        unpaid_sum += it.total_price
+            card.unpaid_orders_count = unpaid_count
+            card.unpaid_orders_total = unpaid_sum
+            card.current_boardgame_name = "غیر بردگیم (کافه)"
+            card.current_players = 0
+
+        results.append(card)
+    return results
+
+@router.post("/{table_id}/change-game", response_model=SessionOut)
+def change_table_game(
+    table_id: int,
+    payload: ChangeGameRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+    if not table.current_session_id:
+        raise HTTPException(status_code=400, detail="این میز در حال حاضر نشست فعالی ندارد")
+
+    target_bg_id = payload.new_boardgame_id or payload.boardgame_id or payload.game_id
+    if not target_bg_id:
+        raise HTTPException(status_code=400, detail="شناسه بردگیم جدید الزامی است")
+
+    eff_mode = payload.mode or ("add" if getattr(payload, 'add_simultaneous', False) else "replace")
+    return change_boardgame_during_session(
+        db=db,
+        session_id=table.current_session_id,
+        new_boardgame_id=target_bg_id,
+        staff_user_id=current_user.id,
+        notes=payload.notes,
+        mode=eff_mode
+    )
+
+@router.post("/{table_id}/add-game", response_model=SessionOut)
+def add_table_game(
+    table_id: int,
+    payload: ChangeGameRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+    if not table.current_session_id:
+        raise HTTPException(status_code=400, detail="این میز در حال حاضر نشست فعالی ندارد")
+
+    target_bg_id = payload.new_boardgame_id or payload.boardgame_id or payload.game_id
+    if not target_bg_id:
+        raise HTTPException(status_code=400, detail="شناسه بردگیم الزامی است")
+
+    add_boardgame_to_session(
+        db=db,
+        session_id=table.current_session_id,
+        boardgame_id=target_bg_id,
+        staff_user_id=current_user.id,
+        notes=payload.notes
+    )
+    return db.query(GameSession).filter(GameSession.id == table.current_session_id).first()
+
+@router.post("/{table_id}/segments/{segment_id}/stop", response_model=GameSessionSegmentOut)
+def stop_table_segment(
+    table_id: int,
+    segment_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+    if not table.current_session_id:
+        raise HTTPException(status_code=400, detail="این میز در حال حاضر نشست فعالی ندارد")
+
+    return stop_session_segment(
+        db=db,
+        session_id=table.current_session_id,
+        segment_id=segment_id,
+        staff_user_id=current_user.id
+    )
+
+@router.post("/{table_id}/stop-game")
+def stop_table_game(
+    table_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز یافت نشد")
+    if not table.current_session_id:
+        raise HTTPException(status_code=400, detail="این میز دارای نشست بازی فعال نیست")
+    stop_game_session(db=db, session_id=table.current_session_id, staff_user_id=current_user.id)
+    log_action(
+        db,
+        username=current_user.username,
+        action="STOP_TABLE_GAME",
+        entity="CafeTable",
+        entity_id=str(table.id),
+        details=f"توقف بازی میز شماره {table.table_number} و بازگشت بردگیم به قفسه",
+        user_id=current_user.id
+    )
+    return {"message": f"بازی میز شماره {table.table_number} با موفقیت متوقف شد و بردگیم به قفسه بازگشت. میز تا زمان تسویه باز می‌ماند."}
+
+@router.post("/{table_id}/resume-game")
+def resume_table_game(
+    table_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز یافت نشد")
+    if not table.current_session_id:
+        raise HTTPException(status_code=400, detail="این میز دارای نشست بازی فعال نیست")
+    resume_game_session(db=db, session_id=table.current_session_id, staff_user_id=current_user.id)
+    log_action(
+        db,
+        username=current_user.username,
+        action="RESUME_TABLE_GAME",
+        entity="CafeTable",
+        entity_id=str(table.id),
+        details=f"ادامه بازی میز شماره {table.table_number} و از سرگیری تایمر",
+        user_id=current_user.id
+    )
+    return {"message": f"بازی میز شماره {table.table_number} با موفقیت ادامه یافت و تایمر از سر گرفته شد."}
+
+
+@router.post("/{table_id}/cancel")
+def cancel_table_session(
+    table_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+    
+    sess_id = table.current_session_id
+    if sess_id:
+        sess = db.query(GameSession).filter(GameSession.id == sess_id).first()
+        if sess:
+            if sess.boardgame:
+                sess.boardgame.status = "Available"
+            for seg in sess.segments:
+                bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
+                if bg and bg.status == "In Use":
+                    bg.status = "Available"
+
+            for inv in list(sess.invoices):
+                db.delete(inv)
+
+            # Free any tables pointing to this session (including previously transferred tables)
+            tables_to_free = db.query(CafeTable).filter(
+                (CafeTable.current_session_id == sess.id) | (CafeTable.id == sess.table_id) | (CafeTable.id == table.id)
+            ).all()
+            for tbl in tables_to_free:
+                tbl.status = "Available"
+                tbl.current_session_id = None
+
+            db.delete(sess)
+
+    # ALWAYS delete any unpaid/cancelled/pending orders for this table (even if there was no session)
+    orders_to_del = db.query(Order).filter(
+        (Order.table_id == table.id) & (Order.payment_status.in_(["unpaid", "cancelled", "pending"]))
+    ).all()
+    if sess_id:
+        sess_orders = db.query(Order).filter(
+            (Order.session_id == sess_id) & (Order.payment_status.in_(["unpaid", "cancelled", "pending"]))
+        ).all()
+        for o in sess_orders:
+            if o not in orders_to_del:
+                orders_to_del.append(o)
+    for o in orders_to_del:
+        db.delete(o)
+
+    visits = db.query(CustomerVisit).filter(
+        (CustomerVisit.table_id == table.id) & (CustomerVisit.departure_time.is_(None))
+    ).all()
+    for v in visits:
+        db.delete(v)
+
+    table.status = "Available"
+    table.current_session_id = None
+    db.commit()
+    log_action(
+        db,
+        username=current_user.username,
+        action="CANCEL_TABLE",
+        entity="CafeTable",
+        entity_id=str(table.id),
+        details=f"لغو و حذف کامل نشست و آزادسازی میز شماره {table.table_number}",
+        user_id=current_user.id
+    )
+    return {"message": f"میز شماره {table.table_number} با موفقیت لغو و آزاد شد"}
+
+@router.post("", response_model=TableOut)
+def create_table(
+    table_in: TableCreate,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin)
+):
+    existing = db.query(CafeTable).filter(CafeTable.table_number == table_in.table_number).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="میز با این شماره قبلاً ثبت شده است")
+    t = CafeTable(
+        table_number=table_in.table_number,
+        capacity=table_in.capacity,
+        status=table_in.status,
+        custom_hourly_rate=table_in.custom_hourly_rate,
+        notes=table_in.notes
+    )
+    db.add(t)
+    db.commit()
+    db.refresh(t)
+    log_action(
+        db,
+        username=manager.username,
+        action="CREATE_TABLE",
+        entity="CafeTable",
+        entity_id=str(t.id),
+        details=f"افزودن میز شماره {t.table_number} (ظرفیت {t.capacity} نفر)",
+        user_id=manager.id
+    )
+    return t
+
+def _apply_table_rate_change(db: Session, table: CafeTable, username: str, user_id: int):
+    default_rate = get_game_service_hourly_price(db)
+    new_rate = table.custom_hourly_rate
+    eff_rate = float(new_rate) if (new_rate is not None and new_rate > 0) else default_rate
+
+    session = None
+    if table.current_session_id:
+        session = db.query(GameSession).filter(GameSession.id == table.current_session_id).first()
+    if not session:
+        session = db.query(GameSession).filter(GameSession.table_id == table.id, GameSession.status == "active").first()
+
+    if session and session.participants:
+        now = datetime.utcnow()
+        interval_minutes = get_billing_interval_minutes(db)
+        max_hours = get_max_billable_hours(db)
+
+        for p in session.participants:
+            if p.status != "completed":
+                p.applied_hourly_rate = eff_rate
+                if p.status == "paused" or (p.leave_time is not None and p.status != "active"):
+                    p_dur = float(p.actual_minutes or 0.0)
+                else:
+                    running = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
+                    p_dur = float(p.actual_minutes or 0.0) + running
+                b_min, b_hrs, cost = calculate_participant_cost(p_dur, eff_rate, interval_minutes, max_hours=max_hours)
+                p.billable_minutes = b_min
+                p.total_charge = cost
+
+    log_action(
+        db,
+        username=username,
+        action="UPDATE_TABLE_RATE",
+        entity="CafeTable",
+        entity_id=str(table.id),
+        details=f"تغییر نرخ ساعتی خدمات بردگیم میز {table.table_number} به {int(eff_rate):,} تومان و به‌روزرسانی محاسبات بازیکنان",
+        user_id=user_id
+    )
+
+@router.put("/{table_id}", response_model=TableOut)
+def update_table(
+    table_id: int,
+    table_in: TableUpdate,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin)
+):
+    t = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not t:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+
+    update_data = table_in.dict(exclude_unset=True)
+    rate_changed = ("custom_hourly_rate" in update_data)
+    for field, val in update_data.items():
+        setattr(t, field, val)
+
+    if rate_changed:
+        _apply_table_rate_change(db, t, manager.username, manager.id)
+
+    db.commit()
+    db.refresh(t)
+    log_action(
+        db,
+        username=manager.username,
+        action="UPDATE_TABLE",
+        entity="CafeTable",
+        entity_id=str(t.id),
+        details=f"ویرایش میز شماره {t.table_number}",
+        user_id=manager.id
+    )
+    return t
+
+@router.put("/{table_id}/hourly-rate")
+def update_table_hourly_rate(
+    table_id: int,
+    payload: TableHourlyRateUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    t = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not t:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+
+    t.custom_hourly_rate = payload.custom_hourly_rate
+    _apply_table_rate_change(db, t, current_user.username, current_user.id)
+    db.commit()
+    db.refresh(t)
+    return {"message": "نرخ ساعتی میز با موفقیت بروزرسانی شد", "table": t}
+
+@router.delete("/{table_id}")
+def delete_table(
+    table_id: int,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin)
+):
+    t = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not t:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+    if t.status == "Occupied":
+        raise HTTPException(status_code=400, detail="نمی‌توان میز در حال بازی را حذف نمود")
+
+    num = t.table_number
+    db.delete(t)
+    db.commit()
+    log_action(
+        db,
+        username=manager.username,
+        action="DELETE_TABLE",
+        entity="CafeTable",
+        entity_id=str(table_id),
+        details=f"حذف میز شماره {num}",
+        user_id=manager.id
+    )
+    return {"message": f"میز شماره {num} با موفقیت حذف شد"}
+
+
+@router.post("/{table_id}/transfer")
+def transfer_table(
+    table_id: int,
+    req: TableTransferRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    source_table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not source_table:
+        raise HTTPException(status_code=404, detail="میز مبدأ یافت نشد")
+
+    if source_table.id == req.target_table_id:
+        raise HTTPException(status_code=400, detail="میز مبدأ و مقصد نمی‌توانند یکسان باشند")
+
+    target_table = db.query(CafeTable).filter(CafeTable.id == req.target_table_id).first()
+    if not target_table:
+        raise HTTPException(status_code=404, detail="میز مقصد یافت نشد")
+
+    if target_table.status != "Available" or target_table.current_session_id is not None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"میز مقصد (میز شماره {target_table.table_number}) آماده یا آزاد نیست (وضعیت فعلی: {target_table.status})"
+        )
+
+    is_non_bg = source_table.status in ["Non-boardgame", "غیر بردگیم"]
+    if not source_table.current_session_id and not is_non_bg:
+        raise HTTPException(status_code=400, detail="این میز دارای نشست فعال یا اشغال غیر بردگیمی جهت انتقال نمی‌باشد")
+
+    sess_id_result = None
+    if source_table.current_session_id:
+        session = db.query(GameSession).filter(GameSession.id == source_table.current_session_id).first()
+        if not session or session.status != "active":
+            raise HTTPException(status_code=400, detail="نشست فعال برای این میز یافت نشد")
+
+        sess_id_result = session.id
+        session.table_id = target_table.id
+        transfer_note = f"انتقال از میز {source_table.table_number} به میز {target_table.table_number}"
+        if req.notes:
+            transfer_note += f": {req.notes.strip()}"
+        session.notes = f"{(session.notes + ' | ') if session.notes else ''}{transfer_note}"
+
+        source_table.status = "Available"
+        source_table.current_session_id = None
+
+        target_table.status = "Occupied"
+        target_table.current_session_id = session.id
+
+        orders = db.query(Order).filter(
+            (Order.session_id == session.id) |
+            ((Order.table_id == source_table.id) & (Order.payment_status.in_(["unpaid", "pending", "partial"])))
+        ).all()
+        for o in orders:
+            o.table_id = target_table.id
+
+        invoices = db.query(Invoice).filter(
+            (Invoice.session_id == session.id) & (Invoice.is_deleted == False)
+        ).all()
+        for inv in invoices:
+            inv.table_id = target_table.id
+        db.refresh(session)
+    else:
+        # Non-boardgame table transfer!
+        source_table.status = "Available"
+        source_table.current_session_id = None
+
+        target_table.status = "Non-boardgame"
+        target_table.current_session_id = None
+
+        orders = db.query(Order).filter(
+            (Order.table_id == source_table.id) & (Order.payment_status.in_(["unpaid", "pending", "partial"]))
+        ).all()
+        for o in orders:
+            o.table_id = target_table.id
+
+    visits = db.query(CustomerVisit).filter(
+        CustomerVisit.table_id == source_table.id,
+        CustomerVisit.departure_time.is_(None)
+    ).all()
+    for v in visits:
+        v.table_id = target_table.id
+
+    db.commit()
+    db.refresh(source_table)
+    db.refresh(target_table)
+
+    log_action(
+        db,
+        username=current_user.username,
+        action="TRANSFER_TABLE",
+        entity="CafeTable",
+        entity_id=str(source_table.id),
+        details=f"انتقال میز شماره {source_table.table_number} به میز شماره {target_table.table_number}" + (" (غیر بردگیم)" if is_non_bg else f" (نشست #{sess_id_result})"),
+        user_id=current_user.id
+    )
+
+    return {
+        "message": f"میز {'غیر بردگیم ' if is_non_bg else ''}شماره {source_table.table_number} با موفقیت به میز شماره {target_table.table_number} منتقل شد",
+        "session_id": sess_id_result,
+        "source_table_number": source_table.table_number,
+        "target_table_number": target_table.table_number,
+        "source_table_id": source_table.id,
+        "target_table_id": target_table.id,
+        "status": target_table.status
+    }
+
+
+@router.post("/{table_id}/occupy-non-boardgame")
+def occupy_table_non_boardgame(
+    table_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+    if table.status == "Occupied":
+        raise HTTPException(status_code=400, detail="این میز در حال حاضر دارای نشست بازی فعال است")
+    if table.status == "Out of service":
+        raise HTTPException(status_code=400, detail="میز خارج از سرویس است")
+
+    # Clean up any leftover unpaid orders on this table from previously abandoned sessions
+    leftover_orders = db.query(Order).filter(
+        Order.table_id == table.id,
+        Order.session_id.is_(None),
+        Order.payment_status.in_(["unpaid", "cancelled", "pending"])
+    ).all()
+    for o in leftover_orders:
+        db.delete(o)
+
+    table.status = "Non-boardgame"
+    table.current_session_id = None
+    db.commit()
+    db.refresh(table)
+    log_action(
+        db,
+        username=current_user.username,
+        action="OCCUPY_TABLE_NON_BOARDGAME",
+        entity="CafeTable",
+        entity_id=str(table.id),
+        details=f"تغییر وضعیت میز شماره {table.table_number} به حالت غیر بردگیم (پذیرش کافه)",
+        user_id=current_user.id
+    )
+    return {"message": f"میز شماره {table.table_number} به حالت غیر بردگیم تغییر یافت", "table": table}
+
+
+def get_table_checkout_preview(db: Session, table_id: int) -> Dict[str, Any]:
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+
+    if table.current_session_id:
+        from app.services.session_service import calculate_checkout_preview
+        return calculate_checkout_preview(db=db, session_id=table.current_session_id)
+
+    orders = db.query(Order).filter(
+        Order.table_id == table.id,
+        Order.status != "cancelled",
+        Order.payment_status.in_(["unpaid", "partial"])
+    ).all()
+
+    orders_items = []
+    orders_fee = 0.0
+    for o in orders:
+        for it in o.items:
+            if not getattr(it, "is_paid", False):
+                prod_title = (it.product.persian_name if getattr(it, "product", None) and it.product else getattr(it, "title", None)) or f"آیتم #{it.product_id}" 
+                orders_items.append({
+                    "id": it.id,
+                    "order_id": o.id,
+                    "product_id": it.product_id,
+                    "title": prod_title,
+                    "product_name": prod_title,
+                    "quantity": it.quantity,
+                    "unit_price": it.unit_price,
+                    "total_price": it.total_price,
+                    "is_shared": True,
+                    "is_paid": False
+                })
+                orders_fee += float(it.total_price or 0.0)
+
+    now_iso = datetime.utcnow().isoformat()
+    return {
+        "session_id": 0,
+        "table_id": table.id,
+        "table_number": table.table_number,
+        "boardgame_name": "غیر بردگیم (کافه)",
+        "number_of_players": 0,
+        "start_time": table.created_at.isoformat() if table.created_at else now_iso,
+        "end_time": now_iso,
+        "duration_minutes": 0,
+        "formatted_duration": "۰ دقیقه",
+        "game_hourly_rate": 0,
+        "game_fee": 0.0,
+        "total_historical_game_fee": 0.0,
+        "orders_fee": orders_fee,
+        "subtotal": orders_fee,
+        "membership_discount_percent": 0,
+        "discount_amount": 0.0,
+        "final_amount": orders_fee,
+        "points_to_earn": 0,
+        "points_per_customer": 0,
+        "orders_items": orders_items,
+        "customers": [],
+        "participants": [],
+        "game_segments": [],
+        "is_non_boardgame": True
+    }
+
+
+@router.get("/{table_id}/checkout-preview")
+def get_table_checkout_preview_endpoint(
+    table_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    return get_table_checkout_preview(db=db, table_id=table_id)
+
+
+def checkout_table_logic(
+    db: Session,
+    table_id: int,
+    payload: CheckoutCreate,
+    current_user_id: Optional[int] = None
+):
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+
+    if table.current_session_id:
+        from app.services.session_service import complete_session_checkout
+        return complete_session_checkout(
+            db=db,
+            session_id=table.current_session_id,
+            checkout_data=payload,
+            staff_user_id=current_user_id
+        )
+
+    orders = db.query(Order).filter(
+        Order.table_id == table.id,
+        Order.status != "cancelled",
+        Order.payment_status.in_(["unpaid", "partial"])
+    ).all()
+
+    all_unpaid_items = []
+    for o in orders:
+        for it in o.items:
+            if not getattr(it, "is_paid", False):
+                all_unpaid_items.append(it)
+
+    if not all_unpaid_items:
+        table.status = "Available"
+        table.current_session_id = None
+        db.commit()
+        return {
+            "id": 0,
+            "invoice_number": f"INV-FREE-{table.table_number}",
+            "message": "میز بدون سفارش بود و آزاد شد",
+            "final_amount": 0.0,
+            "game_service_fee": 0.0,
+            "orders_fee": 0.0,
+            "discount_amount": 0.0,
+            "is_non_boardgame": True
+        }
+
+    selected_items = all_unpaid_items
+    if payload.selected_order_item_ids:
+        selected_items = [it for it in all_unpaid_items if it.id in payload.selected_order_item_ids]
+
+    orders_fee = sum(float(it.total_price or 0.0) for it in selected_items)
+    discount = min(float(payload.custom_discount_amount or 0.0), orders_fee)
+    final_amount = max(0.0, orders_fee - discount)
+
+    now = datetime.utcnow()
+    timestamp_str = now.strftime("%Y%m%d%H%M%S")
+    inv_num = f"INV-CAFE-{timestamp_str}-{table.table_number}"
+
+    c_id = payload.customer_id
+    if not c_id and payload.customer_ids:
+        c_id = payload.customer_ids[0]
+
+    invoice = Invoice(
+        invoice_number=inv_num,
+        session_id=None,
+        table_id=table.id,
+        customer_id=c_id,
+        created_by_id=current_user_id,
+        status="PAID",
+        payment_status="paid",
+        payment_method=payload.payment_method or "card",
+        subtotal=orders_fee,
+        game_service_fee=0.0,
+        orders_fee=orders_fee,
+        discount_amount=discount,
+        final_amount=final_amount,
+        points_earned=0,
+        notes=f"تسویه میز غیر بردگیم شماره {table.table_number}" + (f" | {payload.notes}" if payload.notes else ""),
+        created_at=now
+    )
+    db.add(invoice)
+    db.flush()
+
+    for it in selected_items:
+        inv_item = InvoiceItem(
+            invoice_id=invoice.id,
+            item_type="product",
+            product_id=it.product_id,
+            order_item_id=it.id,
+            title=(it.product.persian_name if getattr(it, "product", None) and it.product else getattr(it, "title", None)) or f"آیتم #{it.product_id}",
+            quantity=it.quantity,
+            unit_price=it.unit_price,
+            total_price=it.total_price
+        )
+        db.add(inv_item)
+        it.is_paid = True
+    db.flush()
+
+    for o in orders:
+        if all(getattr(it, "is_paid", False) for it in o.items):
+            o.payment_status = "paid"
+        elif any(getattr(it, "is_paid", False) for it in o.items):
+            o.payment_status = "partial"
+
+    if final_amount > 0:
+        payment = Payment(
+            invoice_id=invoice.id,
+            amount=final_amount,
+            payment_method=payload.payment_method or "card",
+            status="success",
+            staff_user_id=current_user_id,
+            created_at=now
+        )
+        db.add(payment)
+
+    if c_id and final_amount > 0:
+        from app.services.billing_service import get_points_award_rate
+        pts_rate = get_points_award_rate(db)
+        pts = int(final_amount * pts_rate)
+        if pts > 0:
+            from app.services.customer_service import award_customer_points
+            award_customer_points(db, c_id, pts, f"امتیاز تسویه کافه فاکتور {inv_num}", invoice_id=invoice.id)
+            invoice.points_earned = pts
+
+    # Free table if all items are settled
+    remaining_unpaid = [it for it in all_unpaid_items if not getattr(it, "is_paid", False)]
+    if not remaining_unpaid:
+        table.status = "Available"
+        table.current_session_id = None
+
+    from app.services.inventory_service import deduct_inventory_for_invoice
+    deduct_inventory_for_invoice(db, invoice, user_id=current_user_id)
+
+    db.commit()
+    db.refresh(invoice)
+
+    return invoice
+
+
+@router.post("/{table_id}/checkout")
+def checkout_table_endpoint(
+    table_id: int,
+    payload: CheckoutCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    inv = checkout_table_logic(
+        db=db,
+        table_id=table_id,
+        payload=payload,
+        current_user_id=current_user.id
+    )
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    t_num = table.table_number if table else table_id
+    final_amt = getattr(inv, "final_amount", None)
+    if final_amt is None and isinstance(inv, dict):
+        final_amt = inv.get("final_amount", 0)
+    final_amt = final_amt or 0
+    log_action(
+        db,
+        username=current_user.username,
+        action="CHECKOUT_TABLE",
+        entity="CafeTable",
+        entity_id=str(table_id),
+        details=f"تسویه میز شماره {t_num} (مبلغ نهایی: {final_amt} تومان)",
+        user_id=current_user.id
+    )
+    return inv
+
+
+@router.get("/{table_id}/players")
+@router.get("/{table_id}/participants")
+def list_table_participants_endpoint(
+    table_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+    sess_id = table.current_session_id
+    if not sess_id:
+        # Check active session
+        s = db.query(GameSession).filter(GameSession.table_id == table.id, GameSession.status == "active").order_by(GameSession.start_time.desc()).first()
+        if s:
+            sess_id = s.id
+    if not sess_id:
+        return []
+    from app.api.v1.sessions import list_session_participants
+    return list_session_participants(session_id=sess_id, db=db, current_user=current_user)
+
+
+@router.put("/{table_id}/players/{player_id}")
+@router.put("/{table_id}/participants/{player_id}")
+def update_table_participant_endpoint(
+    table_id: int,
+    player_id: int,
+    payload: Any,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+    part = db.query(SessionParticipant).filter(SessionParticipant.id == player_id).first()
+    if not part:
+        raise HTTPException(status_code=404, detail="بازیکن یافت نشد")
+    from app.api.v1.sessions import update_session_participant_details
+    from app.schemas.session import SessionPlayerUpdate
+    if not isinstance(payload, SessionPlayerUpdate):
+        payload = SessionPlayerUpdate(**(payload if isinstance(payload, dict) else payload.dict()))
+    return update_session_participant_details(session_id=part.session_id, player_id=player_id, player_in=payload, db=db, current_user=current_user)

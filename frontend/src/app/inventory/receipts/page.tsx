@@ -1,0 +1,598 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { api } from '@/lib/api';
+import { toPersianDigits } from '@/lib/utils';
+import { showToast } from '@/components/Toast';
+
+export default function StockReceiptsPage() {
+  const [receipts, setReceipts] = useState<any[]>([]);
+  const [items, setItems] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  // Filters
+  const [supplierFilter, setSupplierFilter] = useState('');
+
+  // View Receipt Detail Modal
+  const [selectedReceipt, setSelectedReceipt] = useState<any | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+
+  // Create Receipt Modal
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [supplier, setSupplier] = useState('');
+  const [invoiceNumber, setInvoiceNumber] = useState('');
+  const [purchaseDate, setPurchaseDate] = useState('');
+  const [notes, setNotes] = useState('');
+  const [lines, setLines] = useState<any[]>([
+    {
+      item_id: '',
+      quantity: '',
+      purchase_unit: 'kg',
+      unit_conversion_factor: '1',
+      total_cost: '',
+      notes: '',
+    },
+  ]);
+  const [savingReceipt, setSavingReceipt] = useState(false);
+
+  useEffect(() => {
+    loadReceipts();
+    loadItems();
+  }, [supplierFilter]);
+
+  async function loadReceipts() {
+    setLoading(true);
+    try {
+      const data = await api.inventory.getReceipts({
+        supplier: supplierFilter || undefined,
+        limit: 100,
+      });
+      setReceipts(data);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در بارگذاری فاکتورهای خرید', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadItems() {
+    try {
+      const data = await api.inventory.getItems({ is_active: true, limit: 200 });
+      setItems(data);
+    } catch {}
+  }
+
+  async function viewReceipt(id: number) {
+    setLoadingDetail(true);
+    try {
+      const data = await api.inventory.getReceipt(id);
+      setSelectedReceipt(data);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در دریافت جزئیات رسید', 'error');
+    } finally {
+      setLoadingDetail(false);
+    }
+  }
+
+  function addLine() {
+    setLines([
+      ...lines,
+      {
+        item_id: '',
+        quantity: '',
+        purchase_unit: 'kg',
+        unit_conversion_factor: '1',
+        total_cost: '',
+        notes: '',
+      },
+    ]);
+  }
+
+  function removeLine(idx: number) {
+    if (lines.length === 1) return;
+    setLines(lines.filter((_, i) => i !== idx));
+  }
+
+  function updateLine(idx: number, field: string, value: any) {
+    const updated = [...lines];
+    updated[idx][field] = value;
+
+    // Auto set purchase_unit to item's default unit if item changed
+    if (field === 'item_id') {
+      const selected = items.find((it) => it.id === Number(value));
+      if (selected) {
+        if (selected.measurement_type === 'weight') updated[idx].purchase_unit = 'kg';
+        else if (selected.measurement_type === 'volume') updated[idx].purchase_unit = 'l';
+        else updated[idx].purchase_unit = selected.unit;
+      }
+    }
+    setLines(updated);
+  }
+
+  const grandTotalCost = lines.reduce((sum, l) => sum + (parseFloat(l.total_cost) || 0), 0);
+
+  async function handleCreateReceipt(e: React.FormEvent) {
+    e.preventDefault();
+
+    // Validate lines
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (!l.item_id) {
+        showToast(`لطفاً کالای سطر ${i + 1} را انتخاب فرمایید`, 'error');
+        return;
+      }
+      if (!l.quantity || parseFloat(l.quantity) <= 0) {
+        showToast(`مقدار خرید سطر ${i + 1} باید بزرگتر از صفر باشد`, 'error');
+        return;
+      }
+      if (!l.total_cost || parseFloat(l.total_cost) < 0) {
+        showToast(`مبلغ خرید سطر ${i + 1} نامعتبر است`, 'error');
+        return;
+      }
+    }
+
+    setSavingReceipt(true);
+    try {
+      await api.inventory.createReceipt({
+        supplier: supplier.trim() || undefined,
+        invoice_number: invoiceNumber.trim() || undefined,
+        purchase_date: purchaseDate ? new Date(purchaseDate).toISOString() : undefined,
+        notes: notes.trim() || undefined,
+        lines: lines.map((l) => ({
+          item_id: Number(l.item_id),
+          quantity: parseFloat(l.quantity),
+          purchase_unit: l.purchase_unit.trim(),
+          unit_conversion_factor: l.unit_conversion_factor ? parseFloat(l.unit_conversion_factor) : 1,
+          total_cost: parseFloat(l.total_cost),
+          notes: l.notes.trim() || undefined,
+        })),
+      });
+
+      showToast('فاکتور خرید با موفقیت ثبت و به موجودی انبار افزوده شد', 'success');
+      setIsCreateOpen(false);
+      setSupplier('');
+      setInvoiceNumber('');
+      setPurchaseDate('');
+      setNotes('');
+      setLines([
+        {
+          item_id: '',
+          quantity: '',
+          purchase_unit: 'kg',
+          unit_conversion_factor: '1',
+          total_cost: '',
+          notes: '',
+        },
+      ]);
+      loadReceipts();
+    } catch (err: any) {
+      showToast(err.message || 'خطا در ثبت فاکتور خرید', 'error');
+    } finally {
+      setSavingReceipt(false);
+    }
+  }
+
+  function formatPrice(val: any) {
+    if (!val) return '۰';
+    const num = typeof val === 'number' ? val : parseFloat(String(val)) || 0;
+    return toPersianDigits(Math.round(num).toLocaleString('fa-IR'));
+  }
+
+  function formatDate(iso: string) {
+    try {
+      const d = new Date(iso);
+      return toPersianDigits(
+        d.toLocaleDateString('fa-IR', {
+          year: 'numeric',
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      );
+    } catch {
+      return iso;
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors">
+        <div>
+          <h2 className="text-lg font-black text-slate-800 dark:text-slate-100">
+            فاکتورهای خرید و ورود کالا به انبار
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            ثبت خریدهای چندقلمی، تبدیل واحدهای خرید به واحد پایه و محاسبه خودکار میانگین موزون بهای تمام‌شده (WAC)
+          </p>
+        </div>
+        <button
+          onClick={() => setIsCreateOpen(true)}
+          className="py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-2"
+        >
+          <span>📥</span>
+          <span>ثبت فاکتور خرید جدید</span>
+        </button>
+      </div>
+
+      {/* Receipts Table */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden transition-colors">
+        {loading ? (
+          <div className="flex items-center justify-center p-12">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-amber-600"></div>
+          </div>
+        ) : receipts.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold">
+                <tr>
+                  <th className="py-3 px-4">شماره رسید</th>
+                  <th className="py-3 px-4">تأمین‌کننده / فروشنده</th>
+                  <th className="py-3 px-4">شماره فاکتور مرجع</th>
+                  <th className="py-3 px-4">تعداد اقلام</th>
+                  <th className="py-3 px-4">مبلغ کل خرید</th>
+                  <th className="py-3 px-4">ثبت‌کننده</th>
+                  <th className="py-3 px-4">تاریخ خرید</th>
+                  <th className="py-3 px-4 text-center">عملیات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-medium">
+                {receipts.map((r) => (
+                  <tr key={r.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <td className="py-3.5 px-4 font-mono font-bold text-slate-700 dark:text-slate-200">
+                      {r.receipt_number}
+                    </td>
+                    <td className="py-3.5 px-4 text-slate-800 dark:text-slate-100 font-bold">
+                      {r.supplier || '—'}
+                    </td>
+                    <td className="py-3.5 px-4 font-mono text-slate-500">{r.invoice_number || '—'}</td>
+                    <td className="py-3.5 px-4">
+                      <span className="bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md text-[11px] font-bold">
+                        {toPersianDigits(r.lines_count)} قلم
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 font-black text-emerald-700 dark:text-emerald-400">
+                      {formatPrice(r.total_cost)} تومان
+                    </td>
+                    <td className="py-3.5 px-4 text-slate-400 text-[11px]">{r.created_by_name || 'مدیرکل'}</td>
+                    <td className="py-3.5 px-4 text-slate-400 text-[11px] whitespace-nowrap">
+                      {formatDate(r.purchase_date)}
+                    </td>
+                    <td className="py-3.5 px-4 text-center">
+                      <button
+                        onClick={() => viewReceipt(r.id)}
+                        className="px-3 py-1 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100 rounded-lg text-xs font-bold transition-all"
+                      >
+                        🔍 مشاهده ریز اقلام
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="text-center py-16 text-slate-400 space-y-2">
+            <span className="text-4xl block">📥</span>
+            <p className="text-sm font-bold">هنوز فاکتور خریدی ثبت نشده است.</p>
+          </div>
+        )}
+      </div>
+
+      {/* Modal: View Receipt Detail */}
+      {selectedReceipt && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">
+                  جزئیات فاکتور خرید {selectedReceipt.receipt_number}
+                </h3>
+                <div className="text-xs text-slate-400 mt-0.5">
+                  تأمین‌کننده: {selectedReceipt.supplier || '—'} | تاریخ: {formatDate(selectedReceipt.purchase_date)}
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedReceipt(null)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold">
+                  <tr>
+                    <th className="py-2.5 px-3">ردیف</th>
+                    <th className="py-2.5 px-3">کالا</th>
+                    <th className="py-2.5 px-3">مقدار خریداری‌شده</th>
+                    <th className="py-2.5 px-3">مقدار نرمال (پایه)</th>
+                    <th className="py-2.5 px-3">مبلغ خرید (تومان)</th>
+                    <th className="py-2.5 px-3">بهای مؤثر واحد</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
+                  {selectedReceipt.lines?.map((l: any, i: number) => (
+                    <tr key={l.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-2.5 px-3 text-slate-400">{toPersianDigits(i + 1)}</td>
+                      <td className="py-2.5 px-3 font-bold text-slate-800 dark:text-slate-200">{l.item_name}</td>
+                      <td className="py-2.5 px-3">
+                        {toPersianDigits(l.quantity)} {l.purchase_unit}
+                      </td>
+                      <td className="py-2.5 px-3 text-amber-700 dark:text-amber-400 font-bold">
+                        {toPersianDigits(l.base_quantity)}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-emerald-700 dark:text-emerald-400">
+                        {formatPrice(l.total_cost)}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">
+                        {formatPrice(l.effective_unit_cost)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-slate-200 dark:border-slate-700 font-black text-slate-900 dark:text-slate-100">
+                    <td colSpan={4} className="py-3 px-3 text-left">
+                      جمع کل فاکتور:
+                    </td>
+                    <td colSpan={2} className="py-3 px-3 text-emerald-700 dark:text-emerald-400 text-sm">
+                      {formatPrice(selectedReceipt.total_cost)} تومان
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                onClick={() => setSelectedReceipt(null)}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-xs"
+              >
+                بستن
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Create Stock Receipt */}
+      {isCreateOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-4xl w-full p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="font-extrabold text-base text-slate-800 dark:text-slate-100">
+                  ثبت فاکتور خرید و ورود کالا به انبار
+                </h3>
+                <p className="text-xs text-slate-400">
+                  افزایش خودکار موجودی و به‌روزرسانی میانگین موزون قیمت تمام‌شده (WAC)
+                </p>
+              </div>
+              <button
+                onClick={() => setIsCreateOpen(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateReceipt} className="space-y-4 text-xs">
+              {/* Receipt Header */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    نام تأمین‌کننده / فروشگاه
+                  </label>
+                  <input
+                    type="text"
+                    value={supplier}
+                    onChange={(e) => setSupplier(e.target.value)}
+                    placeholder="مثال: بازرگانی قهوه ریو، لبنیات میهن"
+                    className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    شماره فاکتور / رسید خرید
+                  </label>
+                  <input
+                    type="text"
+                    value={invoiceNumber}
+                    onChange={(e) => setInvoiceNumber(e.target.value)}
+                    placeholder="مثال: REC-1403-9821"
+                    className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    تاریخ خرید
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={purchaseDate}
+                    onChange={(e) => setPurchaseDate(e.target.value)}
+                    className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              {/* Multi-item Lines Table */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-extrabold text-sm text-slate-800 dark:text-slate-200">
+                    اقلام خریداری‌شده (سطرهای رسید)
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={addLine}
+                    className="px-3 py-1.5 bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 hover:bg-amber-200 rounded-xl font-bold flex items-center gap-1"
+                  >
+                    <span>➕</span> افزودن سطر کالا
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  {lines.map((line, idx) => {
+                    const selectedItem = items.find((it) => it.id === Number(line.item_id));
+                    const qtyNum = parseFloat(line.quantity) || 0;
+                    const costNum = parseFloat(line.total_cost) || 0;
+                    const unitCostCalc = qtyNum > 0 ? Math.round(costNum / qtyNum) : 0;
+
+                    return (
+                      <div
+                        key={idx}
+                        className="p-3.5 bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xs space-y-2"
+                      >
+                        <div className="flex items-center justify-between text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-700/60">
+                          <span className="font-bold text-slate-700 dark:text-slate-300">
+                            سطر {toPersianDigits(idx + 1)}
+                          </span>
+                          {lines.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removeLine(idx)}
+                              className="text-rose-600 hover:text-rose-800 text-xs font-bold"
+                            >
+                              ✕ حذف این سطر
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                          <div className="sm:col-span-4">
+                            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                              انتخاب قلم کالا *
+                            </label>
+                            <select
+                              required
+                              value={line.item_id}
+                              onChange={(e) => updateLine(idx, 'item_id', e.target.value)}
+                              className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none"
+                            >
+                              <option value="">-- انتخاب کالا --</option>
+                              {items.map((it) => (
+                                <option key={it.id} value={it.id}>
+                                  {it.name} (واحد پایه: {it.unit})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                              مقدار خرید *
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              required
+                              placeholder="مثال: 5"
+                              value={line.quantity}
+                              onChange={(e) => updateLine(idx, 'quantity', e.target.value)}
+                              className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                              واحد خرید *
+                            </label>
+                            <select
+                              value={line.purchase_unit}
+                              onChange={(e) => updateLine(idx, 'purchase_unit', e.target.value)}
+                              className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none"
+                            >
+                              <option value="kg">کیلوگرم (kg)</option>
+                              <option value="g">گرم (g)</option>
+                              <option value="l">لیتر (l)</option>
+                              <option value="ml">میلی‌لیتر (ml)</option>
+                              <option value="item">عدد (item)</option>
+                              <option value="package">بسته / کارتن</option>
+                              <option value="bottle">بطری</option>
+                              <option value="can">قوطی</option>
+                            </select>
+                          </div>
+
+                          <div className="sm:col-span-4">
+                            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                              مبلغ کل پرداختی این قلم (تومان) *
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              required
+                              placeholder="مثال: 2500000"
+                              value={line.total_cost}
+                              onChange={(e) => updateLine(idx, 'total_cost', e.target.value)}
+                              className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none font-bold"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Calculation preview for this line */}
+                        {qtyNum > 0 && costNum > 0 && (
+                          <div className="flex flex-wrap items-center justify-between text-[11px] bg-slate-50 dark:bg-slate-900/60 p-2 rounded-lg text-slate-600 dark:text-slate-400">
+                            <div>
+                              بهای واحد خرید: <strong className="text-slate-800 dark:text-slate-200">{formatPrice(unitCostCalc)}</strong> تومان/{line.purchase_unit}
+                            </div>
+                            {selectedItem && (
+                              <div>
+                                واحد پایه انبار: <strong>{selectedItem.unit}</strong>{' '}
+                                {line.purchase_unit === 'kg' && selectedItem.unit === 'g' && (
+                                  <span className="text-amber-600 font-bold">
+                                    (معادل {toPersianDigits(qtyNum * 1000)} گرم @ {formatPrice(unitCostCalc / 1000)} تومان/گرم)
+                                  </span>
+                                )}
+                                {line.purchase_unit === 'l' && selectedItem.unit === 'ml' && (
+                                  <span className="text-amber-600 font-bold">
+                                    (معادل {toPersianDigits(qtyNum * 1000)} میلی‌لیتر @ {formatPrice(unitCostCalc / 1000)} تومان/میلی‌لیتر)
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Total & Submit */}
+              <div className="p-4 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold text-emerald-900 dark:text-emerald-300">
+                    مجموع کل فاکتور خرید:
+                  </div>
+                  <div className="text-xl font-black text-emerald-800 dark:text-emerald-200">
+                    {formatPrice(grandTotalCost)} تومان
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsCreateOpen(false)}
+                    className="px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-300 rounded-xl font-bold"
+                  >
+                    انصراف
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingReceipt}
+                    className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-xs flex items-center gap-1.5"
+                  >
+                    {savingReceipt ? 'در حال ثبت رسید...' : '✓ ثبت قطعی فاکتور خرید'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

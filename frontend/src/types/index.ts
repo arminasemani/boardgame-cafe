@@ -1,0 +1,428 @@
+export type UserRole = 'admin' | 'manager' | 'staff';
+
+export interface User {
+  id: number;
+  username: string;
+  email?: string;
+  full_name: string;
+  role: UserRole;
+  is_active: boolean;
+  phone?: string;
+  created_at: string;
+}
+
+export interface EmployeeShift {
+  id: number;
+  employee_id: number;
+  clock_in: string;
+  clock_out?: string;
+  duration_minutes?: number;
+  notes?: string;
+}
+
+export interface Employee {
+  id: number;
+  user_id?: number;
+  full_name: string;
+  phone: string;
+  role_title: string;
+  hourly_wage: number;
+  is_active: boolean;
+  current_shift?: EmployeeShift;
+  created_at: string;
+}
+
+export interface MembershipLevel {
+  id: number;
+  name: string;
+  persian_name: string;
+  min_points: number;
+  discount_percent: number;
+  perk_description?: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface CustomerDetailOut extends Customer {
+  recent_sessions?: any[];
+  points_transactions?: any[];
+}
+
+export interface Customer {
+  id: number;
+  name: string;
+  phone?: string;
+  is_club_member: boolean;
+  registration_date: string;
+  membership_level_id?: number;
+  membership_level?: MembershipLevel;
+  points: number;
+  total_visits: number;
+  total_game_hours: number;
+  total_spending: number;
+  notes?: string;
+  created_at: string;
+}
+
+export interface ShelfPosition {
+  id: number;
+  shelf_id: number;
+  shelf_name: string;
+  row_number: number;
+  column_number: number;
+  label: string;
+  is_occupied: boolean;
+}
+
+export interface Shelf {
+  id: number;
+  name: string;
+  rows_count: number;
+  columns_count: number;
+  category_hint?: string;
+  positions: ShelfPosition[];
+  created_at: string;
+}
+
+export interface Boardgame {
+  id: number;
+  name: string;
+  persian_name: string;
+  english_name?: string;
+  description?: string;
+  min_players: number;
+  max_players: number;
+  estimated_play_time: number;
+  category: string;
+  difficulty: string;
+  shelf_position_id?: number;
+  shelf_position?: ShelfPosition;
+  status: 'Available' | 'In Use' | 'Reserved' | 'Maintenance' | 'Missing';
+  total_copies: number;
+  notes?: string;
+  image_url?: string;
+  qr_code_identifier: string;
+  qr_svg?: string;
+  times_played: number;
+  total_play_minutes: number;
+  created_at: string;
+}
+
+export interface GameSessionSegment {
+  id: number;
+  session_id: number;
+  boardgame_id: number;
+  boardgame_name?: string;
+  start_time: string;
+  end_time?: string;
+  duration_minutes?: number;
+  formatted_duration?: string;
+  notes?: string;
+  boardgame?: Boardgame;
+}
+
+export interface SessionParticipant {
+  id: number;
+  session_id: number;
+  customer_id?: number;
+  name: string;
+  phone?: string;
+  player_name?: string;
+  player_phone?: string;
+  join_time: string;
+  leave_time?: string;
+  joined_at?: string;
+  left_at?: string;
+  status: string;
+  is_settled?: boolean;
+  is_active?: boolean;
+  is_paused?: boolean;
+  is_club_member?: boolean;
+  actual_minutes?: number;
+  billable_minutes?: number;
+  applied_hourly_rate?: number;
+  total_charge?: number;
+  settled_fee?: number;
+  calculated_fee?: number;
+  points_earned?: number;
+  notes?: string;
+  customer?: Customer;
+  membership_level_name?: string;
+  discount_percent?: number;
+  discount_amount?: number;
+  game_fee?: number;
+  orders_fee?: number;
+  allocated_order_items?: any[];
+  game_services_fee?: number;
+  allocated_game_services?: any[];
+  total_with_orders?: number;
+}
+
+export type SessionPlayer = SessionParticipant;
+
+export interface CafeTable {
+  id: number;
+  table_number: number;
+  capacity: number;
+  status: 'Available' | 'Occupied' | 'Non-boardgame' | 'غیر بردگیم' | 'Reserved' | 'Cleaning' | 'Out of service';
+  custom_hourly_rate?: number;
+  current_session_id?: number;
+  notes?: string;
+  created_at: string;
+}
+
+export interface TableVisual extends CafeTable {
+  current_boardgame_name?: string;
+  current_boardgame_id?: number;
+  current_players?: number;
+  current_customer_name?: string;
+  current_customer_phone?: string;
+  session_start_time?: string;
+  current_duration_minutes?: number;
+  unpaid_orders_count: number;
+  unpaid_orders_total: number;
+  game_services_count?: number;
+  game_services_total?: number;
+  is_game_stopped?: boolean;
+  participants?: SessionParticipant[];
+  game_segments?: GameSessionSegment[];
+}
+
+export interface GameSession {
+  id: number;
+  table_id: number;
+  boardgame_id: number;
+  customer_id?: number;
+  staff_user_id?: number;
+  number_of_players: number;
+  start_time: string;
+  end_time?: string;
+  duration_minutes?: number;
+  status: 'active' | 'completed' | 'cancelled';
+  notes?: string;
+  table?: CafeTable;
+  boardgame?: Boardgame;
+  customer?: Customer;
+  players?: SessionParticipant[];
+  participants?: SessionParticipant[];
+  segments?: GameSessionSegment[];
+}
+
+export interface Reservation {
+  id: number;
+  customer_name: string;
+  customer_phone: string;
+  customer_id?: number;
+  table_id: number;
+  boardgame_id?: number;
+  number_of_people: number;
+  reservation_date: string;
+  start_time: string;
+  end_time: string;
+  status: 'Pending' | 'Confirmed' | 'Active' | 'Completed' | 'Cancelled' | 'No-show';
+  notes?: string;
+  customer?: Customer;
+  table?: CafeTable;
+  boardgame?: Boardgame;
+}
+
+export type ProductCategory = string;
+
+export interface Product {
+  id: number;
+  name: string;
+  persian_name: string;
+  category: ProductCategory;
+  price: number;
+  is_available: boolean;
+  description?: string;
+  image_url?: string;
+}
+
+export interface OrderItem {
+  id: number;
+  order_id: number;
+  product_id: number;
+  participant_id?: number;
+  quantity: number;
+  unit_price: number;
+  total_price: number;
+  is_shared?: boolean;
+  is_paid?: boolean;
+  product?: Product;
+}
+
+export interface Order {
+  id: number;
+  customer_id?: number;
+  table_id?: number;
+  session_id?: number;
+  staff_user_id?: number;
+  status: string;
+  payment_status: 'unpaid' | 'paid';
+  total_price: number;
+  notes?: string;
+  created_at: string;
+  items: OrderItem[];
+}
+
+export interface CheckoutPreview {
+  session_id: number;
+  table_id: number;
+  table_number: number;
+  boardgame_name: string;
+  number_of_players: number;
+  start_time: string;
+  end_time: string;
+  duration_minutes: number;
+  formatted_duration: string;
+  game_hourly_rate: number;
+  hourly_game_fee?: number;
+  game_services_fee?: number;
+  game_services_items?: any[];
+  game_fee: number;
+  total_historical_game_fee?: number;
+  orders_fee: number;
+  subtotal: number;
+  membership_discount_percent: number;
+  discount_amount: number;
+  final_amount: number;
+  points_to_earn: number;
+  points_per_customer: number;
+  orders_items: any[];
+  customers: any[];
+  participants: SessionParticipant[];
+  game_segments: GameSessionSegment[];
+  is_non_boardgame?: boolean;
+}
+
+export interface InvoiceItem {
+  id: number;
+  invoice_id: number;
+  item_type: string;
+  participant_id?: number;
+  product_id?: number;
+  title: string;
+  quantity: number;
+  unit_price: number;
+  total_price: number;
+  actual_minutes?: number;
+  billable_minutes?: number;
+  notes?: string;
+}
+
+export interface InvoicePayment {
+  id: number;
+  invoice_id: number;
+  amount: number;
+  payment_method: string;
+  status: string;
+  reference_code?: string;
+  created_at: string;
+}
+
+export interface Invoice {
+  id: number;
+  invoice_number: string;
+  session_id?: number;
+  table_id?: number;
+  customer_id?: number;
+  participant_id?: number;
+  created_by_id?: number;
+  status: 'DRAFT' | 'OPEN' | 'PAID' | 'PARTIALLY_PAID' | 'VOID' | 'CANCELLED';
+  payment_status: 'paid' | 'unpaid' | 'voided' | 'cancelled';
+  payment_method: string;
+  subtotal: number;
+  game_service_fee: number;
+  orders_fee: number;
+  discount_amount: number;
+  final_amount: number;
+  points_earned: number;
+  is_voided: boolean;
+  voided_by_id?: number;
+  voided_at?: string;
+  void_reason?: string;
+  is_deleted?: boolean;
+  deleted_at?: string;
+  notes?: string;
+  created_at: string;
+  updated_at?: string;
+  table?: CafeTable;
+  customer?: Customer;
+  boardgame_id?: number;
+  boardgame_name?: string;
+  is_non_boardgame?: boolean;
+  items?: InvoiceItem[];
+  payments?: InvoicePayment[];
+}
+
+export type Checkout = Invoice;
+
+export interface CafeSettings {
+  game_service_hourly_price_per_person: number;
+  billing_interval_minutes: number;
+  points_award_rate: number;
+  hourly_rate_per_person?: number;
+  rounding_minutes?: number;
+  boardgame_team_cafe_share_rate?: number;
+  boardgame_team_game_share_rate?: number;
+}
+
+export interface DashboardStats {
+  active_tables_count: number;
+  available_tables_count: number;
+  total_tables_count: number;
+  active_game_sessions_count: number;
+  today_visits_count: number;
+  today_club_members_count?: number;
+  today_guests_count?: number;
+  today_revenue: number;
+  today_cafe_sales?: number;
+  today_game_sales?: number;
+  today_non_boardgame_cafe_sales?: number;
+  non_boardgame_tables_count?: number;
+  boardgame_team_share?: number;
+  boardgame_team_cafe_share_rate?: number;
+  boardgame_team_game_share_rate?: number;
+  active_reservations_count: number;
+  on_duty_employees_count: number;
+}
+
+export interface AuditLog {
+  id: number;
+  user_id?: number;
+  username: string;
+  action: string;
+  entity: string;
+  entity_id?: string;
+  details: string;
+  ip_address?: string;
+  created_at: string;
+}
+
+export interface GameServiceItem {
+  id: number;
+  name: string;
+  category: string;
+  description?: string;
+  price: number;
+  cafe_share_percent: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface SessionGameService {
+  id: number;
+  session_id: number;
+  table_id?: number;
+  game_service_id: number;
+  game_service_name?: string;
+  participant_id?: number;
+  participant_name?: string;
+  quantity: number;
+  unit_price: number;
+  total_price: number;
+  is_paid: boolean;
+  notes?: string;
+  created_at: string;
+}

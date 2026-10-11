@@ -1,0 +1,2087 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { api } from '@/lib/api';
+import { Invoice, CafeTable, Boardgame, Product } from '@/types';
+import { toPersianDigits, formatPrice, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString } from '@/lib/utils';
+import { showToast } from '@/components/Toast';
+import { canAccessManagement, getStoredUser } from '@/lib/auth';
+
+export default function InvoicesPage() {
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [settings, setSettings] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<any>(null);
+
+  // View mode (Active vs Soft-deleted)
+  const [viewMode, setViewMode] = useState<'ACTIVE' | 'DELETED'>('ACTIVE');
+
+  // Filters
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState('ALL');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [datePreset, setDatePreset] = useState<'ALL' | 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH'>('ALL');
+
+  // Multi-selection for receipt slips printing
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [showReceiptPrintModal, setShowReceiptPrintModal] = useState(false);
+
+  // Table Print Modal
+  const [showTablePrintModal, setShowTablePrintModal] = useState(false);
+
+  // Modals
+  const [viewInvoice, setViewInvoice] = useState<Invoice | null>(null);
+  const [editInvoice, setEditInvoice] = useState<Invoice | null>(null);
+  const [editDiscount, setEditDiscount] = useState<number>(0);
+  const [editNotes, setEditNotes] = useState('');
+  const [editPaymentMethod, setEditPaymentMethod] = useState('card');
+  const [editCreatedAt, setEditCreatedAt] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Extended state for editing cafe items, player numbers, and time
+  const [editCafeItems, setEditCafeItems] = useState<Array<{
+    id?: number;
+    product_id?: number;
+    title: string;
+    quantity: number;
+    unit_price: number;
+    total_price: number;
+  }>>([]);
+  const [editPlayerNumbers, setEditPlayerNumbers] = useState<number>(0);
+  const [editGameDuration, setEditGameDuration] = useState<number>(60);
+  const [editHourlyRate, setEditHourlyRate] = useState<number>(80000);
+  const [newCafeProductId, setNewCafeProductId] = useState<number | ''>('');
+  const [newCafeQuantity, setNewCafeQuantity] = useState<number>(1);
+
+  // Void/Cancel Modal
+  const [voidingInvoice, setVoidingInvoice] = useState<Invoice | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [submittingVoid, setSubmittingVoid] = useState(false);
+
+  // Advanced Filter Options (Tables, Boardgames, Cafe Products)
+  const [tablesList, setTablesList] = useState<CafeTable[]>([]);
+  const [boardgamesList, setBoardgamesList] = useState<Boardgame[]>([]);
+  const [productsList, setProductsList] = useState<Product[]>([]);
+
+  // Advanced Filters (Committed)
+  const [filterTableId, setFilterTableId] = useState<number | 'ALL'>('ALL');
+  const [filterBoardgameId, setFilterBoardgameId] = useState<number | 'ALL'>('ALL');
+  const [filterProductIds, setFilterProductIds] = useState<number[]>([]);
+
+  // Advanced Filter Modal State (Draft)
+  const [showFilterModal, setShowFilterModal] = useState(false);
+  const [modalTableId, setModalTableId] = useState<number | 'ALL'>('ALL');
+  const [modalBoardgameId, setModalBoardgameId] = useState<number | 'ALL'>('ALL');
+  const [modalProductIds, setModalProductIds] = useState<number[]>([]);
+  const [modalBoardgameSearch, setModalBoardgameSearch] = useState('');
+  const [modalProductSearch, setModalProductSearch] = useState('');
+  const [modalProductCategory, setModalProductCategory] = useState('ALL');
+  // Excel Export State & Handlers
+  const [exportingExcel, setExportingExcel] = useState(false);
+
+  async function handleExportExcel(exportType: 'all' | 'invoices' | 'items' = 'all') {
+    setExportingExcel(true);
+    try {
+      const params: any = { export_type: exportType };
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
+      if (statusFilter && statusFilter !== 'ALL') params.status = statusFilter;
+      if (paymentMethodFilter && paymentMethodFilter !== 'ALL') params.payment_method = paymentMethodFilter;
+      if (search) params.search = search;
+      if (selectedIds.length > 0) {
+        params.invoice_ids = selectedIds.join(',');
+      } else if (filteredInvoices.length !== invoices.length) {
+        params.invoice_ids = filteredInvoices.map((inv) => inv.id).join(',');
+      }
+      if (viewMode === 'DELETED') params.only_deleted = true;
+
+      const dateTag = new Date().toISOString().slice(0, 10);
+      const filename = exportType === 'invoices'
+        ? `tblInvoices_${dateTag}.xlsx`
+        : exportType === 'items'
+        ? `tblItems_${dateTag}.xlsx`
+        : `invoices_complete_${dateTag}.xlsx`;
+
+      await api.invoices.exportExcel(params, filename);
+      showToast('فایل اکسل با موفقیت ایجاد و دانلود شد', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'خطا در صدور فایل اکسل', 'error');
+    } finally {
+      setExportingExcel(false);
+    }
+  }
+
+  async function handleExportSingleInvoiceExcel(inv: Invoice) {
+    try {
+      await api.invoices.exportExcel({ invoice_ids: String(inv.id) }, `${inv.invoice_number}.xlsx`);
+      showToast(`فایل اکسل فاکتور ${inv.invoice_number} با موفقیت دانلود شد`, 'success');
+    } catch (err: any) {
+      showToast(err.message || 'خطا در صدور فایل اکسل', 'error');
+    }
+  }
+
+
+  useEffect(() => {
+    setUser(getStoredUser());
+    loadInvoices();
+  }, []);
+
+  async function loadInvoices(mode: 'ACTIVE' | 'DELETED' = viewMode) {
+    setLoading(true);
+    try {
+      const [data, sett, tList, bgList, pList] = await Promise.all([
+        api.invoices.list(mode === 'DELETED' ? { only_deleted: true } : {}),
+        api.settings.get().catch(() => null),
+        api.tables.list().catch(() => []),
+        api.boardgames.list().catch(() => []),
+        api.products.list().catch(() => [])
+      ]);
+      setInvoices(data);
+      setSelectedIds([]);
+      if (sett) setSettings(sett);
+      if (tList) setTablesList(tList);
+      if (bgList) setBoardgamesList(bgList);
+      if (pList) setProductsList(pList);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در بارگذاری لیست فاکتورها', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function switchViewMode(mode: 'ACTIVE' | 'DELETED') {
+    setViewMode(mode);
+    loadInvoices(mode);
+  }
+
+  function handleDatePresetChange(preset: 'ALL' | 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH') {
+    setDatePreset(preset);
+    const now = new Date();
+    if (preset === 'ALL') {
+      setStartDate('');
+      setEndDate('');
+    } else if (preset === 'TODAY') {
+      const todayStr = now.toISOString().slice(0, 10);
+      setStartDate(todayStr);
+      setEndDate(todayStr);
+    } else if (preset === 'YESTERDAY') {
+      const y = new Date(now);
+      y.setDate(y.getDate() - 1);
+      const yStr = y.toISOString().slice(0, 10);
+      setStartDate(yStr);
+      setEndDate(yStr);
+    } else if (preset === 'WEEK') {
+      const endStr = now.toISOString().slice(0, 10);
+      const w = new Date(now);
+      w.setDate(w.getDate() - 7);
+      setStartDate(w.toISOString().slice(0, 10));
+      setEndDate(endStr);
+    } else if (preset === 'MONTH') {
+      const endStr = now.toISOString().slice(0, 10);
+      const m = new Date(now);
+      m.setDate(m.getDate() - 30);
+      setStartDate(m.toISOString().slice(0, 10));
+      setEndDate(endStr);
+    }
+  }
+
+  function toggleSelectInvoice(id: number) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
+    );
+  }
+
+  function toggleSelectAll() {
+    if (selectedIds.length === filteredInvoices.length) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(filteredInvoices.map((inv) => inv.id));
+    }
+  }
+
+  function handlePrintReceiptSlips() {
+    if (selectedIds.length === 0) {
+      showToast('لطفاً حداقل یک فاکتور را برای چاپ رسید انتخاب فرمایید', 'error');
+      return;
+    }
+    setShowReceiptPrintModal(true);
+  }
+
+  function handlePrintTableReport() {
+    if (filteredInvoices.length === 0) {
+      showToast('هیچ فاکتوری در این بازه زمانی جهت چاپ وجود ندارد', 'error');
+      return;
+    }
+    setShowTablePrintModal(true);
+  }
+
+  function triggerBrowserPrint() {
+    window.print();
+  }
+
+
+  async function handleViewInvoice(inv: Invoice) {
+    try {
+      const detailed = await api.invoices.get(inv.id);
+      setViewInvoice(detailed);
+    } catch {
+      setViewInvoice(inv);
+    }
+  }
+
+  async function handlePrintSingleInvoice(inv: Invoice) {
+    try {
+      const detailed = await api.invoices.get(inv.id);
+      setSelectedIds([detailed.id]);
+      setInvoices((prev) => prev.map((item) => (item.id === detailed.id ? detailed : item)));
+      setShowReceiptPrintModal(true);
+    } catch {
+      setSelectedIds([inv.id]);
+      setShowReceiptPrintModal(true);
+    }
+  }
+
+  async function openEditModal(inv: Invoice) {
+    setEditInvoice(inv);
+    setEditDiscount(inv.discount_amount || 0);
+    setEditNotes(inv.notes || '');
+    setEditPaymentMethod(inv.payment_method || 'card');
+    setEditCreatedAt(toDatetimeLocalString(inv.created_at));
+
+    let detailedInv: Invoice = inv;
+    try {
+      detailedInv = await api.invoices.get(inv.id);
+    } catch {
+      // fallback to inv
+    }
+
+    const items = detailedInv.items || [];
+    const prodItems = items.filter((it) => it.item_type === 'product');
+    const gsItems = items.filter((it) => it.item_type === 'game_service');
+
+    setEditCafeItems(
+      prodItems.map((it) => ({
+        id: it.id,
+        product_id: it.product_id || undefined,
+        title: it.title,
+        quantity: it.quantity || 1,
+        unit_price: it.unit_price || 0,
+        total_price: it.total_price || ((it.quantity || 1) * (it.unit_price || 0)),
+      }))
+    );
+
+    const pCount = gsItems.length > 0 ? gsItems.length : ((detailedInv.session as any)?.number_of_players || (detailedInv.is_non_boardgame ? 0 : 1));
+    setEditPlayerNumbers(pCount);
+
+    const firstGs = gsItems[0];
+    const dur = firstGs?.actual_minutes || firstGs?.billable_minutes || (detailedInv.session as any)?.duration_minutes || 60;
+    setEditGameDuration(dur);
+
+    const rate = firstGs?.unit_price || settings?.game_service_hourly_price_per_person || 80000;
+    setEditHourlyRate(rate);
+
+    setNewCafeProductId('');
+    setNewCafeQuantity(1);
+  }
+
+  function handleAddCafeItemToEdit() {
+    if (!newCafeProductId || newCafeProductId === '') {
+      showToast('لطفاً ابتدا یک کالا از منو انتخاب کنید', 'error');
+      return;
+    }
+    const prod = productsList.find((p) => p.id === Number(newCafeProductId));
+    if (!prod) return;
+
+    const qty = Math.max(1, Number(newCafeQuantity));
+    const unitP = Number(prod.price || 0);
+    const totP = qty * unitP;
+
+    setEditCafeItems((prev) => [
+      ...prev,
+      {
+        product_id: prod.id,
+        title: prod.persian_name || prod.name,
+        quantity: qty,
+        unit_price: unitP,
+        total_price: totP,
+      },
+    ]);
+    setNewCafeProductId('');
+    setNewCafeQuantity(1);
+  }
+
+  function handleUpdateCafeItemQty(index: number, delta: number) {
+    setEditCafeItems((prev) => {
+      const copy = [...prev];
+      const item = { ...copy[index] };
+      const newQ = item.quantity + delta;
+      if (newQ <= 0) {
+        copy.splice(index, 1);
+      } else {
+        item.quantity = newQ;
+        item.total_price = newQ * item.unit_price;
+        copy[index] = item;
+      }
+      return copy;
+    });
+  }
+
+  function handleRemoveCafeItem(index: number) {
+    setEditCafeItems((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editInvoice) return;
+
+    setSavingEdit(true);
+    try {
+      await api.invoices.update(editInvoice.id, {
+        discount_amount: Number(editDiscount),
+        notes: editNotes.trim() || undefined,
+        payment_method: editPaymentMethod,
+        created_at: fromDatetimeLocalString(editCreatedAt) || undefined,
+        cafe_items: editCafeItems.map((it) => ({
+          product_id: it.product_id,
+          title: it.title,
+          quantity: Number(it.quantity),
+          unit_price: Number(it.unit_price),
+          total_price: Number(it.quantity) * Number(it.unit_price),
+        })),
+        player_numbers: Number(editPlayerNumbers),
+        game_duration_minutes: Number(editGameDuration),
+        hourly_rate: Number(editHourlyRate),
+      });
+      showToast('فاکتور با موفقیت ویرایش شد و آمار درآمد و مراجعین مجدداً محاسبه گردید', 'success');
+      setEditInvoice(null);
+      await loadInvoices();
+    } catch (err: any) {
+      showToast(err.message || 'خطا در ویرایش فاکتور', 'error');
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleConfirmVoid(e: React.FormEvent) {
+    e.preventDefault();
+    if (!voidingInvoice) return;
+
+    setSubmittingVoid(true);
+    try {
+      await api.invoices.void(voidingInvoice.id, { reason: voidReason.trim() || undefined });
+      showToast('فاکتور با موفقیت ابطال شد و مبالغ و امتیازات وابسته کسر گردید', 'success');
+      setVoidingInvoice(null);
+      setVoidReason('');
+      await loadInvoices();
+    } catch (err: any) {
+      showToast(err.message || 'خطا در ابطال فاکتور', 'error');
+    } finally {
+      setSubmittingVoid(false);
+    }
+  }
+
+  async function handleDeleteInvoice(inv: Invoice) {
+    if (!confirm(`آیا از انتقال فاکتور شماره ${inv.invoice_number} به سطل زباله اطمینان دارید؟`)) return;
+    try {
+      await api.invoices.delete(inv.id);
+      showToast('فاکتور به سطل زباله (فاکتورهای حذف‌شده) منتقل شد', 'success');
+      await loadInvoices(viewMode);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در حذف فاکتور', 'error');
+    }
+  }
+
+  async function handleRestoreInvoice(inv: Invoice) {
+    if (!confirm(`آیا از بازیابی فاکتور شماره ${inv.invoice_number} اطمینان دارید؟`)) return;
+    try {
+      await api.invoices.restore(inv.id);
+      showToast(`فاکتور ${inv.invoice_number} با موفقیت بازیابی شد`, 'success');
+      await loadInvoices(viewMode);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در بازیابی فاکتور', 'error');
+    }
+  }
+
+  async function handlePermanentDeleteInvoice(inv: Invoice) {
+    if (!confirm(`⚠️ هشدار قطعی: آیا از حذف کامل و دائمی فاکتور شماره ${inv.invoice_number} به همراه تمام اقلام، پرداخت‌ها، گردش امتیاز و وابستگان آن اطمینان دارید؟ این عملیات به هیچ عنوان قابل بازگشت نیست.`)) return;
+    try {
+      await api.invoices.permanentDelete(inv.id);
+      showToast(`فاکتور ${inv.invoice_number} و کلیه وابستگان با موفقیت بصورت دائمی حذف شدند`, 'success');
+      await loadInvoices(viewMode);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در حذف دائمی فاکتور', 'error');
+    }
+  }
+
+  function openFilterModal() {
+    setModalTableId(filterTableId);
+    setModalBoardgameId(filterBoardgameId);
+    setModalProductIds([...filterProductIds]);
+    setModalBoardgameSearch('');
+    setModalProductSearch('');
+    setModalProductCategory('ALL');
+    setShowFilterModal(true);
+  }
+
+  function handleApplyFilters() {
+    setFilterTableId(modalTableId);
+    setFilterBoardgameId(modalBoardgameId);
+    setFilterProductIds([...modalProductIds]);
+    setShowFilterModal(false);
+    showToast('فیلترهای انتخابی با موفقیت اعمال شدند', 'success');
+  }
+
+  function handleResetModalFilters() {
+    setModalTableId('ALL');
+    setModalBoardgameId('ALL');
+    setModalProductIds([]);
+  }
+
+  function clearAllAdvancedFilters() {
+    setFilterTableId('ALL');
+    setFilterBoardgameId('ALL');
+    setFilterProductIds([]);
+    showToast('فیلترهای پیشرفته پاکسازی شدند', 'info');
+  }
+
+  function toggleModalProductId(id: number) {
+    setModalProductIds((prev) =>
+      prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]
+    );
+  }
+
+  function selectAllCurrentCategoryProducts(category: string) {
+    const prodsInCat = productsList.filter(
+      (p) => (category === 'ALL' || p.category === category) &&
+        (!modalProductSearch.trim() || (p.persian_name || p.name).toLowerCase().includes(modalProductSearch.toLowerCase()))
+    );
+    const newIds = Array.from(new Set([...modalProductIds, ...prodsInCat.map((p) => p.id)]));
+    setModalProductIds(newIds);
+  }
+
+  const activeAdvancedFilterCount =
+    (filterTableId !== 'ALL' ? 1 : 0) +
+    (filterBoardgameId !== 'ALL' ? 1 : 0) +
+    (filterProductIds.length > 0 ? 1 : 0);
+
+  const isMgmt = canAccessManagement(user?.role);
+
+  // Filtered Invoices according to all active criteria
+  const filteredInvoices = invoices.filter((inv) => {
+    const rawStatus = (inv.status || inv.payment_status || '').toUpperCase();
+    if (statusFilter !== 'ALL' && rawStatus !== statusFilter.toUpperCase()) return false;
+    if (paymentMethodFilter !== 'ALL' && inv.payment_method !== paymentMethodFilter) return false;
+
+    if (startDate) {
+      const invDate = inv.created_at ? inv.created_at.slice(0, 10) : '';
+      if (invDate < startDate) return false;
+    }
+    if (endDate) {
+      const invDate = inv.created_at ? inv.created_at.slice(0, 10) : '';
+      if (invDate > endDate) return false;
+    }
+
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      const matchNum = inv.invoice_number?.toLowerCase().includes(q);
+      const matchCust = inv.customer?.name?.toLowerCase().includes(q) || inv.customer?.phone?.includes(q);
+      const matchTable = inv.table?.table_number?.toString().includes(q);
+      if (!matchNum && !matchCust && !matchTable) return false;
+    }
+
+    // 1 Table filter
+    if (filterTableId !== 'ALL') {
+      const targetTableId = Number(filterTableId);
+      const invTableId = inv.table_id || inv.table?.id;
+      if (invTableId !== targetTableId) return false;
+    }
+
+    // 1 Boardgame filter
+    if (filterBoardgameId !== 'ALL') {
+      const targetBgId = Number(filterBoardgameId);
+      const matchBg =
+        inv.boardgame_id === targetBgId ||
+        (inv as any).session?.boardgame_id === targetBgId ||
+        inv.items?.some((it: any) => it.item_type === 'game_service' && it.boardgame_id === targetBgId);
+      if (!matchBg) return false;
+    }
+
+    // 1 or more Cafe Items filter
+    if (filterProductIds.length > 0) {
+      const hasProduct = inv.items?.some((it: any) =>
+        it.product_id && filterProductIds.includes(Number(it.product_id))
+      );
+      if (!hasProduct) return false;
+    }
+
+    return true;
+  });
+
+  // Calculate totals on filtered set
+  const validInvoices = filteredInvoices.filter(
+    (inv) => !inv.is_voided && inv.status !== 'VOID' && inv.status !== 'CANCELLED'
+  );
+  const totalFilteredNetRevenue = validInvoices.reduce((sum, inv) => sum + (inv.final_amount || 0), 0);
+  const totalFilteredGameFees = validInvoices.reduce((sum, inv) => sum + (inv.game_service_fee || 0), 0);
+  const totalFilteredOrdersFees = validInvoices.reduce((sum, inv) => sum + (inv.orders_fee || 0), 0);
+  const totalFilteredDiscounts = validInvoices.reduce((sum, inv) => sum + (inv.discount_amount || 0), 0);
+
+  // Non-boardgame cafe sales are strictly excluded from boardgame team share
+  const totalFilteredBoardgameCafeFees = validInvoices
+    .filter((inv) => !inv.is_non_boardgame && inv.session_id)
+    .reduce((sum, inv) => sum + (inv.orders_fee || 0), 0);
+  const totalFilteredNonBoardgameCafeFees = validInvoices
+    .filter((inv) => inv.is_non_boardgame || !inv.session_id)
+    .reduce((sum, inv) => sum + (inv.orders_fee || 0), 0);
+
+  // Requirement 4: Boardgame team share = (boardgame cafe sales * cafe share rate) + (game sales * game share rate)
+  const cafeShareRate = settings?.boardgame_team_cafe_share_rate ?? 0.15;
+  const gameShareRate = settings?.boardgame_team_game_share_rate ?? 0.80;
+  const boardgameTeamShare = Math.round((totalFilteredBoardgameCafeFees * cafeShareRate) + (totalFilteredGameFees * gameShareRate));
+  const voidedInvoicesCount = filteredInvoices.filter(
+    (inv) => inv.is_voided || inv.status === 'VOID' || inv.status === 'CANCELLED'
+  ).length;
+
+  const selectedInvoicesList = invoices.filter((inv) => selectedIds.includes(inv.id));
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-xs print:hidden">
+        <div className="flex items-center gap-3">
+          <span className="text-3xl">🧾</span>
+          <div>
+            <h1 className="text-xl font-extrabold text-slate-900">مدیریت فاکتورها و تسویه‌ها</h1>
+            <p className="text-xs text-slate-500">
+              سوابق مالی، چاپ جدولی فاکتورها در بازه زمانی دلخواه، ابطال فاکتور و اعمال کسر از درآمد
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+                    {/* Export Excel Button */}
+          <button
+            onClick={() => handleExportExcel('all')}
+            disabled={exportingExcel}
+            className="py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs transition-all disabled:opacity-50"
+            title="دانلود فایل اکسل شامل جداول tblInvoices و tblItems با فرمول‌ها"
+          >
+            <span>📥</span> {exportingExcel ? 'در حال صدور...' : 'خروجی اکسل (Excel)'}
+          </button>
+
+          {/* Print Table Button */}
+          <button
+            onClick={handlePrintTableReport}
+            className="py-2.5 px-4 bg-amber-800 hover:bg-amber-900 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-sm transition-all"
+          >
+            <span>📊</span> چاپ جدول فاکتورها
+          </button>
+
+          {/* Print Selected Slips Button */}
+          {selectedIds.length > 0 && (
+            <button
+              onClick={handlePrintReceiptSlips}
+              className="py-2.5 px-4 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs transition-all"
+            >
+              <span>🧾</span> چاپ رسیدهای انتخابی ({toPersianDigits(selectedIds.length)})
+            </button>
+          )}
+
+          <button
+            onClick={loadInvoices}
+            disabled={loading}
+            className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl flex items-center justify-center gap-2"
+          >
+            <span>🔄</span> به‌روزرسانی
+          </button>
+        </div>
+      </div>
+
+      {/* View Mode Tabs (Active vs Deleted Invoices) */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs print:hidden">
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => switchViewMode('ACTIVE')}
+            className={`flex-1 sm:flex-none py-2 px-4 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 ${
+              viewMode === 'ACTIVE'
+                ? 'bg-amber-800 text-white shadow-xs'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+            }`}
+          >
+            <span>📋</span> فاکتورهای فعال و جاری
+          </button>
+          <button
+            type="button"
+            onClick={() => switchViewMode('DELETED')}
+            className={`flex-1 sm:flex-none py-2 px-4 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 ${
+              viewMode === 'DELETED'
+                ? 'bg-rose-600 text-white shadow-xs'
+                : 'bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200'
+            }`}
+          >
+            <span>🗑️</span> فاکتورهای حذف‌شده (سطل زباله)
+          </button>
+        </div>
+        {viewMode === 'DELETED' && (
+          <div className="text-xs font-bold text-rose-800 bg-rose-50 px-3 py-1.5 rounded-xl border border-rose-200 flex items-center gap-2">
+            <span>⚠️</span>
+            <span>در این بخش می‌توانید فاکتورها را بصورت دائمی و کامل به همراه تمام وابستگان حذف کنید یا در صورت تمایل بازیابی نمایید.</span>
+          </div>
+        )}
+      </div>
+
+      {/* Date Range & Filter Controls */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4 print:hidden">
+        {/* Quick Date Presets & Advanced Filter Button */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-slate-500 ml-2">بازه زمانی سریع:</span>
+          {[
+            { id: 'ALL', label: 'همه فاکتورها' },
+            { id: 'TODAY', label: 'امروز' },
+            { id: 'YESTERDAY', label: 'دیروز' },
+            { id: 'WEEK', label: '۷ روز گذشته' },
+            { id: 'MONTH', label: '۳۰ روز گذشته' },
+          ].map((p) => (
+            <button
+              key={p.id}
+              onClick={() => handleDatePresetChange(p.id as any)}
+              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all ${
+                datePreset === p.id
+                  ? 'bg-amber-800 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={openFilterModal}
+            className={`py-1.5 px-4 rounded-xl text-xs font-bold flex items-center gap-2 transition-all border ${
+              activeAdvancedFilterCount > 0
+                ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700 shadow-xs'
+                : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 shadow-2xs'
+            }`}
+          >
+            <span>🎛️</span>
+            <span>فیلتر پیشرفته (میز، بردگیم و کافه)</span>
+            {activeAdvancedFilterCount > 0 && (
+              <span className="bg-white text-amber-800 text-[10px] font-black px-1.5 py-0.5 rounded-full mr-1">
+                {toPersianDigits(activeAdvancedFilterCount)}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Custom Date Inputs & Filters Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">از تاریخ:</label>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                setDatePreset('ALL');
+              }}
+              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">تا تاریخ:</label>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => {
+                setEndDate(e.target.value);
+                setDatePreset('ALL');
+              }}
+              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">جستجو:</label>
+            <input
+              type="text"
+              placeholder="شماره فاکتور، مشتری، میز..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">وضعیت فاکتور:</label>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
+            >
+              <option value="ALL">همه وضعیت‌ها</option>
+              <option value="PAID">پرداخت شده (PAID)</option>
+              <option value="OPEN">باز / در جریان (OPEN)</option>
+              <option value="PARTIALLY_PAID">تسویه جزئی (PARTIALLY_PAID)</option>
+              <option value="VOID">باطل شده (VOID)</option>
+              <option value="CANCELLED">لغو شده (CANCELLED)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">روش پرداخت:</label>
+            <select
+              value={paymentMethodFilter}
+              onChange={(e) => setPaymentMethodFilter(e.target.value)}
+              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
+            >
+              <option value="ALL">همه روش‌ها</option>
+              <option value="card">کارت‌خوان</option>
+              <option value="cash">وجه نقد</option>
+              <option value="points">امتیاز باشگاه</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Active Filters Badge Bar */}
+        {activeAdvancedFilterCount > 0 && (
+          <div className="flex items-center gap-2 flex-wrap bg-amber-50/80 border border-amber-200/90 p-2.5 rounded-xl text-xs">
+            <span className="font-extrabold text-amber-950 flex items-center gap-1">
+              <span>🔍</span> فیلترهای پیشرفته فعال:
+            </span>
+            {filterTableId !== 'ALL' && (
+              <span className="inline-flex items-center gap-1.5 bg-white border border-amber-300 text-amber-950 px-2.5 py-1 rounded-lg text-xs font-bold shadow-2xs">
+                <span>🪑 میز:</span>
+                <span className="text-amber-800">
+                  {tablesList.find((t) => t.id === filterTableId)
+                    ? `میز ${toPersianDigits(tablesList.find((t) => t.id === filterTableId)?.table_number)}`
+                    : filterTableId}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFilterTableId('ALL')}
+                  className="hover:text-rose-600 mr-1 text-[12px] font-black"
+                  title="حذف فیلتر میز"
+                >
+                  ✕
+                </button>
+              </span>
+            )}
+            {filterBoardgameId !== 'ALL' && (
+              <span className="inline-flex items-center gap-1.5 bg-white border border-amber-300 text-amber-950 px-2.5 py-1 rounded-lg text-xs font-bold shadow-2xs">
+                <span>🎲 بردگیم:</span>
+                <span className="text-amber-800">
+                  {boardgamesList.find((b) => b.id === filterBoardgameId)?.persian_name ||
+                    boardgamesList.find((b) => b.id === filterBoardgameId)?.name ||
+                    filterBoardgameId}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFilterBoardgameId('ALL')}
+                  className="hover:text-rose-600 mr-1 text-[12px] font-black"
+                  title="حذف فیلتر بردگیم"
+                >
+                  ✕
+                </button>
+              </span>
+            )}
+            {filterProductIds.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 bg-white border border-amber-300 text-amber-950 px-2.5 py-1 rounded-lg text-xs font-bold shadow-2xs">
+                <span>☕ اقلام کافه ({toPersianDigits(filterProductIds.length)} قلم):</span>
+                <span className="text-amber-800 truncate max-w-[220px]">
+                  {productsList
+                    .filter((p) => filterProductIds.includes(p.id))
+                    .slice(0, 2)
+                    .map((p) => p.persian_name || p.name)
+                    .join('، ')}
+                  {filterProductIds.length > 2 && ` و ${toPersianDigits(filterProductIds.length - 2)} قلم دیگر`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFilterProductIds([])}
+                  className="hover:text-rose-600 mr-1 text-[12px] font-black"
+                  title="حذف فیلتر اقلام کافه"
+                >
+                  ✕
+                </button>
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={clearAllAdvancedFilters}
+              className="mr-auto text-[11px] text-rose-700 hover:underline font-bold"
+            >
+              پاکسازی همه فیلترهای پیشرفته
+            </button>
+          </div>
+        )}
+
+        {/* Live Filter Summary Bar */}
+        <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-3 text-amber-950 font-bold">
+            <span>تعداد فاکتورها: <strong>{toPersianDigits(filteredInvoices.length)}</strong></span>
+            <span>•</span>
+            <span className="text-emerald-800">معتبر: <strong>{toPersianDigits(validInvoices.length)}</strong></span>
+            {voidedInvoicesCount > 0 && (
+              <>
+                <span>•</span>
+                <span className="text-rose-700">باطل‌شده: <strong>{toPersianDigits(voidedInvoicesCount)}</strong></span>
+              </>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 font-mono">
+            <span className="text-slate-600">فروش بردگیم: <strong>{formatPrice(totalFilteredGameFees)}</strong></span>
+            <span className="text-slate-400">•</span>
+            <span className="text-slate-600">فروش کافه: <strong>{formatPrice(totalFilteredOrdersFees)}</strong></span>
+            <span className="text-slate-400">•</span>
+            <span className="bg-amber-100/95 text-amber-950 font-extrabold px-3 py-1 rounded-lg border border-amber-300 shadow-2xs">
+              سهم تیم بردگیم ({toPersianDigits(Math.round(gameShareRate * 100))}٪ بازی + {toPersianDigits(Math.round(cafeShareRate * 100))}٪ کافه): {formatPrice(boardgameTeamShare)}
+            </span>
+            <span className="text-slate-400">•</span>
+            <span className="text-emerald-900 font-extrabold text-sm">
+              درآمد خالص: {formatPrice(totalFilteredNetRevenue)}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Invoices List Table */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden print:hidden">
+        {loading ? (
+          <div className="py-16 text-center text-xs text-slate-400">در حال بارگذاری فاکتورها...</div>
+        ) : filteredInvoices.length === 0 ? (
+          <div className="py-16 text-center text-xs text-slate-400">فاکتوری با مشخصات انتخابی یافت نشد.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold">
+                <tr>
+                  <th className="p-3.5 text-center w-10">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.length === filteredInvoices.length && filteredInvoices.length > 0}
+                      onChange={toggleSelectAll}
+                      className="rounded border-slate-300 text-amber-800 focus:ring-amber-500 w-4 h-4 cursor-pointer"
+                      title="انتخاب همه فاکتورها"
+                    />
+                  </th>
+                  <th className="p-3.5">شماره فاکتور</th>
+                  <th className="p-3.5">میز</th>
+                  <th className="p-3.5">مشتری / طرف حساب</th>
+                  <th className="p-3.5">هزینه بازی</th>
+                  <th className="p-3.5">سفارشات</th>
+                  <th className="p-3.5">مبلغ نهایی</th>
+                  <th className="p-3.5">روش پرداخت</th>
+                  <th className="p-3.5">وضعیت</th>
+                  <th className="p-3.5">تاریخ و ساعت</th>
+                  <th className="p-3.5 text-center">عملیات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredInvoices.map((inv) => {
+                  const isSelected = selectedIds.includes(inv.id);
+                  const isVoid = inv.is_voided || inv.status === 'VOID' || inv.status === 'CANCELLED';
+                  const isPaid = inv.status === 'PAID' || inv.payment_status === 'paid';
+                  const isOpenStatus = inv.status === 'OPEN' || inv.payment_status === 'unpaid';
+
+                  return (
+                    <tr
+                      key={inv.id}
+                      className={`hover:bg-slate-50/80 transition-colors ${
+                        isSelected ? 'bg-amber-50/60' : ''
+                      } ${isVoid ? 'opacity-65 bg-slate-50/40' : ''}`}
+                    >
+                      <td className="p-3.5 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectInvoice(inv.id)}
+                          className="rounded border-slate-300 text-amber-800 focus:ring-amber-500 w-4 h-4 cursor-pointer"
+                        />
+                      </td>
+                      <td className="p-3.5 font-mono font-bold text-slate-900">
+                        <span className={isVoid ? 'line-through text-slate-400' : ''}>{inv.invoice_number}</span>
+                      </td>
+                      <td className="p-3.5 font-bold text-slate-700">
+                        {inv.table ? `میز ${toPersianDigits(inv.table.table_number)}` : 'بیرون‌بر'}
+                      </td>
+                      <td className="p-3.5">
+                        {inv.customer ? (
+                          <div>
+                            <span className="font-bold text-slate-900">{inv.customer.name}</span>
+                            {inv.customer.phone && (
+                              <span className="text-slate-400 block text-[10px] font-mono">{toPersianDigits(inv.customer.phone)}</span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">مهمان عادی</span>
+                        )}
+                      </td>
+                      <td className="p-3.5 font-mono">{formatPrice(inv.game_service_fee || 0)}</td>
+                      <td className="p-3.5 font-mono">{formatPrice(inv.orders_fee || 0)}</td>
+                      <td className="p-3.5 font-mono font-black text-slate-900 text-sm">
+                        <span className={isVoid ? 'line-through text-slate-400' : ''}>
+                          {formatPrice(inv.final_amount)}
+                        </span>
+                      </td>
+                      <td className="p-3.5">
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700">
+                          {inv.payment_method === 'card' ? '💳 کارت' : inv.payment_method === 'cash' ? '💵 نقد' : '⭐ امتیاز'}
+                        </span>
+                      </td>
+                      <td className="p-3.5">
+                        {inv.is_deleted ? (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-200 text-rose-900 border border-rose-300">
+                            حذف‌شده (سطل زباله)
+                          </span>
+                        ) : isVoid ? (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800">
+                            {inv.status === 'CANCELLED' ? 'لغو شده' : 'باطل شده'}
+                          </span>
+                        ) : isPaid ? (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            پرداخت شده
+                          </span>
+                        ) : isOpenStatus ? (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 animate-pulse">
+                            جاری / باز
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-100 text-sky-800">
+                            {inv.status}
+                          </span>
+                        )}
+                      </td>
+                      <td className="p-3.5 text-xs text-slate-600 whitespace-nowrap">
+                        <div className="font-bold text-slate-800">{formatDateShamsi(inv.created_at)}</div>
+                        <div className="text-[11px] text-slate-400 font-mono mt-0.5">{formatTime(inv.created_at)}</div>
+                      </td>
+                      <td className="p-3.5">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleViewInvoice(inv)}
+                            className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg text-xs"
+                            title="مشاهده جزئیات فاکتور"
+                          >
+                            👁️
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handlePrintSingleInvoice(inv)}
+                            className="p-1.5 text-slate-600 hover:text-amber-800 hover:bg-amber-50 rounded-lg text-xs"
+                            title="چاپ و ذخیره فاکتور بصورت فایل PDF"
+                          >
+                            🖨️
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleExportSingleInvoiceExcel(inv)}
+                            className="p-1.5 text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 rounded-lg text-xs"
+                            title="خروجی اکسل این فاکتور (شامل tblInvoices و tblItems)"
+                          >
+                            📥
+                          </button>
+                          {isMgmt && !isVoid && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(inv)}
+                              className="p-1.5 text-slate-600 hover:text-amber-800 hover:bg-amber-50 rounded-lg text-xs"
+                              title="ویرایش فاکتور"
+                            >
+                              ✏️
+                            </button>
+                          )}
+                          {isMgmt && !isVoid && (
+                            <button
+                              type="button"
+                              onClick={() => setVoidingInvoice(inv)}
+                              className="p-1.5 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg text-xs"
+                              title="ابطال فاکتور (کسر از درآمد و آمار)"
+                            >
+                              🚫
+                            </button>
+                          )}
+                          {viewMode === 'DELETED' ? (
+                            isMgmt && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRestoreInvoice(inv)}
+                                  className="py-1 px-2 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 shadow-2xs"
+                                  title="بازیابی فاکتور به لیست فعال"
+                                >
+                                  <span>🔄</span> بازیابی
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePermanentDeleteInvoice(inv)}
+                                  className="py-1 px-2 text-white bg-rose-600 hover:bg-rose-700 rounded-lg text-[11px] font-bold shadow-2xs transition-all flex items-center gap-1"
+                                  title="حذف کامل و دائمی به همراه تمام وابستگان"
+                                >
+                                  <span>🗑️</span> حذف دائمی
+                                </button>
+                              </>
+                            )
+                          ) : (
+                            isMgmt && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteInvoice(inv)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg text-xs"
+                                title="انتقال به سطل زباله (حذف نرم)"
+                              >
+                                🗑️
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ========================================================================= */}
+      {/* 1. TABLE REPORT PRINT MODAL (Requirement Section 2) */}
+      {/* ========================================================================= */}
+      {showTablePrintModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-5xl w-full p-6 sm:p-8 border border-slate-200 my-4 max-h-[92vh] overflow-y-auto">
+            {/* Top Toolbar (Hidden during print) */}
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200 mb-6 print:hidden">
+              <div className="flex items-center gap-2.5">
+                <span className="text-2xl">📊</span>
+                <div>
+                  <h2 className="font-black text-lg text-slate-900">پیش‌نمایش چاپ جدولی صورت‌حساب‌ها</h2>
+                  <p className="text-xs text-slate-500">
+                    گزارش جامع {toPersianDigits(filteredInvoices.length)} فاکتور در بازه زمانی تعیین‌شده آماده چاپ رسمی
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={triggerBrowserPrint}
+                  className="py-2.5 px-5 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2"
+                >
+                  <span>🖨️</span> چاپ جدول فاکتورها (Print)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTablePrintModal(false)}
+                  className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
+                >
+                  بستن
+                </button>
+              </div>
+            </div>
+
+            {/* Printable Report Document (Rendered for both preview & print) */}
+            <div className="space-y-5 print:space-y-4 font-vazir text-slate-900" dir="rtl">
+              {/* Header Box */}
+              <div className="border-b-2 border-slate-900 pb-4 flex items-center justify-between">
+                <div>
+                  <h1 className="text-xl font-black text-slate-950">🎲 سامانه مدیریت کافه بردگیم</h1>
+                  <h2 className="text-sm font-bold text-slate-700 mt-1">گزارش آماری و جدولی صورت‌حساب‌های فروش</h2>
+                </div>
+                <div className="text-left text-xs font-mono space-y-1">
+                  <div>
+                    بازه زمانی: <strong>{startDate ? toPersianDigits(startDate) : 'ابتدا'}</strong> تا <strong>{endDate ? toPersianDigits(endDate) : 'اکنون'}</strong>
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    تاریخ چاپ: {formatDateTime(new Date().toISOString())}
+                  </div>
+                </div>
+              </div>
+
+              {/* Summary KPIs Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+                <div>
+                  <span className="text-slate-500 block text-[11px]">تعداد فاکتورهای معتبر:</span>
+                  <strong className="text-sm font-mono text-slate-900">{toPersianDigits(validInvoices.length)} فاکتور</strong>
+                  {voidedInvoicesCount > 0 && (
+                    <span className="text-[10px] text-rose-600 block">({toPersianDigits(voidedInvoicesCount)} باطل‌شده)</span>
+                  )}
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[11px]">مجموع خدمات بردگیم:</span>
+                  <strong className="text-sm font-mono text-slate-900">{formatPrice(totalFilteredGameFees)}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[11px]">مجموع سفارشات کافه:</span>
+                  <strong className="text-sm font-mono text-slate-900">{formatPrice(totalFilteredOrdersFees)}</strong>
+                  {totalFilteredNonBoardgameCafeFees > 0 && (
+                    <span className="text-[10px] text-purple-700 block font-medium">({formatPrice(totalFilteredNonBoardgameCafeFees)} غیر بردگیم)</span>
+                  )}
+                </div>
+                <div>
+                  <span className="text-amber-900 block text-[11px] font-bold">سهم بردگیم ({toPersianDigits(Math.round(gameShareRate * 100))}٪ بازی + {toPersianDigits(Math.round(cafeShareRate * 100))}٪ کافه):</span>
+                  <strong className="text-sm font-mono text-amber-950 font-black">{formatPrice(boardgameTeamShare)}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[11px]">مجموع درآمد خالص:</span>
+                  <strong className="text-base font-black font-mono text-emerald-800">{formatPrice(totalFilteredNetRevenue)}</strong>
+                </div>
+              </div>
+
+              {/* Main Invoices Table */}
+              <div className="border border-slate-300 rounded-xl overflow-hidden">
+                <table className="w-full text-right text-[11px] border-collapse">
+                  <thead className="bg-slate-100 border-b border-slate-300 text-slate-800 font-extrabold">
+                    <tr>
+                      <th className="p-2 text-center w-8">#</th>
+                      <th className="p-2">شماره فاکتور</th>
+                      <th className="p-2">تاریخ و ساعت</th>
+                      <th className="p-2">میز</th>
+                      <th className="p-2">طرف حساب / مشتری</th>
+                      <th className="p-2">هزینه بازی</th>
+                      <th className="p-2">سفارشات</th>
+                      <th className="p-2">تخفیف</th>
+                      <th className="p-2">مبلغ نهایی</th>
+                      <th className="p-2">پرداخت</th>
+                      <th className="p-2 text-center">وضعیت</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {filteredInvoices.map((inv, idx) => {
+                      const isVoid = inv.is_voided || inv.status === 'VOID' || inv.status === 'CANCELLED';
+                      return (
+                        <tr key={inv.id} className={isVoid ? 'bg-rose-50/40 text-slate-400' : idx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}>
+                          <td className="p-2 text-center font-mono">{toPersianDigits(idx + 1)}</td>
+                          <td className="p-2 font-mono font-bold text-slate-900">
+                            <span className={isVoid ? 'line-through text-slate-400' : ''}>{inv.invoice_number}</span>
+                          </td>
+                          <td className="p-2 font-mono text-[10px]">{formatDateTime(inv.created_at)}</td>
+                          <td className="p-2 font-bold">
+                            {inv.table ? `میز ${toPersianDigits(inv.table.table_number)}` : 'بیرون‌بر'}
+                            {inv.is_non_boardgame && (
+                              <span className="mr-1 text-[9px] px-1 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">
+                                غیر بردگیم
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-2 font-medium">{inv.customer ? inv.customer.name : 'مشتری مهمان'}</td>
+                          <td className="p-2 font-mono">{formatPrice(inv.game_service_fee || 0)}</td>
+                          <td className="p-2 font-mono">{formatPrice(inv.orders_fee || 0)}</td>
+                          <td className="p-2 font-mono text-emerald-800">
+                            {inv.discount_amount > 0 ? `- ${formatPrice(inv.discount_amount)}` : '۰'}
+                          </td>
+                          <td className="p-2 font-mono font-black text-slate-950">
+                            <span className={isVoid ? 'line-through text-slate-400' : ''}>{formatPrice(inv.final_amount)}</span>
+                          </td>
+                          <td className="p-2 font-medium">
+                            {inv.payment_method === 'card' ? 'کارت' : inv.payment_method === 'cash' ? 'نقد' : 'امتیاز'}
+                          </td>
+                          <td className="p-2 text-center">
+                            {isVoid ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800">باطل</span>
+                            ) : inv.status === 'PAID' || inv.payment_status === 'paid' ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">تسویه</span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">{inv.status}</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  {/* Totals Summary Footer */}
+                  <tfoot className="bg-slate-100 border-t-2 border-slate-400 font-extrabold text-slate-900 text-[11px]">
+                    <tr>
+                      <td colSpan={5} className="p-2.5 text-right font-black">
+                        جمع کل فاکتورهای معتبر ({toPersianDigits(validInvoices.length)} فاکتور):
+                      </td>
+                      <td className="p-2.5 font-mono">{formatPrice(totalFilteredGameFees)}</td>
+                      <td className="p-2.5 font-mono">{formatPrice(totalFilteredOrdersFees)}</td>
+                      <td className="p-2.5 font-mono text-emerald-800">- {formatPrice(totalFilteredDiscounts)}</td>
+                      <td className="p-2.5 font-mono font-black text-sm text-emerald-950">
+                        {formatPrice(totalFilteredNetRevenue)}
+                      </td>
+                      <td colSpan={2} className="p-2.5 text-center text-slate-500 font-medium">
+                        تومان
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              {/* Signatures Footer */}
+              <div className="pt-6 flex justify-between items-end text-xs border-t border-slate-200 mt-6">
+                <div>
+                  <div className="font-bold text-slate-800">مسئول گزارش‌گیری / صندوق‌دار:</div>
+                  <div className="text-slate-500 mt-1">{user?.full_name || user?.username || 'مدیر سیستم'}</div>
+                </div>
+                <div className="text-left">
+                  <div className="font-bold text-slate-800">امضا و تایید مدیریت کافه:</div>
+                  <div className="h-10 border-b border-dashed border-slate-300 w-44 mt-2"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 2. RECEIPT SLIPS PRINT PREVIEW MODAL */}
+      {/* ========================================================================= */}
+      {showReceiptPrintModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full p-6 border border-slate-100 my-8">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-6 print:hidden">
+              <div className="flex items-center gap-2">
+                <span className="text-2xl">🖨️</span>
+                <div>
+                  <h2 className="font-black text-lg text-slate-900">پیش‌نمایش چاپ رسیدها</h2>
+                  <p className="text-xs text-slate-500">
+                    تعداد {toPersianDigits(selectedInvoicesList.length)} رسید اختصاصی با طراحی مناسب پرینتر حرارتی
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={triggerBrowserPrint}
+                  className="py-2 px-5 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5"
+                >
+                  <span>🖨️</span> چاپ رسیدها (Print)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptPrintModal(false)}
+                  className="py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
+                >
+                  بستن
+                </button>
+              </div>
+            </div>
+
+            {/* Printable Receipts Container */}
+            <div className="space-y-8 print:space-y-0" dir="rtl">
+              {selectedInvoicesList.map((inv, idx) => (
+                <div
+                  key={inv.id}
+                  className={`p-6 bg-white border-2 border-slate-300 rounded-2xl text-xs font-vazir relative print:border-black print:rounded-none print:p-8 ${
+                    idx < selectedInvoicesList.length - 1 ? 'break-after-page print:break-after-page mb-8 print:mb-0' : ''
+                  }`}
+                  style={{ pageBreakAfter: idx < selectedInvoicesList.length - 1 ? 'always' : 'auto' }}
+                >
+                  <div className="text-center border-b border-slate-200 pb-3 mb-3">
+                    <h3 className="font-black text-base text-slate-900">کافه بردگیم</h3>
+                    <p className="text-[11px] text-slate-500">رسید الکترونیک مشتری / فاکتور تسویه حساب</p>
+                    <div className="flex justify-between items-center mt-2 text-[10px] text-slate-600 font-mono">
+                      <span>شماره فاکتور: <strong>{inv.invoice_number}</strong></span>
+                      <span>تاریخ و زمان: <strong>{formatDateTime(inv.created_at)}</strong></span>
+                      <span>میز: <strong>{inv.table ? `میز ${toPersianDigits(inv.table.table_number)}` : 'بیرون‌بر'}</strong></span>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 mb-3 flex justify-between items-center text-[11px]">
+                    <div>
+                      <span className="text-slate-500">طرف حساب: </span>
+                      <strong className="text-slate-900">{inv.customer ? inv.customer.name : 'مشتری مهمان'}</strong>
+                    </div>
+                    {inv.customer?.phone && (
+                      <div className="font-mono text-slate-600">{toPersianDigits(inv.customer.phone)}</div>
+                    )}
+                    <div>
+                      <span className="text-slate-500">روش پرداخت: </span>
+                      <strong>{inv.payment_method === 'card' ? 'کارت‌خوان' : inv.payment_method === 'cash' ? 'وجه نقد' : 'امتیاز'}</strong>
+                    </div>
+                  </div>
+
+                  <table className="w-full text-right text-[11px] mb-3 border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-300 text-slate-600">
+                        <th className="py-1">شرح کالا / خدمات</th>
+                        <th className="py-1 text-center">تعداد / مدت</th>
+                        <th className="py-1 text-left">مبلغ (تومان)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {inv.items && inv.items.length > 0 ? (
+                        inv.items.map((it) => (
+                          <tr key={it.id}>
+                            <td className="py-1.5">{it.title}</td>
+                            <td className="py-1.5 text-center font-mono">
+                              {it.item_type === 'game_service' && it.billable_minutes
+                                ? `${toPersianDigits(it.billable_minutes)} دقیقه`
+                                : toPersianDigits(it.quantity)}
+                            </td>
+                            <td className="py-1.5 text-left font-mono">{formatPrice(it.total_price)}</td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td className="py-1.5">خدمات استفاده از بردگیم</td>
+                          <td className="py-1.5 text-center font-mono">—</td>
+                          <td className="py-1.5 text-left font-mono">{formatPrice(inv.game_service_fee)}</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+
+                  <div className="border-t-2 border-slate-300 pt-2 space-y-1 text-[11px]">
+                    <div className="flex justify-between text-slate-600">
+                      <span>جمع خدمات بازی:</span>
+                      <span className="font-mono">{formatPrice(inv.game_service_fee || 0)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-600">
+                      <span>جمع سفارشات بوفه:</span>
+                      <span className="font-mono">{formatPrice(inv.orders_fee || 0)}</span>
+                    </div>
+                    {inv.discount_amount > 0 && (
+                      <div className="flex justify-between text-emerald-800 font-bold">
+                        <span>تخفیف اعمال‌شده:</span>
+                        <span className="font-mono">- {formatPrice(inv.discount_amount)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between items-center text-sm font-black text-slate-900 pt-1.5 border-t border-slate-200">
+                      <span>مبلغ قابل پرداخت نهایی:</span>
+                      <span className="font-mono text-base">{formatPrice(inv.final_amount)}</span>
+                    </div>
+                  </div>
+
+                  <div className="text-center text-[10px] text-slate-400 mt-4 border-t border-slate-100 pt-2">
+                    از همراهی و انتخاب شما سپاسگزاریم • سامانه مدیریت هوشمند کافه بردگیم
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Single Detail Modal */}
+      {viewInvoice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-100 max-h-[90vh] overflow-y-auto text-xs space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <span className="text-2xl">🧾</span>
+                <div>
+                  <h2 className="font-black text-base text-slate-900">
+                    فاکتور شماره {viewInvoice.invoice_number}
+                  </h2>
+                  <p className="text-slate-500 font-mono text-[11px]">{formatDateTime(viewInvoice.created_at)}</p>
+                </div>
+              </div>
+              <button onClick={() => setViewInvoice(null)} className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg">
+                ✕
+              </button>
+            </div>
+
+            {(viewInvoice.is_voided || viewInvoice.status === 'VOID' || viewInvoice.status === 'CANCELLED') && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 space-y-1">
+                <div className="font-extrabold flex items-center gap-1">
+                  <span>🚫</span> این فاکتور ابطال یا لغو گردیده است:
+                </div>
+                <div>دلیل: {viewInvoice.void_reason || '—'}</div>
+                <div className="text-[10px] text-rose-700 font-mono">تاریخ ابطال: {formatDateTime(viewInvoice.voided_at || '')}</div>
+              </div>
+            )}
+
+            {/* Items */}
+            <div className="space-y-2">
+              <div className="font-extrabold text-slate-800">اقلام و خدمات فاکتور:</div>
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-slate-50/50">
+                {viewInvoice.items?.map((item) => (
+                  <div key={item.id} className="p-2.5 flex justify-between items-center text-[11px]">
+                    <div>
+                      <span className="font-bold text-slate-900">{item.title}</span>
+                      {item.actual_minutes !== undefined && item.actual_minutes !== null && (
+                        <span className="text-slate-500 mr-1.5">
+                          ({toPersianDigits(item.actual_minutes)} دقیقه حضور ← {toPersianDigits(item.billable_minutes || 0)} دقیقه مشمول)
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-left font-mono font-bold text-slate-800">
+                      {formatPrice(item.total_price)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Calculations Summary */}
+            <div className="space-y-2 bg-slate-50 p-3 rounded-xl border border-slate-200 text-[11px]">
+              <div className="flex justify-between text-slate-600">
+                <span>جمع هزینه خدمات بازی:</span>
+                <span className="font-mono">{formatPrice(viewInvoice.game_service_fee || 0)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>جمع سفارشات کافه:</span>
+                <span className="font-mono">{formatPrice(viewInvoice.orders_fee || 0)}</span>
+              </div>
+              {viewInvoice.discount_amount > 0 && (
+                <div className="flex justify-between text-emerald-700 font-bold">
+                  <span>تخفیف اعمال‌شده:</span>
+                  <span className="font-mono">- {formatPrice(viewInvoice.discount_amount)}</span>
+                </div>
+              )}
+              <div className="flex justify-between text-slate-900 font-black text-sm pt-2 border-t border-slate-200">
+                <span>مبلغ نهایی پرداختی:</span>
+                <span className="font-mono text-rose-700">{formatPrice(viewInvoice.final_amount)}</span>
+              </div>
+            </div>
+
+            {viewInvoice.notes && (
+              <div className="p-2.5 bg-slate-50 rounded-xl text-slate-600 text-[11px]">
+                <strong>یادداشت:</strong> {viewInvoice.notes}
+              </div>
+            )}
+
+            <div className="pt-2 flex justify-between items-center border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewInvoice;
+                  setViewInvoice(null);
+                  handlePrintSingleInvoice(target);
+                }}
+                className="py-2 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs"
+              >
+                <span>🖨️</span> چاپ / ذخیره فایل PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportSingleInvoiceExcel(viewInvoice)}
+                className="py-2 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs"
+                title="دانلود فایل اکسل این فاکتور شامل tblInvoices و tblItems"
+              >
+                <span>📥</span> خروجی اکسل
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewInvoice(null)}
+                className="py-2 px-5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs"
+              >
+                بستن
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Modal */}
+      {editInvoice && (() => {
+        const calcInterval = settings?.billing_interval_minutes || 30;
+        const calcBillableMins = editGameDuration > 0 ? Math.ceil(editGameDuration / calcInterval) * calcInterval : 0;
+        const calcBillableHours = calcBillableMins / 60;
+        const calcGameServiceFee = editPlayerNumbers > 0 ? editPlayerNumbers * Math.round(calcBillableHours * editHourlyRate) : 0;
+        const calcOrdersFee = editCafeItems.reduce((acc, it) => acc + (it.total_price || (it.quantity * it.unit_price) || 0), 0);
+        const calcSubtotal = calcGameServiceFee + calcOrdersFee;
+        const calcFinalAmount = Math.max(0, calcSubtotal - editDiscount);
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
+            <form onSubmit={handleSaveEdit} className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-5 sm:p-6 border border-slate-100 text-xs space-y-4 max-h-[92vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div>
+                  <div className="font-black text-sm text-slate-900 flex items-center gap-2">
+                    <span>✏️ ویرایش فاکتور</span>
+                    <span className="font-mono text-amber-800">{editInvoice.invoice_number}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    امکان تغییر اقلام کافه، تعداد بازیکنان، مدت زمان بازی، تخفیف و محاسبه مجدد درآمد و مراجعین
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditInvoice(null)}
+                  className="text-slate-400 hover:text-slate-600 text-lg leading-none"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* 1. General & Payment Info */}
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 space-y-2.5">
+                <div className="font-bold text-slate-800 text-[11px] flex items-center gap-1.5">
+                  <span>⚙️ اطلاعات عمومی و روش پرداخت</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">تاریخ و زمان فاکتور:</label>
+                    <div dir="ltr" className="text-left">
+                      <input
+                        type="datetime-local"
+                        dir="ltr"
+                        value={editCreatedAt}
+                        onChange={(e) => setEditCreatedAt(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">روش پرداخت:</label>
+                    <select
+                      value={editPaymentMethod}
+                      onChange={(e) => setEditPaymentMethod(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-medium"
+                    >
+                      <option value="card">💳 کارت‌خوان</option>
+                      <option value="cash">💵 وجه نقد</option>
+                      <option value="points">⭐ کسر امتیاز</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">مبلغ تخفیف (تومان):</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={editDiscount}
+                      onChange={(e) => setEditDiscount(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">یادداشت:</label>
+                    <input
+                      type="text"
+                      value={editNotes}
+                      onChange={(e) => setEditNotes(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg"
+                      placeholder="یادداشت اختیاری فاکتور..."
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. Boardgame Players & Time */}
+              <div className="bg-amber-50/50 p-3.5 rounded-xl border border-amber-200/70 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="font-bold text-amber-900 text-[11px] flex items-center gap-1.5">
+                    <span>🎲 خدمات بازی بردگیم و مدت زمان حضور</span>
+                  </div>
+                  <span className="text-[10px] text-amber-800 font-mono font-bold">
+                    سهم بازی: {formatPrice(calcGameServiceFee)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">تعداد بازیکنان (نفر):</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="50"
+                      value={editPlayerNumbers}
+                      onChange={(e) => setEditPlayerNumbers(Math.max(0, Number(e.target.value)))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      مدت زمان بازی (دقیقه):
+                      {editGameDuration > 0 && (
+                        <span className="text-amber-800 text-[10px] font-normal mr-1">
+                          ({toPersianDigits(Math.floor(editGameDuration / 60))}س و {toPersianDigits(Math.round(editGameDuration % 60))}د)
+                        </span>
+                      )}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="5"
+                      value={editGameDuration}
+                      onChange={(e) => setEditGameDuration(Math.max(0, Number(e.target.value)))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">نرخ ساعتی هر نفر (تومان):</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1000"
+                      value={editHourlyRate}
+                      onChange={(e) => setEditHourlyRate(Math.max(0, Number(e.target.value)))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Cafe Items */}
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="font-bold text-slate-800 text-[11px] flex items-center gap-1.5">
+                    <span>🍽️ اقلام بوفه و کافه فاکتور</span>
+                  </div>
+                  <span className="text-[10px] text-slate-600 font-mono font-bold">
+                    جمع سفارشات کافه: {formatPrice(calcOrdersFee)}
+                  </span>
+                </div>
+
+                {/* Existing Cafe items */}
+                {editCafeItems.length === 0 ? (
+                  <div className="py-3 text-center text-slate-400 bg-white rounded-lg border border-dashed border-slate-200 text-[11px]">
+                    هیچ آیتم کافه‌ای در این فاکتور ثبت نشده است. از فرم زیر برای افزودن کالا استفاده کنید.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {editCafeItems.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="bg-white p-2.5 rounded-lg border border-slate-200 flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div className="font-bold text-slate-800 flex-1 truncate">{item.title}</div>
+                        <div className="text-slate-500 font-mono text-[10px] shrink-0">
+                          فی: {formatPrice(item.unit_price)}
+                        </div>
+                        <div className="flex items-center border border-slate-200 rounded-md bg-slate-50 overflow-hidden shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateCafeItemQty(idx, -1)}
+                            className="px-2 py-0.5 text-slate-600 hover:bg-slate-200 font-bold"
+                          >
+                            -
+                          </button>
+                          <span className="px-2 font-mono font-bold">{toPersianDigits(item.quantity)}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateCafeItemQty(idx, 1)}
+                            className="px-2 py-0.5 text-slate-600 hover:bg-slate-200 font-bold"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <div className="font-mono font-bold text-slate-900 shrink-0 min-w-16 text-left">
+                          {formatPrice(item.total_price || item.quantity * item.unit_price)}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCafeItem(idx)}
+                          className="text-rose-500 hover:text-rose-700 p-1 font-bold shrink-0"
+                          title="حذف قلم"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Add new cafe item */}
+                <div className="pt-2 border-t border-slate-200/60 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                  <div className="sm:col-span-7">
+                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">افزودن کالا از منو:</label>
+                    <select
+                      value={newCafeProductId}
+                      onChange={(e) => setNewCafeProductId(e.target.value ? Number(e.target.value) : '')}
+                      className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    >
+                      <option value="">بدون آیتم (انتخاب کنید)</option>
+                      {productsList
+                        .filter((p) => p.is_available)
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.persian_name} — {formatPrice(p.price)}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">تعداد:</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={newCafeQuantity}
+                      onChange={(e) => setNewCafeQuantity(Math.max(1, Number(e.target.value)))}
+                      className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <button
+                      type="button"
+                      disabled={!newCafeProductId}
+                      onClick={handleAddCafeItemToEdit}
+                      className="w-full py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold disabled:opacity-50 transition-all text-xs"
+                    >
+                      + افزودن کالا
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. Live Financial Summary Card */}
+              <div className="bg-slate-900 text-white p-3.5 rounded-xl border border-slate-800 space-y-2">
+                <div className="text-[11px] font-bold text-amber-400 flex items-center justify-between">
+                  <span>📊 خلاصه صورت‌حساب پس از ویرایش:</span>
+                  <span className="text-[10px] text-slate-400">آمار مراجعین و درآمد خودکار بازتولید می‌شود</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] pt-1">
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">سهم بازی:</span>
+                    <span className="font-mono font-bold text-amber-200">{formatPrice(calcGameServiceFee)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">سفارشات کافه:</span>
+                    <span className="font-mono font-bold text-emerald-200">{formatPrice(calcOrdersFee)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">تخفیف:</span>
+                    <span className="font-mono font-bold text-rose-300">{formatPrice(editDiscount)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">مبلغ نهایی فاکتور:</span>
+                    <span className="font-mono font-black text-amber-400 text-sm">{formatPrice(calcFinalAmount)}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Footer buttons */}
+              <div className="flex gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setEditInvoice(null)}
+                  className="flex-1 py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold"
+                >
+                  انصراف
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="flex-1 py-2 px-3 bg-amber-800 hover:bg-amber-900 text-white rounded-xl font-bold disabled:opacity-50 shadow-xs"
+                >
+                  {savingEdit ? 'در حال محاسبه و ذخیره...' : '💾 ذخیره تغییرات و محاسبه مجدد آمار'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
+
+      {/* Void Modal */}
+      {voidingInvoice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
+          <form onSubmit={handleConfirmVoid} className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 border border-slate-100 text-xs space-y-3">
+            <div className="font-black text-sm text-rose-600 pb-2 border-b border-slate-100">
+              🚫 ابطال / لغو فاکتور {voidingInvoice.invoice_number}
+            </div>
+            <p className="text-slate-600 leading-relaxed">
+              با ابطال این فاکتور، مبالغ آن بلافاصله از <strong>فروش کل روز، دریافتی تیم بردگیم و گزارشات مالی تحلیلی</strong> کسر شده و امتیازات اعطا شده مشتری معکوس می‌گردد.
+            </p>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">دلیل ابطال (اختیاری):</label>
+              <textarea
+                rows={3}
+                placeholder="دلیل ابطال، اشتباه صندوق، مرجوعی و..."
+                value={voidReason}
+                onChange={(e) => setVoidReason(e.target.value)}
+                className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setVoidingInvoice(null)}
+                className="flex-1 py-1.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg font-bold"
+              >
+                انصراف
+              </button>
+              <button
+                type="submit"
+                disabled={submittingVoid}
+                className="flex-1 py-1.5 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold disabled:opacity-50"
+              >
+                {submittingVoid ? 'در حال ابطال...' : 'تایید ابطال فاکتور'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 5. ADVANCED FILTER MODAL (1 Table, 1 Boardgame, 1+ Cafe Items) */}
+      {/* ========================================================================= */}
+      {showFilterModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full p-6 border border-slate-100 max-h-[90vh] overflow-y-auto text-xs space-y-5">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <span className="text-2xl">🎛️</span>
+                <div>
+                  <h2 className="font-black text-base text-slate-900">
+                    پنجره فیلتر پیشرفته فاکتورها
+                  </h2>
+                  <p className="text-slate-500 text-[11px]">
+                    امکان فیلتر همزمان بر اساس ۱ میز، ۱ نوع بردگیم و ۱ یا چند قلم از منوی کافه
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFilterModal(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Filter 1: 1 Table */}
+            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <span>🪑</span>
+                  <span>فیلتر میز (۱ میز):</span>
+                </label>
+                {modalTableId !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setModalTableId('ALL')}
+                    className="text-[11px] text-amber-800 hover:underline font-bold"
+                  >
+                    حذف فیلتر میز
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                یک میز مشخص را جهت مشاهده منحصراً فاکتورهای مربوط به آن میز انتخاب فرمایید:
+              </p>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setModalTableId('ALL')}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-all ${
+                    modalTableId === 'ALL'
+                      ? 'bg-amber-800 text-white border-amber-900 shadow-2xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  همه میزها (بدون فیلتر)
+                </button>
+                {tablesList.map((t) => {
+                  const isSel = modalTableId === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setModalTableId(t.id)}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-all ${
+                        isSel
+                          ? 'bg-amber-800 text-white border-amber-900 shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      میز {toPersianDigits(t.table_number)} ({toPersianDigits(t.capacity)} نفره)
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Filter 2: 1 Boardgame */}
+            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <span>🎲</span>
+                  <span>فیلتر بردگیم (۱ نوع بازی رومیزی):</span>
+                </label>
+                {modalBoardgameId !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setModalBoardgameId('ALL')}
+                    className="text-[11px] text-amber-800 hover:underline font-bold"
+                  >
+                    حذف فیلتر بردگیم
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                یک بازی رومیزی مشخص را جهت مشاهده فاکتورهایی که شامل این بازی بوده‌اند انتخاب فرمایید:
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <div>
+                  <input
+                    type="text"
+                    placeholder="🔍 جستجو در نام بردگیم‌ها..."
+                    value={modalBoardgameSearch}
+                    onChange={(e) => setModalBoardgameSearch(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                  />
+                </div>
+                <div>
+                  <select
+                    value={modalBoardgameId}
+                    onChange={(e) => setModalBoardgameId(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                  >
+                    <option value="ALL">همه بردگیم‌ها (بدون فیلتر)</option>
+                    {boardgamesList
+                      .filter((bg) => {
+                        if (!modalBoardgameSearch.trim()) return true;
+                        const s = modalBoardgameSearch.toLowerCase();
+                        return (bg.persian_name?.toLowerCase().includes(s) || bg.name?.toLowerCase().includes(s));
+                      })
+                      .map((bg) => (
+                        <option key={bg.id} value={bg.id}>
+                          {bg.persian_name || bg.name} {bg.name && bg.persian_name ? `(${bg.name})` : ''}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Filter 3: 1 or More Cafe Items */}
+            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <span>☕</span>
+                  <span>فیلتر اقلام کافه (۱ یا چند نوع آیتم):</span>
+                  {modalProductIds.length > 0 && (
+                    <span className="bg-amber-800 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                      {toPersianDigits(modalProductIds.length)} قلم انتخاب شده
+                    </span>
+                  )}
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => selectAllCurrentCategoryProducts(modalProductCategory)}
+                    className="text-[11px] text-amber-800 hover:underline font-bold"
+                  >
+                    انتخاب همه موارد این دسته
+                  </button>
+                  <span className="text-slate-300">|</span>
+                  <button
+                    type="button"
+                    onClick={() => setModalProductIds([])}
+                    className="text-[11px] text-rose-700 hover:underline font-bold"
+                  >
+                    پاکسازی انتخاب‌های کافه
+                  </button>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                یک یا چند آیتم از منوی کافه را تیک بزنید تا فاکتورهای دارای حداقل یکی از این اقلام نمایش داده شوند:
+              </p>
+
+              {/* Cafe Search & Category Pills */}
+              <div className="space-y-2 pt-1">
+                <input
+                  type="text"
+                  placeholder="🔍 جستجو در منوی کافه (مثلاً اسپرسو، پیتزا، کیک...)"
+                  value={modalProductSearch}
+                  onChange={(e) => setModalProductSearch(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                />
+
+                <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto p-1 bg-white/60 rounded-lg border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setModalProductCategory('ALL')}
+                    className={`px-2 py-1 rounded text-[11px] font-bold transition-all ${
+                      modalProductCategory === 'ALL'
+                        ? 'bg-amber-800 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    همه دسته‌ها
+                  </button>
+                  {Array.from(new Set(productsList.map((p) => p.category).filter(Boolean))).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setModalProductCategory(cat)}
+                      className={`px-2 py-1 rounded text-[11px] font-bold transition-all ${
+                        modalProductCategory === cat
+                          ? 'bg-amber-800 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Items Checkbox Grid */}
+              <div className="max-h-56 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 p-2 bg-white rounded-xl border border-slate-200">
+                {productsList
+                  .filter((p) => {
+                    if (modalProductCategory !== 'ALL' && p.category !== modalProductCategory) return false;
+                    if (modalProductSearch.trim()) {
+                      const s = modalProductSearch.toLowerCase();
+                      const matchName = (p.persian_name || p.name).toLowerCase().includes(s);
+                      if (!matchName) return false;
+                    }
+                    return true;
+                  })
+                  .map((prod) => {
+                    const isChecked = modalProductIds.includes(prod.id);
+                    return (
+                      <label
+                        key={prod.id}
+                        className={`flex items-center justify-between p-2 rounded-lg cursor-pointer border text-xs transition-all ${
+                          isChecked
+                            ? 'bg-amber-50 border-amber-300 text-amber-950 font-bold shadow-2xs'
+                            : 'bg-slate-50/50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 overflow-hidden">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleModalProductId(prod.id)}
+                            className="w-4 h-4 rounded text-amber-800 focus:ring-amber-500 cursor-pointer shrink-0"
+                          />
+                          <span className="truncate">{prod.persian_name || prod.name}</span>
+                        </div>
+                        <span className="text-[10px] text-slate-400 font-mono shrink-0 mr-1">
+                          {formatPrice(prod.price)}
+                        </span>
+                      </label>
+                    );
+                  })}
+              </div>
+            </div>
+
+            {/* Modal Actions Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={handleResetModalFilters}
+                className="py-2 px-4 text-xs font-bold text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition-all"
+              >
+                پاکسازی همه انتخاب‌ها
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowFilterModal(false)}
+                  className="py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition-all text-xs"
+                >
+                  انصراف
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyFilters}
+                  className="py-2 px-5 bg-amber-800 hover:bg-amber-900 text-white rounded-xl font-black shadow-xs transition-all text-xs flex items-center gap-1.5"
+                >
+                  <span>✓</span>
+                  <span>اعمال فیلترها</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}
