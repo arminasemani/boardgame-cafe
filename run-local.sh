@@ -43,6 +43,16 @@ cleanup() {
 }
 trap cleanup SIGINT SIGTERM EXIT
 
+# Free ports 8000 and 3000 if previously occupied by orphaned processes or containers
+echo -e "${YELLOW}🧹 آزادسازی خودکار پورت‌های 8000 و 3000 در صورت اشغال بودن...${NC}"
+if command -v docker &> /dev/null; then
+    docker stop boardgame_cafe_backend boardgame_cafe_frontend 2>/dev/null || true
+fi
+fuser -k 8000/tcp 2>/dev/null || true
+fuser -k 3000/tcp 2>/dev/null || true
+pkill -f "uvicorn.*app.main:app" 2>/dev/null || true
+sleep 1
+
 # 3. Setup and Run Backend
 echo -e "${BLUE}⚙️  [1/2] آماده‌سازی و راه‌اندازی بک‌اند (FastAPI)...${NC}"
 cd "$PROJECT_DIR/backend"
