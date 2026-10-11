@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# 🎲 Boardgame Café Management System — Local Runner (Without Docker)
+# اجرای محلی سامانه مدیریت کافه بردگیم بدون داکر
+# ==============================================================================
+
+set -e
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$PROJECT_DIR"
+
+# ANSI Colors
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+YELLOW='\033[1;33m'
+RED='\033[0;31m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+NC='\033[0m'
+
+echo -e "${CYAN}======================================================================${NC}"
+echo -e "${CYAN}   🎲 سامانه مدیریت کافه بردگیم — اجرای محلی مستقیم (بدون داکر)${NC}"
+echo -e "${CYAN}======================================================================${NC}"
+
+# 1. Check prerequisites
+if ! command -v python3 &> /dev/null; then
+    echo -e "${RED}❌ پایتون ۳ یافت نشد. لطفاً Python 3.10 یا بالاتر را نصب نمایید.${NC}"
+    exit 1
+fi
+
+if ! command -v node &> /dev/null || ! command -v npm &> /dev/null; then
+    echo -e "${RED}❌ Node.js یا npm یافت نشد. لطفاً Node.js نسخه 18 یا بالاتر را نصب نمایید.${NC}"
+    exit 1
+fi
+
+# 2. Trap for clean exit
+cleanup() {
+    echo ""
+    echo -e "${YELLOW}🛑 در حال توقف سرویس‌های محلی...${NC}"
+    kill $(jobs -p) 2>/dev/null || true
+    echo -e "${GREEN}✅ تمامی سرویس‌ها با موفقیت متوقف شدند.${NC}"
+    exit 0
+}
+trap cleanup SIGINT SIGTERM EXIT
+
+# 3. Setup and Run Backend
+echo -e "${BLUE}⚙️  [1/2] آماده‌سازی و راه‌اندازی بک‌اند (FastAPI)...${NC}"
+cd "$PROJECT_DIR/backend"
+
+# If venv directory exists but activate script is missing (broken/incomplete venv)
+if [ -d "venv" ] && [ ! -f "venv/bin/activate" ]; then
+    echo -e "${YELLOW}⚠️ پوشه venv ناقص شناسایی شد. حذف و بازسازی مجدد...${NC}"
+    rm -rf venv
+fi
+
+if [ ! -f "venv/bin/activate" ]; then
+    echo -e "📦 ایجاد محیط مجازی پایتون (venv)..."
+    if ! python3 -m venv venv 2>/dev/null; then
+        echo -e "${YELLOW}⚠️ ماژول python3-venv در اوبونتو نصب نیست. در حال نصب خودکار...${NC}"
+        if command -v apt-get &> /dev/null; then
+            if [ "$(id -u)" -eq 0 ]; then
+                apt-get update && apt-get install -y python3-venv python3-pip
+            elif command -v sudo &> /dev/null; then
+                sudo apt-get update && sudo apt-get install -y python3-venv python3-pip
+            fi
+            python3 -m venv venv || true
+        fi
+    fi
+fi
+
+if [ -f "venv/bin/activate" ]; then
+    source venv/bin/activate
+    PIP_CMD="pip"
+    PYTHON_CMD="python"
+    UVICORN_CMD="uvicorn"
+else
+    echo -e "${YELLOW}⚠️ محیط مجازی venv ساخته نشد. در حال استفاده از پایتون اصلی سیستم...${NC}"
+    PIP_CMD="pip3"
+    PYTHON_CMD="python3"
+    UVICORN_CMD="uvicorn"
+fi
+
+echo -e "📥 بررسی و نصب کتابخانه‌های بک‌اند..."
+$PIP_CMD install --quiet -r requirements.txt 2>/dev/null || $PIP_CMD install --quiet --break-system-packages -r requirements.txt || true
+
+# Run migrations and seed data
+echo -e "🌱 بررسی پایگاه داده و بارگذاری داده‌های اولیه..."
+$PYTHON_CMD seed.py || $PYTHON_CMD -c "from app.core.database import engine, Base; import app.models; Base.metadata.create_all(bind=engine)"
+
+# Start backend in background
+echo -e "🚀 اجرای وب‌سرویس بک‌اند روی پورت 8000..."
+$UVICORN_CMD app.main:app --host 0.0.0.0 --port 8000 &
+BACKEND_PID=$!
+
+# Wait briefly for backend port
+sleep 2
+
+# 4. Setup and Run Frontend
+echo -e "${BLUE}🌐 [2/2] آماده‌سازی و راه‌اندازی فرانت‌اند (Next.js)...${NC}"
+cd "$PROJECT_DIR/frontend"
+
+if [ ! -d "node_modules" ]; then
+    echo -e "📦 نصب پکیج‌های فرانت‌اند با npm..."
+    npm install
+fi
+
+# Start frontend in background
+echo -e "🚀 اجرای رابط کاربری فرانت‌اند روی پورت 3000..."
+BACKEND_INTERNAL_URL="http://127.0.0.1:8000" NEXT_PUBLIC_API_URL="" npm run dev &
+FRONTEND_PID=$!
+
+# 5. Ready message
+echo ""
+echo -e "${GREEN}======================================================================${NC}"
+echo -e "${GREEN}🎉 سامانه با موفقیت به صورت محلی اجرا شد!${NC}"
+echo -e "${GREEN}======================================================================${NC}"
+echo -e "  🌐 ${BOLD}رابط کاربری (Frontend):${NC}    http://localhost:3000"
+echo -e "  ⚙️  ${BOLD}وب‌سرویس بک‌اند (Backend):${NC}  http://localhost:8000"
+echo -e "  📚 ${BOLD}مستندات Swagger:${NC}          http://localhost:8000/docs"
+echo ""
+echo -e "  🔑 ${BOLD}نام کاربری / رمز پیش‌فرض مدیر:${NC} admin / admin123"
+echo -e "  ${YELLOW}💡 برای توقف سامانه، کلیدهای Ctrl + C را فشار دهید.${NC}"
+echo -e "${GREEN}======================================================================${NC}"
+
+# Wait for background jobs
+wait
