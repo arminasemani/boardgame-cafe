@@ -16,11 +16,28 @@ if db_url.startswith("sqlite"):
 elif "postgres" in db_url:
     connect_args["options"] = "-c timezone=UTC"
 
-engine = create_engine(
-    db_url,
-    pool_pre_ping=True,
-    connect_args=connect_args
-)
+try:
+    engine = create_engine(
+        db_url,
+        pool_pre_ping=True,
+        connect_args=connect_args
+    )
+    if "postgres" in db_url and ("localhost" in db_url or "127.0.0.1" in db_url):
+        # Quick test connection to local PostgreSQL
+        with engine.connect() as _test_conn:
+            pass
+except Exception as _e:
+    if "postgres" in db_url and ("localhost" in db_url or "127.0.0.1" in db_url):
+        print(f"⚠️ پایگاه داده PostgreSQL محلی یافت نشد ({_e}). فعال‌سازی خودکار دیتابیس SQLite...")
+        db_url = "sqlite:///./boardgame_cafe.db"
+        connect_args = {"check_same_thread": False}
+        engine = create_engine(
+            db_url,
+            pool_pre_ping=True,
+            connect_args=connect_args
+        )
+    else:
+        raise
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

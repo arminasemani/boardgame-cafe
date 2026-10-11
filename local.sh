@@ -80,8 +80,24 @@ else
     UVICORN_CMD="uvicorn"
 fi
 
+# Check DNS name resolution and auto-fix if broken
+if ! python3 -c "import socket; socket.gethostbyname('pypi.org')" 2>/dev/null; then
+    echo -e "${YELLOW}⚠️ خطای DNS سرور شناسایی شد. تنظیم خودکار DNS های معتبر (شکن، کلودفلر و گوگل)...${NC}"
+    if [ "$(id -u)" -eq 0 ]; then
+        echo -e "nameserver 178.22.122.100\nnameserver 185.51.200.2\nnameserver 1.1.1.1\nnameserver 8.8.8.8" > /etc/resolv.conf 2>/dev/null || true
+    fi
+fi
+
 echo -e "📥 بررسی و نصب کتابخانه‌های بک‌اند..."
-$PIP_CMD install --quiet -r requirements.txt 2>/dev/null || $PIP_CMD install --quiet --break-system-packages -r requirements.txt || true
+if ! $PIP_CMD install --quiet -r requirements.txt 2>/dev/null; then
+    echo -e "${YELLOW}⚠️ ارتباط با سرور اصلی PyPI برقرار نشد. در حال نصب از طریق میرورهای جایگزین...${NC}"
+    $PIP_CMD install --quiet -i https://mirror.iranserver.com/pypi/simple/ --trusted-host mirror.iranserver.com -r requirements.txt 2>/dev/null ||     $PIP_CMD install --quiet -i https://pypi.tuna.tsinghua.edu.cn/simple/ --trusted-host pypi.tuna.tsinghua.edu.cn -r requirements.txt 2>/dev/null ||     $PIP_CMD install -r requirements.txt
+fi
+
+if ! $PYTHON_CMD -c "import sqlalchemy, fastapi, uvicorn" 2>/dev/null; then
+    echo -e "${RED}❌ کتابخانه‌های پایتون نصب نشدند. لطفاً اتصال اینترنت یا DNS سرور را بررسی فرمایید.${NC}"
+    exit 1
+fi
 
 # Run migrations and seed data
 echo -e "🌱 بررسی پایگاه داده و بارگذاری داده‌های اولیه..."
