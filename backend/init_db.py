@@ -1,7 +1,10 @@
 """
-Safe Database Initializer (Preserves Existing Data)
-این اسکریپت ساختار جداول دیتابیس را بررسی و در صورت نیاز، داده‌های پایه اولیه (کاربر ادمین، تنظیمات، سطوح عضویت، منو و بردگیم‌ها) را اضافه می‌کند.
-بر خلاف seed.py، این اسکریپت هیچ داده‌ای را پاک نمی‌کند (بدون TRUNCATE / DELETE) و کلیه مشتریان، فاکتورها، سفارشات و نشست‌های ثبت‌شده را حفظ می‌نماید.
+Safe Database Initializer (Clean Slate: Admin User Only, No Mock Games or Items)
+این اسکریپت ساختار جداول دیتابیس، کاربر ادمین اصلی (admin/admin123)، تنظیمات مالی، سطوح باشگاه مشتریان
+و ۱۰ میز کافه را آماده می‌کند.
+طبق درخواست کاربر:
+- هیچ بردگیم پیش‌فرض یا قلم منوی تستی وارد دیتابیس نمی‌شود تا کاربر خودش منو و بازی‌ها را مدیریت کند.
+- هیچ داده‌ای پاک نمی‌شود (بدون TRUNCATE یا DELETE) و اطلاعات مشتریان و فاکتورها حفظ می‌گردد.
 """
 import sys
 import os
@@ -13,22 +16,20 @@ from app.core.database import SessionLocal, engine, Base
 from app.core.security import get_password_hash
 from app.models.user import User
 from app.models.customer import MembershipLevel
-from app.models.shelf import Shelf, ShelfPosition
-from app.models.boardgame import Boardgame
+from app.models.shelf import Shelf
 from app.models.table import CafeTable
-from app.models.order import Product
 from app.models.setting import AppSetting
 import app.models  # ensure all models are registered with Base.metadata
 
 
 def init_db():
-    print("🔍 در حال بررسی و راه‌اندازی پایگاه داده (حفظ ۱۰۰٪ داده‌های موجود)...")
+    print("🔍 در حال آماده‌سازی و راه‌اندازی پایگاه داده (کاربر ادمین و تنظیمات پایه)...")
     # 1. Create tables if not exists
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
 
     try:
-        # 2. Ensure Admin User
+        # 2. Ensure Default Admin User
         admin_user = db.query(User).filter(User.username == "admin").first()
         if not admin_user:
             admin_user = User(
@@ -40,10 +41,13 @@ def init_db():
                 hashed_password=get_password_hash("admin123")
             )
             db.add(admin_user)
-            print("👤 کاربر مدیر سیستم (admin) ایجاد شد.")
+            db.flush()
+            print("👤 کاربر مدیر سیستم (admin / admin123) با موفقیت ایجاد شد.")
         else:
             admin_user.is_active = True
             admin_user.role = "admin"
+            db.flush()
+            print("👤 کاربر مدیر سیستم (admin) از قبل موجود است.")
 
         # 3. Ensure Default App Settings if missing
         defaults = [
@@ -56,6 +60,7 @@ def init_db():
         for k, v, d in defaults:
             if not db.query(AppSetting).filter(AppSetting.key == k).first():
                 db.add(AppSetting(key=k, value=v, description=d))
+        db.flush()
 
         # 4. Ensure Membership Levels if none exist
         if db.query(MembershipLevel).count() == 0:
@@ -66,6 +71,7 @@ def init_db():
                 MembershipLevel(name="Platinum", persian_name="پلاتینیومی", min_points=0, discount_percent=15.0, perk_description="۱۵٪ تخفیف ویژه و اولویت در رویدادها (اشتراک خریدنی)")
             ]
             db.add_all(levels)
+            db.flush()
             print("⭐ سطوح عضویت پیش‌فرض باشگاه مشتریان ایجاد شدند.")
 
         # 5. Ensure Cafe Tables if none exist
@@ -79,120 +85,28 @@ def init_db():
                     notes=f"میز شماره {t_num} (ظرفیت {cap} نفره)"
                 )
                 db.add(table)
+            db.flush()
             print("🪑 ۱۰ میز پیش‌فرض کافه ایجاد شدند.")
 
-        # 6. Ensure Shelves and Positions if none exist
-        shelf_count = db.query(Shelf).count()
-        if shelf_count == 0:
-            print("📦 ایجاد قفسه‌ها و جایگاه‌های نگهداری بازی‌ها...")
-            shelf_l = Shelf(name="قفسه چپ (L)", description="قفسه دیواری سمت چپ سالن شامل طبقات L0 تا L4 و رزرو L7")
-            shelf_r = Shelf(name="قفسه راست (R)", description="قفسه دیواری سمت راست سالن شامل طبقات R0 تا R4")
-            shelf_storage = Shelf(name="قفسه انبار و عمومی", description="بخش نگهداری بردگیم‌های عمومی و بازی‌های انبار")
+        # 6. Ensure Base Shelves if none exist (for organizing future boardgames)
+        if db.query(Shelf).count() == 0:
+            shelf_l = Shelf(name="قفسه چپ (L)", description="قفسه سمت چپ سالن")
+            shelf_r = Shelf(name="قفسه راست (R)", description="قفسه سمت راست سالن")
+            shelf_storage = Shelf(name="قفسه انبار و عمومی", description="بخش نگهداری بردگیم‌ها")
             db.add_all([shelf_l, shelf_r, shelf_storage])
             db.flush()
-        else:
-            shelf_l = db.query(Shelf).filter(Shelf.name.like("%چپ%")).first() or db.query(Shelf).first()
-            shelf_r = db.query(Shelf).filter(Shelf.name.like("%راست%")).first() or db.query(Shelf).first()
-            shelf_storage = db.query(Shelf).filter(Shelf.name.like("%انبار%")).first() or db.query(Shelf).first()
+            print("📦 قفسه‌های پیش‌فرض ایجاد شدند.")
 
-        position_counters = {}
-        for pos in db.query(ShelfPosition).all():
-            key = (pos.shelf_id, pos.level)
-            position_counters[key] = max(position_counters.get(key, 0), pos.position)
-
-        def get_or_create_position(loc_str: str):
-            loc_clean = (loc_str or "").strip()
-            if loc_clean.startswith("L") and len(loc_clean) >= 2 and loc_clean[1:].isdigit():
-                target_shelf = shelf_l
-                lvl = int(loc_clean[1:])
-                shelf_code = f"L{lvl}"
-            elif loc_clean.startswith("R") and len(loc_clean) >= 2 and loc_clean[1:].isdigit():
-                target_shelf = shelf_r
-                lvl = int(loc_clean[1:])
-                shelf_code = f"R{lvl}"
-            else:
-                target_shelf = shelf_storage
-                lvl = 1
-                shelf_code = "انبار"
-
-            key = (target_shelf.id, lvl)
-            next_pos = position_counters.get(key, 0) + 1
-            position_counters[key] = next_pos
-
-            label = f"{target_shelf.name} ← طبقه {lvl} ({shelf_code}) ← جایگاه {next_pos}"
-            pos_obj = ShelfPosition(
-                shelf_id=target_shelf.id,
-                level=lvl,
-                position=next_pos,
-                label=label,
-                is_occupied=True
-            )
-            db.add(pos_obj)
-            db.flush()
-            return pos_obj
-
-        # 7. Ensure Boardgames (import missing games without deleting existing games)
-        existing_bg_names = {bg.name.lower() for bg in db.query(Boardgame.name).all()}
-        from seed import BOARDGAMES_DATA, MENU_DATA
-
-        new_games = []
-        for idx, g in enumerate(BOARDGAMES_DATA, start=1):
-            if g["name"].lower() not in existing_bg_names:
-                pos_obj = get_or_create_position(g.get("location_code"))
-                game = Boardgame(
-                    name=g["name"],
-                    persian_name=g["persian_name"],
-                    english_name=g["english_name"],
-                    description=g["description"],
-                    min_players=g["min_players"],
-                    max_players=g["max_players"],
-                    estimated_play_time=g["estimated_play_time"],
-                    category=g["category"],
-                    difficulty=g["difficulty"],
-                    shelf_position_id=pos_obj.id,
-                    status="Available",
-                    notes=g.get("notes"),
-                    image_url=g.get("image_url"),
-                    qr_code_identifier=f"BG-{idx:04d}",
-                    times_played=0,
-                    total_play_minutes=0.0
-                )
-                new_games.append(game)
-                existing_bg_names.add(g["name"].lower())
-
-        if new_games:
-            db.add_all(new_games)
-            db.flush()
-            print(f"🎲 {len(new_games)} بردگیم اولیه به پایگاه داده اضافه شد.")
-
-        # 8. Ensure Menu Products (import missing products without deleting existing products)
-        existing_prod_names = {p.name.lower() for p in db.query(Product.name).all()}
-        new_prods = []
-        for m in MENU_DATA:
-            if m["name"].lower() not in existing_prod_names:
-                prod = Product(
-                    name=m["name"],
-                    persian_name=m["persian_name"],
-                    category=m["category"],
-                    price=m["price"],
-                    is_available=True,
-                    description=m.get("description"),
-                    image_url=m.get("image_url")
-                )
-                new_prods.append(prod)
-                existing_prod_names.add(m["name"].lower())
-
-        if new_prods:
-            db.add_all(new_prods)
-            db.flush()
-            print(f"🍽️ {len(new_prods)} آیتم منوی اولیه به پایگاه داده اضافه شد.")
+        # Note: Default boardgames and menu items are completely skipped per user request!
+        # Users manage their own real boardgames and menu items through the web dashboard.
+        print("🎲 ثبت بردگیم‌ها و آیتم‌های منوی پیش‌فرض نادیده گرفته شد (مدیریت توسط کاربر).")
 
         db.commit()
-        print("✅ راه‌اندازی ایمن پایگاه داده با موفقیت انجام شد (تمام اطلاعات و مشتریان قبلی حفظ شدند).")
+        print("🎉 پایگاه داده با موفقیت راه‌اندازی شد (فقط کاربر ادمین و زیرساخت پایه بدون داده‌های دمو).")
 
     except Exception as e:
         db.rollback()
-        print(f"❌ خطا در مقداردهی پایگاه داده: {e}")
+        print(f"❌ خطا در راه‌اندازی پایگاه داده: {e}")
         raise
     finally:
         db.close()
