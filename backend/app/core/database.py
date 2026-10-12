@@ -20,6 +20,7 @@ try:
     engine = create_engine(
         db_url,
         pool_pre_ping=True,
+        pool_recycle=300,
         connect_args=connect_args
     )
     if "postgres" in db_url and ("localhost" in db_url or "127.0.0.1" in db_url):
@@ -34,6 +35,7 @@ except Exception as _e:
         engine = create_engine(
             db_url,
             pool_pre_ping=True,
+        pool_recycle=300,
             connect_args=connect_args
         )
     else:

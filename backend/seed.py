@@ -2382,14 +2382,40 @@ MENU_DATA = [
   }
 ]
 
-def seed():
-    print("🌱 Starting Boardgame Café Data Reset & Import...")
+def seed(force_reset: bool = False):
+    print("🌱 Starting Boardgame Café Data Setup...")
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
 
     try:
         # =========================================================================
-        # 1. Clean Up / Wipe All Data & Reset Database (Full Rebuild Clean Slate)
+        # 0. Safety Guard Against Unintended Data Wipes on Cloud Deploys (Render / VPS)
+        # =========================================================================
+        has_existing_data = False
+        try:
+            user_count = db.query(User).count()
+            has_existing_data = (user_count > 0)
+        except Exception:
+            has_existing_data = False
+
+        if not force_reset and has_existing_data:
+            print("🛡️ [حفاظت از پایگاه داده] دیتابیس در حال حاضر حاوی داده‌های فعال و کاربران است.")
+            print("   به منظور جلوگیری از پاک شدن ناخواسته اطلاعات در سرورهای ابری (Render / VPS)، عملیات TRUNCATE نادیده گرفته شد.")
+            print("   جهت راه‌اندازی ایمن و بدون پاک‌سازی، اسکریپت init_db فراخوانی می‌شود...")
+            db.close()
+            from init_db import init_db
+            init_db()
+            return
+
+        if not force_reset and not has_existing_data:
+            print("ℹ️ پایگاه داده خالی است؛ راه‌اندازی ایمن بدون پاک‌سازی اجرا می‌شود...")
+            db.close()
+            from init_db import init_db
+            init_db()
+            return
+
+        # =========================================================================
+        # 1. Clean Up / Wipe All Data & Reset Database (Only when --force-reset specified)
         # =========================================================================
         print("🧹 Cleaning up all previous data and resetting database to clean state...")
         import sqlalchemy as sa
@@ -2524,118 +2550,18 @@ def seed():
             db.flush()
 
         # =========================================================================
-        # 6. Create Real Shelves & Shelf Positions from Excel
-        # =========================================================================
-        print("📦 Creating cafe shelves and positions...")
-        shelf_l = Shelf(
-            name="قفسه چپ (L)",
-            description="قفسه دیواری سمت چپ سالن شامل طبقات L0 تا L4 و رزرو L7"
-        )
-        shelf_r = Shelf(
-            name="قفسه راست (R)",
-            description="قفسه دیواری سمت راست سالن شامل طبقات R0 تا R4"
-        )
-        shelf_storage = Shelf(
-            name="قفسه انبار و عمومی",
-            description="بخش نگهداری بردگیم‌های عمومی و بازی‌های انبار"
-        )
-        db.add_all([shelf_l, shelf_r, shelf_storage])
-        db.flush()
-
-        # Position tracking counters: (shelf_id, level) -> next position number
-        position_counters = {}
-        assigned_positions = {}
-
-        def get_or_create_position(loc_str: str):
-            loc_clean = (loc_str or "").strip()
-            if loc_clean.startswith("L") and len(loc_clean) >= 2 and loc_clean[1:].isdigit():
-                target_shelf = shelf_l
-                lvl = int(loc_clean[1:])
-                shelf_code = f"L{lvl}"
-            elif loc_clean.startswith("R") and len(loc_clean) >= 2 and loc_clean[1:].isdigit():
-                target_shelf = shelf_r
-                lvl = int(loc_clean[1:])
-                shelf_code = f"R{lvl}"
-            else:
-                target_shelf = shelf_storage
-                lvl = 1
-                shelf_code = "انبار"
-
-            key = (target_shelf.id, lvl)
-            next_pos = position_counters.get(key, 1)
-            position_counters[key] = next_pos + 1
-
-            label = f"{target_shelf.name} ← طبقه {lvl} ({shelf_code}) ← جایگاه {next_pos}"
-            pos_obj = ShelfPosition(
-                shelf_id=target_shelf.id,
-                level=lvl,
-                position=next_pos,
-                label=label,
-                is_occupied=True
-            )
-            db.add(pos_obj)
-            db.flush()
-            return pos_obj
-
-        # =========================================================================
-        # 7. Import Boardgames with Detected Genres (98 Games)
-        # =========================================================================
-        print(f"🎲 Importing {len(BOARDGAMES_DATA)} boardgames with detected genres...")
-        for idx, g in enumerate(BOARDGAMES_DATA, start=1):
-            pos_obj = get_or_create_position(g.get("location_code"))
-            game = Boardgame(
-                name=g["name"],
-                persian_name=g["persian_name"],
-                english_name=g["english_name"],
-                description=g["description"],
-                min_players=g["min_players"],
-                max_players=g["max_players"],
-                estimated_play_time=g["estimated_play_time"],
-                category=g["category"],
-                difficulty=g["difficulty"],
-                shelf_position_id=pos_obj.id,
-                status="Available",
-                notes=g.get("notes"),
-                image_url=g.get("image_url"),
-                qr_code_identifier=f"BG-{idx:04d}",
-                times_played=0,
-                total_play_minutes=0.0
-            )
-            db.add(game)
-        db.flush()
-
-        # Add extra empty positions on each level for flexibility
-        for (sh_id, lvl), last_pos in list(position_counters.items()):
-            for extra in range(1, 4):
-                pos_num = last_pos + extra
-                sh_name = "قفسه چپ" if sh_id == shelf_l.id else ("قفسه راست" if sh_id == shelf_r.id else "انبار")
-                db.add(ShelfPosition(
-                    shelf_id=sh_id,
-                    level=lvl,
-                    position=pos_num,
-                    label=f"{sh_name} ← طبقه {lvl} ← جایگاه خالی {pos_num}",
-                    is_occupied=False
-                ))
-        db.flush()
-
-        # =========================================================================
-        # 8. Import Menu Products from Menu.html (123 Items)
-        # =========================================================================
-        print(f"🍽️ Importing {len(MENU_DATA)} menu items across 15 categories...")
-        for m in MENU_DATA:
-            prod = Product(
-                name=m["name"],
-                persian_name=m["persian_name"],
-                category=m["category"],
-                price=m["price"],
-                is_available=True,
-                description=m.get("description"),
-                image_url=m.get("image_url")
-            )
-            db.add(prod)
-        db.flush()
-
                 # =========================================================================
+        # 6. Shelves, Boardgames & Menu Items: Skipped per user request!
+        # =========================================================================
+        print("🎲 Skipping default Boardgames and Menu Items database per user request (User-managed only).")
+        # Ensure default shelves exist for custom games
+        if db.query(Shelf).count() == 0:
+            shelf_l = Shelf(name="قفسه چپ (L)", description="قفسه سمت چپ سالن")
+            shelf_r = Shelf(name="قفسه راست (R)", description="قفسه سمت راست سالن")
+            shelf_storage = Shelf(name="قفسه انبار و عمومی", description="بخش نگهداری بردگیم‌ها")
+            db.add_all([shelf_l, shelf_r, shelf_storage])
+            db.flush()
+
         # 9. Default Game Service Items (Removed per user request - user managed only)
         # =========================================================================
         print("🎭 Skipping default Game Service Items (user-managed only)...")
@@ -2650,13 +2576,11 @@ def seed():
         db.flush()
 
         db.commit()
-        print("🎉 Database successfully seeded!")
-        print(f"   - Customers: 0 (default mock customers wiped)")
-        print(f"   - Boardgames: {len(BOARDGAMES_DATA)} games imported with detected genres")
-        print(f"   - Menu Items: {len(MENU_DATA)} items imported across 15 categories")
-        print(f"   - Shelves: 3 shelves configured with positions")
+        print("🎉 Database successfully initialized!")
+        print(f"   - Admin User: admin / admin123 ready")
         print(f"   - Tables: 10 tables ready")
-        print(f"   - Users: admin, manager, staff ready")
+        print(f"   - Boardgames: 0 (Skipped mock games; user-managed only)")
+        print(f"   - Menu Items: 0 (Skipped mock items; user-managed only)")
 
     except Exception as e:
         db.rollback()
@@ -2666,4 +2590,9 @@ def seed():
         db.close()
 
 if __name__ == "__main__":
-    seed()
+    force = (
+        "--force-reset" in sys.argv
+        or "--reset" in sys.argv
+        or os.getenv("ALLOW_DB_RESET", "").lower() in ("true", "1")
+    )
+    seed(force_reset=force)
