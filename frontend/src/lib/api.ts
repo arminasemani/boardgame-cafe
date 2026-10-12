@@ -136,7 +136,7 @@ export const api = {
   },
 
   boardgames: {
-    list: (params?: { category?: string; status?: string; search?: string; difficulty?: string; players?: number; shelf_id?: number }) => {
+    list: (params?: { category?: string; status?: string; search?: string; difficulty?: string; players?: number; shelf_id?: number; limit?: number; skip?: number }) => {
       const q = new URLSearchParams();
       if (params) {
         Object.entries(params).forEach(([k, v]) => {

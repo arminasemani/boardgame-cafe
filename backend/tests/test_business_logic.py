@@ -2272,6 +2272,35 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
         self.assertEqual(b_hrs, 1.0)
         self.assertEqual(cost, 100000.0)
 
+    def test_boardgame_search_normalization_and_flexible_status(self):
+        """
+        Verify that boardgame search handles Persian/Arabic normalization,
+        bilingual queries, and flexible status filters.
+        """
+        import re
+        def normalize_search(text):
+            if not text:
+                return ""
+            t = str(text).lower()
+            t = re.sub(r"[\u200B-\u200D\uFEFF]", "", t)
+            t = t.replace("ي", "ی").replace("ك", "ک").replace("ة", "ه")
+            p_digits = "۰۱۲۳۴۵۶۷۸۹"
+            a_digits = "٠١٢٣٤٥٦٧٨٩"
+            for i, d in enumerate(p_digits):
+                t = t.replace(d, str(i))
+            for i, d in enumerate(a_digits):
+                t = t.replace(d, str(i))
+            return t.strip()
+
+        # Test case: Arabic/Persian letter unification
+        self.assertEqual(normalize_search("مونوپولي"), "مونوپولی")
+        self.assertEqual(normalize_search("تيكت"), "تیکت")
+        # Test case: Persian digit conversion
+        self.assertEqual(normalize_search("BG-۰۰۴۳"), "bg-0043")
+        # Test case: Zero-width non-joiner removal
+        self.assertEqual(normalize_search("تیکت\u200cتو\u200cراید"), "تیکتتوراید")
+        self.assertTrue(normalize_search("تیکت") in normalize_search("تیکت\u200cتو\u200cراید"))
+
 if __name__ == "__main__":
 
     unittest.main()

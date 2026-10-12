@@ -2,40 +2,53 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { Boardgame, TableVisual, GameSessionSegment } from '@/types';
+import { Boardgame, GameSessionSegment, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
 import { toPersianDigits } from '@/lib/utils';
 import QrScannerModal from '@/components/QrScannerModal';
 
 interface ChangeGameModalProps {
-  table?: TableVisual | null;
-  sessionId?: number;
-  tableNumber?: string | number;
-  currentGameName?: string;
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  sessionId?: number;
+  tableNumber?: number | string;
+  currentGameName?: string;
+  table?: TableVisual | null;
+}
+
+function normalizeSearch(text: string | null | undefined): string {
+  if (!text) return '';
+  return String(text)
+    .toLowerCase()
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[ي]/g, 'ی')
+    .replace(/[ك]/g, 'ک')
+    .replace(/[ة]/g, 'ه')
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .trim();
 }
 
 export default function ChangeGameModal({
-  table,
-  sessionId,
-  tableNumber,
-  currentGameName,
   isOpen,
   onClose,
   onSuccess,
+  sessionId,
+  tableNumber,
+  currentGameName,
+  table,
 }: ChangeGameModalProps) {
   const [boardgames, setBoardgames] = useState<Boardgame[]>([]);
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [stoppingSegmentId, setStoppingSegmentId] = useState<number | null>(null);
-  const [search, setSearch] = useState('');
   const [selectedGameId, setSelectedGameId] = useState<number | ''>('');
   const [selectedGame, setSelectedGame] = useState<Boardgame | null>(null);
-  const [gameMode, setGameMode] = useState<'add' | 'replace'>('add');
+  const [gameMode, setGameMode] = useState<'replace' | 'add'>('replace');
   const [notes, setNotes] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [stoppingSegmentId, setStoppingSegmentId] = useState<number | null>(null);
 
   const effectiveSessionId = sessionId || table?.current_session_id || (table as any)?.active_session?.id;
   const effectiveTableNumber = tableNumber || table?.table_number || '';
@@ -58,8 +71,8 @@ export default function ChangeGameModal({
   async function loadBoardgames() {
     setLoading(true);
     try {
-      const data = await api.boardgames.list({ status: 'Available' });
-      setBoardgames(data);
+      const data = await api.boardgames.list({ limit: 1000 });
+      setBoardgames(Array.isArray(data) ? data : []);
     } catch (err: any) {
       showToast(err.message || 'خطا در بارگذاری لیست بازی‌ها', 'error');
     } finally {
@@ -118,14 +131,14 @@ export default function ChangeGameModal({
         } else if (table?.id) {
           await api.tables.addGame(table.id, payload);
         }
-        showToast(`بردگیم «${selectedGame?.persian_name || 'جدید'}» به عنوان بازی همزمان به میز اضافه شد`, 'success');
+        showToast(`بردگیم «${selectedGame?.persian_name || selectedGame?.name || 'جدید'}» به عنوان بازی همزمان به میز اضافه شد`, 'success');
       } else {
         if (effectiveSessionId) {
           await api.sessions.changeGame(effectiveSessionId, payload);
         } else if (table?.id) {
           await api.tables.changeGame(table.id, payload);
         }
-        showToast(`بازی قبلی با موفقیت به «${selectedGame?.persian_name || 'جدید'}» تغییر یافت`, 'success');
+        showToast(`بازی قبلی با موفقیت به «${selectedGame?.persian_name || selectedGame?.name || 'جدید'}» تغییر یافت`, 'success');
       }
 
       onSuccess();
@@ -139,12 +152,25 @@ export default function ChangeGameModal({
 
   if (!isOpen) return null;
 
-  const filteredGames = boardgames.filter(
-    (bg) =>
-      bg.persian_name.toLowerCase().includes(search.toLowerCase()) ||
-      bg.name.toLowerCase().includes(search.toLowerCase()) ||
-      bg.qr_code_identifier.toLowerCase().includes(search.toLowerCase())
-  );
+  const normSearch = normalizeSearch(search);
+  const filteredGames = boardgames.filter((bg) => {
+    if (!normSearch) return true;
+    const pName = normalizeSearch(bg.persian_name);
+    const name = normalizeSearch(bg.name);
+    const engName = normalizeSearch(bg.english_name);
+    const cat = normalizeSearch(bg.category);
+    const qr = normalizeSearch(bg.qr_code_identifier);
+    const shelf = normalizeSearch(bg.shelf_position?.label);
+
+    return (
+      pName.includes(normSearch) ||
+      name.includes(normSearch) ||
+      engName.includes(normSearch) ||
+      cat.includes(normSearch) ||
+      qr.includes(normSearch) ||
+      shelf.includes(normSearch)
+    );
+  });
 
   return (
     <>
@@ -260,46 +286,98 @@ export default function ChangeGameModal({
               {selectedGame && (
                 <div className="p-3 bg-amber-600 text-white rounded-xl mb-2.5 flex items-center justify-between shadow-xs">
                   <div>
-                    <div className="font-extrabold text-xs">{selectedGame.persian_name}</div>
+                    <div className="font-extrabold text-xs">{selectedGame.persian_name || selectedGame.name}</div>
                     <div className="text-[10px] text-white/90 font-mono mt-0.5">
                       {selectedGame.qr_code_identifier} • {selectedGame.category}
+                      {selectedGame.english_name && ` • ${selectedGame.english_name}`}
                     </div>
                   </div>
-                  {selectedGame.shelf_position && (
-                    <div className="text-[10px] bg-amber-800 px-2 py-0.5 rounded text-white font-bold">
-                      📍 {selectedGame.shelf_position.label}
-                    </div>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {selectedGame.shelf_position && (
+                      <div className="text-[10px] bg-amber-800 px-2 py-0.5 rounded text-white font-bold">
+                        📍 {selectedGame.shelf_position.label}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedGame(null);
+                        setSelectedGameId('');
+                      }}
+                      className="w-5 h-5 rounded-full bg-black/20 hover:bg-black/40 flex items-center justify-center text-white text-[10px]"
+                      title="حذف انتخاب"
+                    >
+                      ✕
+                    </button>
+                  </div>
                 </div>
               )}
 
-              <input
-                type="text"
-                placeholder="جستجوی نام یا کد QR بازی..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl mb-2 focus:bg-white font-medium"
-              />
+              <div className="relative mb-2">
+                <input
+                  type="text"
+                  placeholder="جستجوی نام یا کد QR بازی..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="w-full px-3 py-2 pl-7 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
               {loading ? (
                 <div className="text-xs text-slate-400 py-3 text-center">در حال بارگذاری لیست بازی‌ها...</div>
               ) : (
-                <select
-                  required
-                  value={selectedGameId}
-                  onChange={(e) => {
-                    const id = e.target.value ? Number(e.target.value) : '';
-                    setSelectedGameId(id);
-                    setSelectedGame(boardgames.find((b) => b.id === id) || null);
-                  }}
-                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
-                >
-                  <option value="">انتخاب بازی ({toPersianDigits(filteredGames.length)} بازی در دسترس)...</option>
-                  {filteredGames.map((bg) => (
-                    <option key={bg.id} value={bg.id}>
-                      {bg.persian_name} ({bg.name}) [{bg.qr_code_identifier}] — {toPersianDigits(bg.min_players)} تا {toPersianDigits(bg.max_players)} نفره
-                    </option>
-                  ))}
-                </select>
+                <div className="max-h-48 overflow-y-auto space-y-1 border border-slate-100 rounded-xl p-1.5 bg-slate-50/50 mb-2">
+                  {filteredGames.length === 0 ? (
+                    <div className="text-xs text-slate-400 py-3 text-center">بازی با این مشخصات یافت نشد</div>
+                  ) : (
+                    filteredGames.map((bg) => {
+                      const isSel = selectedGameId === bg.id;
+                      return (
+                        <div
+                          key={bg.id}
+                          onClick={() => {
+                            setSelectedGameId(bg.id);
+                            setSelectedGame(bg);
+                          }}
+                          className={`p-2 rounded-lg cursor-pointer text-xs flex items-center justify-between transition-all ${
+                            isSel
+                              ? 'bg-amber-600 text-white font-bold'
+                              : 'bg-white hover:bg-amber-50 text-slate-800 border border-slate-100'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span>🎲</span>
+                            <div>
+                              <span className="font-bold">{bg.persian_name || bg.name}</span>
+                              {bg.english_name && (
+                                <span className={`text-[10px] mr-1 ${isSel ? 'text-white/80' : 'text-slate-400'}`}>
+                                  ({bg.english_name})
+                                </span>
+                              )}
+                              <span className={`text-[10px] font-mono mr-1.5 px-1 py-0.2 rounded ${isSel ? 'bg-white/20' : 'bg-slate-100 text-slate-500'}`}>
+                                {bg.qr_code_identifier}
+                              </span>
+                            </div>
+                          </div>
+                          {bg.shelf_position && (
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded ${isSel ? 'bg-amber-800 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                              {bg.shelf_position.label}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               )}
             </div>
 

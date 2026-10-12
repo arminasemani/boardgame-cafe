@@ -15,6 +15,19 @@ interface StartSessionModalProps {
   preselectedGame?: Boardgame | null;
 }
 
+function normalizeSearch(text: string | null | undefined): string {
+  if (!text) return '';
+  return String(text)
+    .toLowerCase()
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[ي]/g, 'ی')
+    .replace(/[ك]/g, 'ک')
+    .replace(/[ة]/g, 'ه')
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .trim();
+}
+
 export default function StartSessionModal({
   table,
   isOpen,
@@ -23,6 +36,7 @@ export default function StartSessionModal({
   preselectedGame = null,
 }: StartSessionModalProps) {
   const [boardgames, setBoardgames] = useState<Boardgame[]>([]);
+  const [loadingGames, setLoadingGames] = useState(false);
   const [selectedGame, setSelectedGame] = useState<Boardgame | null>(null);
   const [searchGame, setSearchGame] = useState('');
   const [players, setPlayers] = useState(4);
@@ -48,18 +62,21 @@ export default function StartSessionModal({
   }, [isOpen, preselectedGame]);
 
   async function loadBoardgames() {
+    setLoadingGames(true);
     try {
-      const data = await api.boardgames.list({ status: 'Available' });
-      setBoardgames(data);
-    } catch {
-      // Ignored
+      const data = await api.boardgames.list({ limit: 1000 });
+      setBoardgames(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در بارگذاری لیست بردگیم‌ها', 'error');
+    } finally {
+      setLoadingGames(false);
     }
   }
 
   async function loadCustomers() {
     try {
       const data = await api.customers.list();
-      setCustomers(data);
+      setCustomers(Array.isArray(data) ? data : []);
     } catch {
       // Ignored
     }
@@ -81,7 +98,7 @@ export default function StartSessionModal({
         customer_id: selectedCustomer?.id,
         notes: notes || undefined,
       });
-      showToast(`بازی ${selectedGame.persian_name} روی میز ${table.table_number} آغاز شد`, 'success');
+      showToast(`بازی ${selectedGame.persian_name || selectedGame.name} روی میز ${table.table_number} آغاز شد`, 'success');
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -93,18 +110,33 @@ export default function StartSessionModal({
 
   if (!isOpen) return null;
 
-  const filteredGames = boardgames.filter((g) =>
-    g.persian_name.toLowerCase().includes(searchGame.toLowerCase()) ||
-    g.name.toLowerCase().includes(searchGame.toLowerCase()) ||
-    g.category.toLowerCase().includes(searchGame.toLowerCase()) ||
-    g.qr_code_identifier.toLowerCase().includes(searchGame.toLowerCase())
-  );
+  const normSearch = normalizeSearch(searchGame);
+  const filteredGames = boardgames.filter((g) => {
+    if (!normSearch) return true;
+    const pName = normalizeSearch(g.persian_name);
+    const name = normalizeSearch(g.name);
+    const engName = normalizeSearch(g.english_name);
+    const cat = normalizeSearch(g.category);
+    const qr = normalizeSearch(g.qr_code_identifier);
+    const shelf = normalizeSearch(g.shelf_position?.label);
+
+    return (
+      pName.includes(normSearch) ||
+      name.includes(normSearch) ||
+      engName.includes(normSearch) ||
+      cat.includes(normSearch) ||
+      qr.includes(normSearch) ||
+      shelf.includes(normSearch)
+    );
+  });
 
   const filteredCustomers = searchCustomer
-    ? customers.filter((c) =>
-        c.name.toLowerCase().includes(searchCustomer.toLowerCase()) ||
-        c.phone.includes(searchCustomer)
-      )
+    ? customers.filter((c) => {
+        const cNorm = normalizeSearch(c.name);
+        const sNorm = normalizeSearch(searchCustomer);
+        const pNorm = normalizeSearch(c.phone);
+        return cNorm.includes(sNorm) || pNorm.includes(sNorm);
+      })
     : [];
 
   return (
@@ -148,11 +180,17 @@ export default function StartSessionModal({
                   <div className="flex items-center gap-3">
                     <span className="text-2xl">🎲</span>
                     <div>
-                      <div className="font-extrabold text-sm">{selectedGame.persian_name}</div>
+                      <div className="font-extrabold text-sm">{selectedGame.persian_name || selectedGame.name}</div>
                       <div className="text-[11px] text-white/90 flex flex-wrap items-center gap-1.5 mt-0.5">
                         <span className="bg-black/20 px-1.5 py-0.5 rounded font-mono font-bold">
                           {selectedGame.qr_code_identifier}
                         </span>
+                        {selectedGame.english_name && (
+                          <>
+                            <span>•</span>
+                            <span>{selectedGame.english_name}</span>
+                          </>
+                        )}
                         <span>•</span>
                         <span>{selectedGame.category}</span>
                         <span>•</span>
@@ -178,19 +216,40 @@ export default function StartSessionModal({
                 </div>
               )}
 
-              <input
-                type="text"
-                placeholder="جستجوی نام، کد QR یا دسته‌بندی بازی..."
-                value={searchGame}
-                onChange={(e) => setSearchGame(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl mb-2 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 font-medium"
-              />
-              <div className="max-h-36 overflow-y-auto space-y-1.5 border border-slate-100 rounded-xl p-2 bg-slate-50/50">
-                {filteredGames.length === 0 ? (
-                  <div className="text-center py-4 text-xs text-slate-400">بازی قابل انتخابی یافت نشد</div>
+              <div className="relative mb-2">
+                <input
+                  type="text"
+                  placeholder="جستجوی نام فارسی، انگلیسی، کد QR، موقعیت یا دسته بازی..."
+                  value={searchGame}
+                  onChange={(e) => setSearchGame(e.target.value)}
+                  className="w-full px-3 py-2 pl-8 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 font-medium"
+                />
+                {searchGame && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchGame('')}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs w-4 h-4 rounded-full flex items-center justify-center"
+                    title="پاک کردن جستجو"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              <div className="max-h-56 overflow-y-auto space-y-1.5 border border-slate-100 rounded-xl p-2 bg-slate-50/50">
+                {loadingGames ? (
+                  <div className="text-center py-6 text-xs text-slate-500 flex items-center justify-center gap-2">
+                    <span className="animate-spin text-base">⏳</span>
+                    <span>در حال بارگذاری لیست بردگیم‌ها...</span>
+                  </div>
+                ) : filteredGames.length === 0 ? (
+                  <div className="text-center py-6 text-xs text-slate-400">
+                    {searchGame ? 'بردگیمی با این مشخصات یافت نشد' : 'هیچ بردگیمی در سیستم ثبت نشده است'}
+                  </div>
                 ) : (
                   filteredGames.map((game) => {
                     const isSelected = selectedGame?.id === game.id;
+                    const isAvailable = !game.status || game.status === 'Available' || game.status === 'موجود';
                     return (
                       <div
                         key={game.id}
@@ -205,7 +264,12 @@ export default function StartSessionModal({
                           <span className="text-sm">🎲</span>
                           <div>
                             <div className="font-bold flex items-center gap-1.5">
-                              <span>{game.persian_name}</span>
+                              <span>{game.persian_name || game.name}</span>
+                              {game.english_name && (
+                                <span className={`text-[10px] ${isSelected ? 'text-white/80' : 'text-slate-400'}`}>
+                                  ({game.english_name})
+                                </span>
+                              )}
                               <span className={`text-[10px] font-mono px-1 py-0.2 rounded ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
                                 {game.qr_code_identifier}
                               </span>
@@ -215,15 +279,22 @@ export default function StartSessionModal({
                             </div>
                           </div>
                         </div>
-                        {game.shelf_position && (
-                          <div
-                            className={`text-[10px] px-2 py-0.5 rounded-md ${
-                              isSelected ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {game.shelf_position.label}
-                          </div>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {!isAvailable && (
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded font-normal ${isSelected ? 'bg-black/20 text-white' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
+                              {game.status === 'In Use' ? 'در حال بازی' : game.status}
+                            </span>
+                          )}
+                          {game.shelf_position && (
+                            <div
+                              className={`text-[10px] px-2 py-0.5 rounded-md ${
+                                isSelected ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {game.shelf_position.label}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     );
                   })

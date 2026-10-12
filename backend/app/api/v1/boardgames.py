@@ -25,7 +25,7 @@ def list_boardgames(
     players: Optional[int] = None,
     shelf_id: Optional[int] = None,
     skip: int = 0,
-    limit: int = 100,
+    limit: int = Query(1000, le=5000),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -37,7 +37,8 @@ def list_boardgames(
                 Boardgame.name.ilike(search_filter),
                 Boardgame.persian_name.ilike(search_filter),
                 Boardgame.english_name.ilike(search_filter),
-                Boardgame.qr_code_identifier.ilike(search_filter)
+                Boardgame.qr_code_identifier.ilike(search_filter),
+                Boardgame.category.ilike(search_filter)
             )
         )
     if category:
@@ -45,7 +46,18 @@ def list_boardgames(
     if difficulty:
         query = query.filter(Boardgame.difficulty == difficulty)
     if status_filter:
-        query = query.filter(Boardgame.status == status_filter)
+        st = status_filter.strip().lower()
+        if st in ("available", "موجود", "در دسترس"):
+            query = query.filter(
+                or_(
+                    func.lower(Boardgame.status) == "available",
+                    Boardgame.status == "موجود",
+                    Boardgame.status == "در دسترس",
+                    Boardgame.status.is_(None)
+                )
+            )
+        else:
+            query = query.filter(func.lower(Boardgame.status) == st)
     if players:
         query = query.filter(Boardgame.min_players <= players, Boardgame.max_players >= players)
     if shelf_id:
