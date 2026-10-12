@@ -88,7 +88,7 @@ cp ../.env.example .env
 alembic upgrade head
 
 # ۵. تزریق داده‌های اولیه (کاربران، تنظیمات، میزها، بازی‌ها، منو)
-python seed.py
+python init_db.py
 
 # ۶. اجرای سرور توسعه FastAPI
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000

@@ -111,7 +111,7 @@ fi
 
 # Run migrations and seed data
 echo -e "🌱 بررسی پایگاه داده و بارگذاری داده‌های اولیه..."
-$PYTHON_CMD seed.py || $PYTHON_CMD -c "from app.core.database import engine, Base; import app.models; Base.metadata.create_all(bind=engine)"
+$PYTHON_CMD init_db.py || $PYTHON_CMD -c "from app.core.database import engine, Base; import app.models; Base.metadata.create_all(bind=engine)"
 
 # Start backend in background
 echo -e "🚀 اجرای وب‌سرویس بک‌اند روی پورت 8000..."

@@ -17,4 +17,4 @@ COPY . .
 EXPOSE 8000
 
 # Run migrations, seed demo data, and launch FastAPI server
-CMD ["sh", "-c", "alembic upgrade head && python seed.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-c", "alembic upgrade head && python init_db.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
