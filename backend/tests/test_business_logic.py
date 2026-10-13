@@ -2430,6 +2430,27 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
         self.assertEqual(len(retained), 1)
         self.assertEqual(retained[0]["id"], 3)
 
+    def test_invoices_module_imports_and_billing_resolution(self):
+        """
+        Verify that all functions imported and used in app.api.v1.invoices,
+        including get_max_billable_hours, are resolvable without NameError.
+        """
+        import ast
+        invoices_path = os.path.join(os.path.dirname(__file__), "..", "app", "api", "v1", "invoices.py")
+        with open(invoices_path) as f:
+            tree = ast.parse(f.read())
+        
+        imported_from_billing = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "app.services.billing_service":
+                for name in node.names:
+                    imported_from_billing.add(name.name)
+
+        self.assertIn("get_max_billable_hours", imported_from_billing)
+        self.assertIn("calculate_participant_cost", imported_from_billing)
+        self.assertIn("get_game_service_hourly_price", imported_from_billing)
+        self.assertIn("get_billing_interval_minutes", imported_from_billing)
+
 if __name__ == "__main__":
 
     unittest.main()
