@@ -878,9 +878,15 @@ def get_popular_cafe_reports(
                 has_product_items = True
                 qty = float(it.quantity or 1.0)
                 tot_p = float(it.total_price or 0.0)
-                key = it.title.strip().lower()
 
                 prod = all_products.get(it.product_id)
+                raw_title = (it.title or "").strip()
+                import re
+                clean_title = re.sub(r"\s*[\(（]\s*\d+\s*عدد\s*[\)）]\s*$", "", raw_title).strip()
+                if prod:
+                    clean_title = prod.persian_name or prod.name or clean_title
+                key = f"prod_{prod.id}" if prod else f"title_{clean_title.lower()}"
+
                 cat = prod.category if prod else "سایر"
                 cur_price = prod.price if prod else (tot_p / qty if qty > 0 else 0.0)
                 is_avail = prod.is_available if prod else True
@@ -889,7 +895,7 @@ def get_popular_cafe_reports(
                 if key not in item_stats:
                     item_stats[key] = {
                         "id": prod_id,
-                        "title": it.title.strip(),
+                        "title": clean_title,
                         "category": cat,
                         "quantity": 0.0,
                         "revenue": 0.0,

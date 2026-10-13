@@ -114,8 +114,8 @@ export const api = {
       request<any>(`/tables/${tableId}/segments/${segmentId}/stop`, { method: 'POST' }),
     stopGame: (tableId: number) =>
       request<any>(`/tables/${tableId}/stop-game`, { method: 'POST' }),
-    resumeGame: (tableId: number) =>
-      request<any>(`/tables/${tableId}/resume-game`, { method: 'POST' }),
+    resumeGame: (tableId: number, data?: { boardgame_id?: number; notes?: string }) =>
+      request<any>(`/tables/${tableId}/resume-game`, { method: 'POST', body: data ? JSON.stringify(data) : undefined }),
     cancel: (tableId: number) =>
       request<any>(`/tables/${tableId}/cancel`, { method: 'POST' }),
     transfer: (tableId: number, targetTableId: number, notes?: string) =>
@@ -188,7 +188,7 @@ export const api = {
     cancel: (sessionId: number) => request<any>(`/sessions/${sessionId}/cancel`, { method: 'POST' }),
     delete: (sessionId: number) => request<any>(`/sessions/${sessionId}`, { method: 'DELETE' }),
     stopGame: (sessionId: number) => request<any>(`/sessions/${sessionId}/stop-game`, { method: 'POST' }),
-    resumeGame: (sessionId: number) => request<any>(`/sessions/${sessionId}/resume-game`, { method: 'POST' }),
+    resumeGame: (sessionId: number, data?: { boardgame_id?: number; notes?: string }) => request<any>(`/sessions/${sessionId}/resume-game`, { method: 'POST', body: data ? JSON.stringify(data) : undefined }),
     pausePlayer: (sessionId: number, playerId: number) => request<any>(`/sessions/${sessionId}/players/${playerId}/pause`, { method: 'POST' }),
     resumePlayer: (sessionId: number, playerId: number) => request<any>(`/sessions/${sessionId}/players/${playerId}/resume`, { method: 'POST' }),
     setCustomer: (sessionId: number, customerId: number | null) =>

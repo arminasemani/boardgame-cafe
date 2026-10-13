@@ -73,19 +73,19 @@ def create_order(
             raise HTTPException(status_code=404, detail=f"کالای با شناسه {it.product_id} یافت نشد")
         
         unit_p = it.unit_price if it.unit_price is not None else prod.price
-        sub = unit_p * it.quantity
-        total_price += sub
-
-        item_row = OrderItem(
-            order_id=order.id,
-            product_id=prod.id,
-            participant_id=it.participant_id,
-            is_shared=it.is_shared,
-            quantity=it.quantity,
-            unit_price=unit_p,
-            total_price=sub
-        )
-        db.add(item_row)
+        qty = int(it.quantity) if (it.quantity and it.quantity > 0) else 1
+        for _ in range(qty):
+            total_price += unit_p
+            item_row = OrderItem(
+                order_id=order.id,
+                product_id=prod.id,
+                participant_id=it.participant_id,
+                is_shared=it.is_shared,
+                quantity=1,
+                unit_price=unit_p,
+                total_price=unit_p
+            )
+            db.add(item_row)
 
     order.total_price = total_price
     db.commit()
@@ -174,18 +174,19 @@ def add_item_to_order(
         raise HTTPException(status_code=404, detail="کالا یافت نشد")
 
     unit_p = item_in.unit_price if item_in.unit_price is not None else prod.price
-    sub = unit_p * item_in.quantity
+    qty = int(item_in.quantity) if (item_in.quantity and item_in.quantity > 0) else 1
 
-    new_item = OrderItem(
-        order_id=order.id,
-        product_id=prod.id,
-        participant_id=item_in.participant_id,
-        is_shared=item_in.is_shared,
-        quantity=item_in.quantity,
-        unit_price=unit_p,
-        total_price=sub
-    )
-    db.add(new_item)
+    for _ in range(qty):
+        new_item = OrderItem(
+            order_id=order.id,
+            product_id=prod.id,
+            participant_id=item_in.participant_id,
+            is_shared=item_in.is_shared,
+            quantity=1,
+            unit_price=unit_p,
+            total_price=unit_p
+        )
+        db.add(new_item)
     db.flush()
 
     # Recalculate order total

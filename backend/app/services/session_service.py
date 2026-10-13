@@ -82,7 +82,7 @@ def start_game_session(
 
     now = datetime.utcnow()
     table_rate = getattr(table, 'custom_hourly_rate', None)
-    current_hourly_rate = float(table_rate) if (table_rate is not None and table_rate > 0) else get_game_service_hourly_price(db)
+    current_hourly_rate = float(table_rate) if (table_rate is not None and table_rate >= 0) else get_game_service_hourly_price(db)
 
     all_c_ids: List[int] = []
     if customer_id:
@@ -432,10 +432,10 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
     current_hourly_rate = get_game_service_hourly_price(db)
     max_hours = get_max_billable_hours(db)
     tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
-    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
     max_hours = get_max_billable_hours(db)
     tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
-    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
 
     total_game_fee = 0.0
     payable_game_fee = 0.0
@@ -456,7 +456,7 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
         else:
             running_min = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
             act_dur = float(p.actual_minutes or 0.0) + running_min
-        rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate > 0) else table_effective_rate
+        rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate >= 0) else table_effective_rate
         b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, max_hours=max_hours)
 
         charge = p.total_charge if (is_already_settled and p.total_charge > 0) else cost
@@ -502,7 +502,62 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
         (Order.session_id == session.id) | 
         ((Order.table_id == session.table_id) & (Order.payment_status == "unpaid"))
     ).all()
-    
+
+    # Split any multi-quantity unpaid items into 1-unit items so they can be settled separately
+    split_occurred = False
+    for order in orders:
+        for item in list(order.items):
+            if not getattr(item, 'is_paid', False) and int(item.quantity or 1) > 1:
+                orig_qty = int(item.quantity)
+                item.quantity = 1
+                item.total_price = item.unit_price
+                for _ in range(orig_qty - 1):
+                    extra_it = OrderItem(
+                        order_id=order.id,
+                        product_id=item.product_id,
+                        participant_id=item.participant_id,
+                        is_shared=item.is_shared,
+                        quantity=1,
+                        unit_price=item.unit_price,
+                        total_price=item.unit_price,
+                        is_paid=False
+                    )
+                    db.add(extra_it)
+                split_occurred = True
+
+    # Split any multi-quantity unpaid game services
+    unpaid_services_raw = db.query(SessionGameService).filter(
+        SessionGameService.session_id == session.id,
+        SessionGameService.is_paid == False
+    ).all()
+    for gs in list(unpaid_services_raw):
+        if int(gs.quantity or 1) > 1:
+            orig_qty = int(gs.quantity)
+            gs.quantity = 1
+            gs.total_price = gs.unit_price
+            for _ in range(orig_qty - 1):
+                extra_gs = SessionGameService(
+                    session_id=gs.session_id,
+                    table_id=gs.table_id,
+                    game_service_id=gs.game_service_id,
+                    participant_id=gs.participant_id,
+                    quantity=1,
+                    unit_price=gs.unit_price,
+                    total_price=gs.unit_price,
+                    is_paid=False,
+                    notes=gs.notes
+                )
+                db.add(extra_gs)
+            split_occurred = True
+
+    if split_occurred:
+        db.commit()
+        # Re-query orders to have fresh items
+        orders = db.query(Order).filter(
+            (Order.session_id == session.id) | 
+            ((Order.table_id == session.table_id) & (Order.payment_status == "unpaid"))
+        ).all()
+
     orders_summary = []
     payable_orders_fee = 0.0
     for order in orders:
@@ -678,8 +733,8 @@ def settle_individual_participant(
     max_hours = get_max_billable_hours(db)
     dur_min = max(0.0, (to_utc_naive(now) - to_utc_naive(participant.join_time)).total_seconds() / 60.0)
     tbl_rate = getattr(participant.session.table, 'custom_hourly_rate', None) if (participant.session and participant.session.table) else None
-    eff_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else get_game_service_hourly_price(db)
-    rate = participant.applied_hourly_rate if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate > 0) else eff_rate
+    eff_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else get_game_service_hourly_price(db)
+    rate = participant.applied_hourly_rate if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate >= 0) else eff_rate
     
     b_min, b_hrs, cost = calculate_participant_cost(dur_min, rate, interval_minutes, max_hours=max_hours)
     game_fee = float(custom_fee) if custom_fee is not None else cost
@@ -802,7 +857,7 @@ def settle_individual_participant(
             invoice_id=indiv_invoice.id,
             item_type="game_service",
             participant_id=participant.id,
-            title=f"{item_title} ({int(gs.quantity)} عدد)",
+            title=item_title,
             quantity=float(gs.quantity),
             unit_price=gs.unit_price,
             total_price=gs.total_price
@@ -817,7 +872,7 @@ def settle_individual_participant(
             product_id=it.product_id,
             order_item_id=it.id,
             participant_id=participant.id,
-            title=f"{prod_title} ({int(it.quantity)} عدد)",
+            title=prod_title,
             quantity=float(it.quantity),
             unit_price=it.unit_price,
             total_price=it.total_price
@@ -971,7 +1026,7 @@ def update_participant_times(
     ref_end = leave_time or datetime.utcnow()
     act_dur = max(0.0, (to_utc_naive(ref_end) - to_utc_naive(join_time)).total_seconds() / 60.0)
     max_hours = get_max_billable_hours(db)
-    rate = float(participant.applied_hourly_rate) if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate > 0) else get_game_service_hourly_price(db)
+    rate = float(participant.applied_hourly_rate) if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate >= 0) else get_game_service_hourly_price(db)
     b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, max_hours=max_hours)
 
     participant.actual_minutes = round(act_dur, 1)
@@ -1053,10 +1108,10 @@ def complete_session_checkout(
     current_hourly_rate = get_game_service_hourly_price(db)
     max_hours = get_max_billable_hours(db)
     tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
-    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
     max_hours = get_max_billable_hours(db)
     tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
-    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
 
     # 1. Identify which participants to bill
     all_unsettled_participants = []
@@ -1106,7 +1161,7 @@ def complete_session_checkout(
         else:
             running_min = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
             act_dur = float(p.actual_minutes or 0.0) + running_min
-        rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate > 0) else table_effective_rate
+        rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate >= 0) else table_effective_rate
         b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, max_hours=max_hours)
         p.actual_minutes = round(act_dur, 1)
         p.billable_minutes = b_min
@@ -1264,7 +1319,7 @@ def complete_session_checkout(
             invoice_id=inv.id,
             item_type="game_service",
             participant_id=gs.participant_id,
-            title=f"{item_title} ({int(gs.quantity)} عدد)",
+            title=item_title,
             quantity=float(gs.quantity),
             unit_price=gs.unit_price,
             total_price=gs.total_price
@@ -1279,7 +1334,7 @@ def complete_session_checkout(
             product_id=it.product_id,
             order_item_id=it.id,
             participant_id=it.participant_id,
-            title=f"{it.product.persian_name if it.product else 'کالا'} ({int(it.quantity)} عدد)",
+            title=it.product.persian_name if it.product else 'کالا',
             quantity=float(it.quantity),
             unit_price=it.unit_price,
             total_price=it.total_price
@@ -1420,10 +1475,10 @@ def stop_game_session(
     current_hourly_rate = get_game_service_hourly_price(db)
     max_hours = get_max_billable_hours(db)
     tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
-    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
     max_hours = get_max_billable_hours(db)
     tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
-    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
 
     # 1. Close any open game segments and release boardgame to Available
     for seg in session.segments:
@@ -1461,6 +1516,7 @@ def stop_game_session(
 def resume_game_session(
     db: Session,
     session_id: int,
+    boardgame_id: Optional[int] = None,
     staff_user_id: Optional[int] = None
 ) -> GameSession:
     """
@@ -1478,16 +1534,26 @@ def resume_game_session(
 
     now = datetime.utcnow()
 
+    # If specific boardgame provided for resume
+    if boardgame_id:
+        target_bg = db.query(Boardgame).filter(Boardgame.id == boardgame_id).first()
+        if target_bg:
+            session.boardgame_id = target_bg.id
+            session.boardgame = target_bg
+
     # Re-occupy boardgame
     if session.boardgame:
         session.boardgame.status = "In Use"
 
-    # Open new segment if no open segment exists
+    # Close any lingering open segment if target boardgame is different
     open_seg = db.query(GameSessionSegment).filter(
         GameSessionSegment.session_id == session.id,
         GameSessionSegment.end_time.is_(None)
     ).first()
-    if not open_seg:
+    if open_seg and boardgame_id and open_seg.boardgame_id != boardgame_id:
+        open_seg.end_time = now
+
+    if not open_seg or (open_seg and open_seg.end_time is not None):
         new_seg = GameSessionSegment(
             session_id=session.id,
             boardgame_id=session.boardgame_id,
@@ -1526,13 +1592,14 @@ def pause_individual_player(
     if p.status != "active":
         return p
 
+    session = p.session or db.query(GameSession).filter(GameSession.id == session_id).first()
     now = datetime.utcnow()
     interval_minutes = get_billing_interval_minutes(db)
     current_hourly_rate = get_game_service_hourly_price(db)
     max_hours = get_max_billable_hours(db)
-    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
-    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
-    rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate > 0) else table_effective_rate
+    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session and session.table else None
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
+    rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate >= 0) else table_effective_rate
 
     part_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
     p.actual_minutes = round(float(p.actual_minutes or 0.0) + part_dur, 1)

@@ -172,8 +172,8 @@ def get_visual_tables(
                         running = max(0.0, (to_utc_naive(now) - p_join).total_seconds() / 60.0)
                         p_dur = float(p.actual_minutes or 0.0) + running
                     tbl_rate = getattr(t, 'custom_hourly_rate', None)
-                    eff_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_rate
-                    rate = float(p.applied_hourly_rate) if (p.applied_hourly_rate is not None and p.applied_hourly_rate > 0) else eff_rate
+                    eff_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_rate
+                    rate = float(p.applied_hourly_rate) if (p.applied_hourly_rate is not None and p.applied_hourly_rate >= 0) else eff_rate
                     b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, max_hours=max_hours)
 
                     p_orders = [it for o in orders for it in o.items if getattr(it, 'participant_id', None) == p.id and not getattr(it, 'is_paid', False)]
@@ -343,6 +343,7 @@ def stop_table_game(
 @router.post("/{table_id}/resume-game")
 def resume_table_game(
     table_id: int,
+    payload: Optional[ResumeGameRequest] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
@@ -351,7 +352,8 @@ def resume_table_game(
         raise HTTPException(status_code=404, detail="میز یافت نشد")
     if not table.current_session_id:
         raise HTTPException(status_code=400, detail="این میز دارای نشست بازی فعال نیست")
-    resume_game_session(db=db, session_id=table.current_session_id, staff_user_id=current_user.id)
+    bg_id = getattr(payload, 'boardgame_id', None) if payload else None
+    resume_game_session(db=db, session_id=table.current_session_id, boardgame_id=bg_id, staff_user_id=current_user.id)
     log_action(
         db,
         username=current_user.username,
@@ -465,7 +467,7 @@ def create_table(
 def _apply_table_rate_change(db: Session, table: CafeTable, username: str, user_id: int):
     default_rate = get_game_service_hourly_price(db)
     new_rate = table.custom_hourly_rate
-    eff_rate = float(new_rate) if (new_rate is not None and new_rate > 0) else default_rate
+    eff_rate = float(new_rate) if (new_rate is not None and new_rate >= 0) else default_rate
 
     session = None
     if table.current_session_id:

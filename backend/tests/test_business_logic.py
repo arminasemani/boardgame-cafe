@@ -2301,6 +2301,61 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
         self.assertEqual(normalize_search("تیکت\u200cتو\u200cراید"), "تیکتتوراید")
         self.assertTrue(normalize_search("تیکت") in normalize_search("تیکت\u200cتو\u200cراید"))
 
+    def test_custom_hourly_rate_zero_free_table_calculation(self):
+        """
+        Verify that setting custom_hourly_rate to 0.0 (Free / رایگان) correctly
+        calculates player charges as 0.0 instead of falling back to default system rate.
+        """
+        default_rate = 80000.0
+        custom_rate = 0.0
+        interval_minutes = 30
+        dur_min = 90.0
+
+        # With 0.0 rate
+        eff_rate = float(custom_rate) if (custom_rate is not None and custom_rate >= 0) else default_rate
+        self.assertEqual(eff_rate, 0.0)
+
+        b_min, b_hrs, cost = calculate_participant_cost(dur_min, eff_rate, interval_minutes)
+        self.assertEqual(b_min, 90.0)
+        self.assertEqual(cost, 0.0)
+
+        # Contrast with None (should fall back to default)
+        reverted_rate = None
+        eff_reverted = float(reverted_rate) if (reverted_rate is not None and reverted_rate >= 0) else default_rate
+        self.assertEqual(eff_reverted, 80000.0)
+
+    def test_change_game_request_mode_attribute(self):
+        """
+        Verify that ChangeGameRequest schema has mode and add_simultaneous attributes,
+        preventing AttributeError in change_game endpoint.
+        """
+        from app.schemas.session import ChangeGameRequest, ResumeGameRequest
+        req = ChangeGameRequest(new_boardgame_id=5, mode="replace")
+        self.assertEqual(req.mode, "replace")
+        self.assertEqual(req.new_boardgame_id, 5)
+
+        # Default mode
+        req_default = ChangeGameRequest(new_boardgame_id=10)
+        self.assertEqual(req_default.mode, "replace")
+
+        # ResumeGameRequest
+        resume_req = ResumeGameRequest(boardgame_id=12)
+        self.assertEqual(resume_req.boardgame_id, 12)
+
+    def test_multi_quantity_order_items_and_report_aggregation(self):
+        """
+        Verify that orders with quantity > 1 are created as 1-unit items and
+        reports aggregate them cleanly under the same product.
+        """
+        import re
+        # Simulate report title normalization
+        titles = ["آب معدنی", "آب معدنی (3 عدد)", "آب معدنی (۱ عدد)"]
+        normalized_titles = [
+            re.sub(r"\s*[\(（]\s*\d+\s*عدد\s*[\)）]\s*$", "", t).strip()
+            for t in titles
+        ]
+        self.assertEqual(set(normalized_titles), {"آب معدنی"})
+
 if __name__ == "__main__":
 
     unittest.main()

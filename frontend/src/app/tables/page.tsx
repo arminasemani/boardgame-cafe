@@ -8,6 +8,7 @@ import { showToast } from '@/components/Toast';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 import LiveTimer from '@/components/LiveTimer';
 import StartSessionModal from '@/components/StartSessionModal';
+import ResumeGameModal from '@/components/ResumeGameModal';
 import CheckoutModal from '@/components/CheckoutModal';
 import TablePlayersModal from '@/components/TablePlayersModal';
 import ChangeGameModal from '@/components/ChangeGameModal';
@@ -36,6 +37,7 @@ export default function TablesPage() {
 
   // Modals for Table Actions
   const [startSessionTable, setStartSessionTable] = useState<TableVisual | null>(null);
+  const [resumeGameTable, setResumeGameTable] = useState<TableVisual | null>(null);
   const [checkoutSessionId, setCheckoutSessionId] = useState<number | null>(null);
   const [checkoutTable, setCheckoutTable] = useState<TableVisual | null>(null);
 
@@ -623,7 +625,7 @@ export default function TablesPage() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => handleResumeGame(t)}
+                            onClick={() => setResumeGameTable(t)}
                             className="py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
                             title="ادامه بازی روی میز و از سرگیری تایمر"
                           >
@@ -957,6 +959,16 @@ export default function TablesPage() {
           }}
           onSuccess={loadTables}
           preselectedGame={preselectedGameForStart}
+        />
+      )}
+
+      {/* Resume Game Modal */}
+      {resumeGameTable && (
+        <ResumeGameModal
+          table={resumeGameTable}
+          isOpen={!!resumeGameTable}
+          onClose={() => setResumeGameTable(null)}
+          onSuccess={loadTables}
         />
       )}
 

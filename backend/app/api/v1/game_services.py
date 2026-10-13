@@ -219,23 +219,24 @@ def add_game_service_to_table(
     if not svc_item or not svc_item.is_active:
         raise HTTPException(status_code=404, detail="خدمت بازی انتخابی فعال نیست یا یافت نشد")
 
-    qty = max(1, payload.quantity)
+    qty = max(1, int(payload.quantity or 1))
     unit_p = float(svc_item.price)
-    tot_p = unit_p * qty
 
-    s_entry = SessionGameService(
-        session_id=table.current_session_id,
-        table_id=table.id,
-        game_service_id=svc_item.id,
-        participant_id=payload.participant_id,
-        quantity=qty,
-        unit_price=unit_p,
-        total_price=tot_p,
-        is_paid=False,
-        notes=payload.notes,
-        created_at=datetime.utcnow()
-    )
-    db.add(s_entry)
+    s_entry = None
+    for _ in range(qty):
+        s_entry = SessionGameService(
+            session_id=table.current_session_id,
+            table_id=table.id,
+            game_service_id=svc_item.id,
+            participant_id=payload.participant_id,
+            quantity=1,
+            unit_price=unit_p,
+            total_price=unit_p,
+            is_paid=False,
+            notes=payload.notes,
+            created_at=datetime.utcnow()
+        )
+        db.add(s_entry)
     db.commit()
     db.refresh(s_entry)
 

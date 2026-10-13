@@ -8,6 +8,7 @@ import { DashboardStats, TableVisual } from '@/types';
 import { toPersianDigits, formatPrice, tableStatusLabels } from '@/lib/utils';
 import LiveTimer from '@/components/LiveTimer';
 import StartSessionModal from '@/components/StartSessionModal';
+import ResumeGameModal from '@/components/ResumeGameModal';
 import CheckoutModal from '@/components/CheckoutModal';
 import Link from 'next/link';
 import QrScannerModal from '@/components/QrScannerModal';
@@ -24,6 +25,7 @@ export default function DashboardPage() {
 
   // Modals state
   const [startSessionTable, setStartSessionTable] = useState<TableVisual | null>(null);
+  const [resumeGameTable, setResumeGameTable] = useState<TableVisual | null>(null);
   const [checkoutSessionId, setCheckoutSessionId] = useState<number | null>(null);
   const [checkoutTable, setCheckoutTable] = useState<TableVisual | null>(null);
 
@@ -469,7 +471,7 @@ export default function DashboardPage() {
                           ) : (
                             <button
                               type="button"
-                              onClick={() => handleResumeGame(t)}
+                              onClick={() => setResumeGameTable(t)}
                               className="py-1 px-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-lg text-[10px] font-bold transition-all flex items-center justify-center gap-0.5 shadow-2xs"
                               title="ادامه بازی روی میز و از سرگیری تایمر"
                             >
@@ -637,6 +639,16 @@ export default function DashboardPage() {
           }}
           onSuccess={loadData}
           preselectedGame={preselectedGameForStart}
+        />
+      )}
+
+      {/* Resume Game Modal */}
+      {resumeGameTable && (
+        <ResumeGameModal
+          table={resumeGameTable}
+          isOpen={!!resumeGameTable}
+          onClose={() => setResumeGameTable(null)}
+          onSuccess={loadData}
         />
       )}
 

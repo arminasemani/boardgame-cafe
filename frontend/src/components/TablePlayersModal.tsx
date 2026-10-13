@@ -143,7 +143,8 @@ export default function TablePlayersModal({
     const effSessionId = sessionId || (table as any).current_session_id || p.session_id;
     if (!effSessionId) return;
     try {
-      if (p.is_paused || p.status === 'paused') {
+      const isStopped = p.is_paused || p.status === 'paused' || !!p.leave_time || !!p.left_at;
+      if (isStopped) {
         await api.sessions.resumePlayer(effSessionId, p.id);
         showToast(`تایمر بازی برای ${p.name || 'بازیکن'} ادامه یافت`, 'success');
       } else {
@@ -600,14 +601,14 @@ export default function TablePlayersModal({
                         type="button"
                         onClick={() => handleTogglePausePlayer(p)}
                         className={`py-1 px-2 rounded-lg text-[11px] font-bold flex items-center gap-1 border transition-all whitespace-nowrap ${
-                          p.is_paused || p.status === 'paused'
+                          p.is_paused || p.status === 'paused' || p.leave_time || p.left_at
                             ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
                             : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
                         }`}
-                        title={p.is_paused || p.status === 'paused' ? 'ادامه مجدد زمان بازی این بازیکن' : 'توقف موقت زمان این بازیکن'}
+                        title={p.is_paused || p.status === 'paused' || p.leave_time || p.left_at ? 'ادامه مجدد زمان بازی این بازیکن' : 'توقف موقت زمان این بازیکن'}
                       >
-                        <span>{p.is_paused || p.status === 'paused' ? '▶️' : '⏸️'}</span>
-                        {p.is_paused || p.status === 'paused' ? 'ادامه' : 'توقف'}
+                        <span>{p.is_paused || p.status === 'paused' || p.leave_time || p.left_at ? '▶️' : '⏸️'}</span>
+                        {p.is_paused || p.status === 'paused' || p.leave_time || p.left_at ? 'ادامه بازی' : 'توقف بازی'}
                       </button>
                     )}
                     <button

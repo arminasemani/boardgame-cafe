@@ -111,6 +111,12 @@ class ChangeGameRequest(BaseModel):
     new_boardgame_id: Optional[int] = None
     boardgame_id: Optional[int] = None
     game_id: Optional[int] = None
+    mode: Optional[str] = "replace"
+    add_simultaneous: Optional[bool] = False
+    notes: Optional[str] = None
+
+class ResumeGameRequest(BaseModel):
+    boardgame_id: Optional[int] = None
     notes: Optional[str] = None
 
 class SessionCreate(BaseModel):

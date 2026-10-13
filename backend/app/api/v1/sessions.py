@@ -17,7 +17,7 @@ from app.schemas.session import (
     SessionCreate, SessionEndRequest, SessionOut,
     CheckoutCreate, CheckoutPreview, CheckoutOut,
     SessionPlayerCreate, SessionPlayerUpdate, SessionPlayerSettle, SessionPlayerOut,
-    GameSessionSegmentOut, ChangeGameRequest, RegisterGuestToClubRequest,
+    GameSessionSegmentOut, ChangeGameRequest, ResumeGameRequest, RegisterGuestToClubRequest,
     UpgradePlayerSubscriptionRequest
 )
 from app.services.session_service import (
@@ -131,7 +131,7 @@ def create_session(
 @router.post("/{session_id}/change-game", response_model=SessionOut)
 def change_game(
     session_id: int,
-    payload: ChangeGameRequest,
+    payload: ChangeGameRequest, ResumeGameRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
@@ -142,7 +142,7 @@ def change_game(
     if not target_bg_id:
         raise HTTPException(status_code=400, detail="شناسه بردگیم جدید (new_boardgame_id) الزامی است")
 
-    eff_mode = payload.mode or ("add" if getattr(payload, 'add_simultaneous', False) else "replace")
+    eff_mode = getattr(payload, 'mode', None) or ("add" if getattr(payload, 'add_simultaneous', False) else "replace")
     return change_boardgame_during_session(
         db=db,
         session_id=session_id,
@@ -155,7 +155,7 @@ def change_game(
 @router.post("/{session_id}/add-game", response_model=SessionOut)
 def add_game(
     session_id: int,
-    payload: ChangeGameRequest,
+    payload: ChangeGameRequest, ResumeGameRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
@@ -282,10 +282,12 @@ def stop_game(
 @router.post("/{session_id}/resume-game", response_model=SessionOut)
 def resume_game(
     session_id: int,
+    payload: Optional[ResumeGameRequest] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
-    session = resume_game_session(db=db, session_id=session_id, staff_user_id=current_user.id)
+    bg_id = getattr(payload, 'boardgame_id', None) if payload else None
+    session = resume_game_session(db=db, session_id=session_id, boardgame_id=bg_id, staff_user_id=current_user.id)
     log_action(
         db,
         username=current_user.username,
@@ -459,7 +461,7 @@ def list_session_participants(
     current_hourly_rate = get_game_service_hourly_price(db)
     max_hours = get_max_billable_hours(db)
     tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
-    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate > 0) else current_hourly_rate
+    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
 
     results = []
     for p in session.participants:
@@ -468,7 +470,7 @@ def list_session_participants(
         else:
             running = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
             p_dur = float(p.actual_minutes or 0.0) + running
-        rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate > 0) else table_effective_rate
+        rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate >= 0) else table_effective_rate
         b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, max_hours=max_hours)
 
         fee = p.total_charge if (p.status == "completed" and p.total_charge > 0) else cost
