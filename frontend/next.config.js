@@ -12,9 +12,7 @@ const nextConfig = {
   images: {
     unoptimized: true,
   },
-  experimental: {
-    allowedDevOrigins: ["localhost", "127.0.0.1", "37.152.191.163"],
-  },
+
   async rewrites() {
     // In Docker, the backend service is named 'backend'.
     // In local dev without Docker (NODE_ENV=development), fallback to IPv4 '127.0.0.1:8000'.
