@@ -131,7 +131,7 @@ def create_session(
 @router.post("/{session_id}/change-game", response_model=SessionOut)
 def change_game(
     session_id: int,
-    payload: ChangeGameRequest, ResumeGameRequest,
+    payload: ChangeGameRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
@@ -155,7 +155,7 @@ def change_game(
 @router.post("/{session_id}/add-game", response_model=SessionOut)
 def add_game(
     session_id: int,
-    payload: ChangeGameRequest, ResumeGameRequest,
+    payload: ChangeGameRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):

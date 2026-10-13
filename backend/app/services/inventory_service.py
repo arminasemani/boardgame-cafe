@@ -386,6 +386,48 @@ def process_stock_receipt(
 
 # ----------------- Manual Stock Adjustments -----------------
 
+def delete_stock_receipt(
+    db: Session,
+    receipt_id: int,
+    user_id: Optional[int] = None
+) -> Dict[str, Any]:
+    """
+    Deletes a stock purchase receipt and rolls back all quantities added to inventory.
+    """
+    receipt = db.query(StockReceipt).filter(StockReceipt.id == receipt_id).first()
+    if not receipt:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="فاکتور خرید مورد نظر یافت نشد")
+
+    receipt_num = receipt.receipt_number
+    lines_count = len(receipt.lines)
+    now = datetime.utcnow()
+
+    # Roll back inventory item quantities
+    for line in receipt.lines:
+        item = db.query(InventoryItem).filter(InventoryItem.id == line.item_id).with_for_update().first()
+        if item:
+            prev_qty = Decimal(str(item.current_quantity or "0.00"))
+            base_qty = Decimal(str(line.base_quantity or "0.00"))
+            new_qty = max(Decimal("0.00"), prev_qty - base_qty)
+            item.current_quantity = new_qty
+            item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    # Delete batches created by this receipt
+    db.query(InventoryBatch).filter(InventoryBatch.receipt_id == receipt.id).delete(synchronize_session=False)
+
+    # Delete inventory transactions created by this receipt
+    db.query(InventoryTransaction).filter(InventoryTransaction.receipt_id == receipt.id).delete(synchronize_session=False)
+
+    # Delete receipt (lines cascade delete)
+    db.delete(receipt)
+    db.commit()
+
+    return {
+        "message": f"فاکتور خرید '{receipt_num}' با موفقیت حذف شد و مقادیر {lines_count} قلم از موجودی انبار کسر گردید.",
+        "receipt_id": receipt_id
+    }
+
+
 def record_manual_adjustment(
     db: Session,
     adj_in: StockAdjustmentCreate,

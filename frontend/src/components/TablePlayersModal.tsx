@@ -348,11 +348,11 @@ export default function TablePlayersModal({
 
   if (!isOpen) return null;
 
-  // Filter out settled participants completely (Requirement 2-2)
+  // Show all active and paused/stopped unsettled participants (only exclude settled/completed)
   const activeParticipants = (participants || []).filter(
-    (p) => p.status === 'active' && !p.is_settled
+    (p) => p.status !== 'completed' && !p.is_settled
   );
-  const activeCount = activeParticipants.length;
+  const activeCount = activeParticipants.filter((p) => p.status === 'active' && !p.leave_time).length;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">

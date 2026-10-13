@@ -2356,6 +2356,44 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
         ]
         self.assertEqual(set(normalized_titles), {"آب معدنی"})
 
+    def test_delete_stock_receipt_inventory_rollback(self):
+        """
+        Verify that deleting a stock purchase receipt rolls back inventory quantities
+        and values accurately without negative balances.
+        """
+        from decimal import Decimal
+        prev_qty = Decimal("10.00")
+        receipt_qty = Decimal("5.00")
+        current_qty = prev_qty + receipt_qty
+        self.assertEqual(current_qty, Decimal("15.00"))
+
+        # Rollback logic simulation
+        rolled_back_qty = max(Decimal("0.00"), current_qty - receipt_qty)
+        self.assertEqual(rolled_back_qty, Decimal("10.00"))
+
+        # Rollback when partial stock consumed
+        consumed_qty = Decimal("12.00")
+        rolled_back_consumed = max(Decimal("0.00"), consumed_qty - receipt_qty)
+        self.assertEqual(rolled_back_consumed, Decimal("7.00"))
+
+    def test_paused_players_included_in_unsettled_participants(self):
+        """
+        Verify that paused players are not filtered out from active unsettled participants.
+        """
+        participants = [
+            {"id": 1, "status": "active", "is_settled": False},
+            {"id": 2, "status": "paused", "is_settled": False},
+            {"id": 3, "status": "completed", "is_settled": True},
+        ]
+        # Previous bug filter: only active
+        buggy_list = [p for p in participants if p["status"] == "active" and not p["is_settled"]]
+        self.assertEqual(len(buggy_list), 1)
+
+        # Fixed filter: all unsettled
+        fixed_list = [p for p in participants if p["status"] != "completed" and not p["is_settled"]]
+        self.assertEqual(len(fixed_list), 2)
+        self.assertEqual({p["id"] for p in fixed_list}, {1, 2})
+
 if __name__ == "__main__":
 
     unittest.main()

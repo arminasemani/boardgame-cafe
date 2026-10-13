@@ -30,6 +30,7 @@ from app.schemas.inventory import (
     InvoiceInventoryProcessingOut
 )
 from app.services.inventory_service import (
+    delete_stock_receipt,
     process_stock_receipt, record_manual_adjustment,
     calculate_recipe_cost, sync_shopping_list_for_item,
     sync_all_shopping_list_shortages, normalize_to_base_unit,
@@ -609,6 +610,25 @@ def get_stock_receipt(
         out.lines.append(line_out)
 
     return out
+
+
+@router.delete("/receipts/{receipt_id}")
+def delete_receipt(
+    receipt_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin)
+):
+    result = delete_stock_receipt(db=db, receipt_id=receipt_id, user_id=current_user.id)
+    log_action(
+        db,
+        username=current_user.username,
+        action="DELETE_STOCK_RECEIPT",
+        entity="StockReceipt",
+        entity_id=str(receipt_id),
+        details=f"حذف فاکتور خرید {receipt_id} و کسر موجودی اقلام مربوطه از انبار",
+        user_id=current_user.id
+    )
+    return result
 
 
 # ==============================================================================

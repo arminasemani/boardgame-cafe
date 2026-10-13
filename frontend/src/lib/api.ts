@@ -593,6 +593,7 @@ export const api = {
     },
     getReceipt: (id: number) => request<any>(`/inventory/receipts/${id}`),
     createReceipt: (data: any) => request<any>("/inventory/receipts", { method: "POST", body: JSON.stringify(data) }),
+    deleteReceipt: (id: number) => request<any>(`/inventory/receipts/${id}`, { method: "DELETE" }),
     createAdjustment: (data: any) => request<any>("/inventory/adjustments", { method: "POST", body: JSON.stringify(data) }),
     getRecipes: (isActive?: boolean) =>
       request<any[]>(`/inventory/recipes${isActive !== undefined ? `?is_active=${isActive}` : ""}`),

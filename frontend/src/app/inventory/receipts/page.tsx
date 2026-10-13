@@ -62,6 +62,21 @@ export default function StockReceiptsPage() {
     } catch {}
   }
 
+  async function handleDeleteReceipt(id: number, receiptNum: string) {
+    if (!confirm("آیا از حذف فاکتور خرید «" + receiptNum + "» اطمینان دارید؟\nتمام مقادیر اقلام اضافه شده از این فاکتور از موجودی انبار کسر خواهد شد.")) {
+      return;
+    }
+    try {
+      await api.inventory.deleteReceipt(id);
+      showToast("فاکتور خرید " + receiptNum + " با موفقیت حذف شد و مقادیر مربوطه از موجودی انبار کسر گردید", "success");
+      setSelectedReceipt(null);
+      await loadReceipts();
+      await loadItems();
+    } catch (err: any) {
+      showToast(err.message || "خطا در حذف فاکتور خرید", "error");
+    }
+  }
+
   async function viewReceipt(id: number) {
     setLoadingDetail(true);
     try {
@@ -260,12 +275,24 @@ export default function StockReceiptsPage() {
                       {formatDate(r.purchase_date)}
                     </td>
                     <td className="py-3.5 px-4 text-center">
-                      <button
-                        onClick={() => viewReceipt(r.id)}
-                        className="px-3 py-1 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100 rounded-lg text-xs font-bold transition-all"
-                      >
-                        🔍 مشاهده ریز اقلام
-                      </button>
+                    <td className="py-3.5 px-4 text-center">
+                      <div className="flex items-center justify-center gap-1.5">
+                        <button
+                          onClick={() => viewReceipt(r.id)}
+                          className="px-2.5 py-1 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100 rounded-lg text-xs font-bold transition-all"
+                          title="مشاهده ریز اقلام"
+                        >
+                          🔍 مشاهده
+                        </button>
+                        <button
+                          onClick={() => handleDeleteReceipt(r.id, r.receipt_number)}
+                          className="px-2 py-1 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 hover:bg-rose-100 rounded-lg text-xs font-bold transition-all"
+                          title="حذف فاکتور و کسر اقلام اضافه شده از انبار"
+                        >
+                          🗑️ حذف
+                        </button>
+                      </div>
+                    </td>
                     </td>
                   </tr>
                 ))}
@@ -346,7 +373,15 @@ export default function StockReceiptsPage() {
               </table>
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex justify-between items-center pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => handleDeleteReceipt(selectedReceipt.id, selectedReceipt.receipt_number)}
+                className="py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
+                title="حذف فاکتور و کسر اقلام اضافه شده از انبار"
+              >
+                <span>🗑️</span> حذف فاکتور و کسر اقلام از انبار
+              </button>
               <button
                 onClick={() => setSelectedReceipt(null)}
                 className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-xs"
