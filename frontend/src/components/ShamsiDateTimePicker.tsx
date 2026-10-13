@@ -11,7 +11,7 @@ import {
 import { toPersianDigits } from '@/lib/utils';
 
 interface ShamsiDateTimePickerProps {
-  value?: string | null; // ISO string
+  value?: string | Date | null;
   onChange: (isoString: string) => void;
   label?: string;
   required?: boolean;
@@ -27,12 +27,12 @@ export default function ShamsiDateTimePicker({
   includeTime = true,
   className = '',
 }: ShamsiDateTimePickerProps) {
-  const parts = toJalaliParts(value || new Date());
-  const [year, setYear] = useState<number>(parts.jy);
-  const [month, setMonth] = useState<number>(parts.jm);
-  const [day, setDay] = useState<number>(parts.jd);
-  const [hour, setHour] = useState<number>(parts.hour);
-  const [minute, setMinute] = useState<number>(parts.minute);
+  const initialParts = toJalaliParts(value || new Date());
+  const [year, setYear] = useState<number>(initialParts.jy);
+  const [month, setMonth] = useState<number>(initialParts.jm);
+  const [day, setDay] = useState<number>(initialParts.jd);
+  const [hour, setHour] = useState<number>(initialParts.hour);
+  const [minute, setMinute] = useState<number>(initialParts.minute);
 
   useEffect(() => {
     if (value) {
@@ -49,9 +49,15 @@ export default function ShamsiDateTimePicker({
   const effectiveDay = Math.min(day, daysInMonth);
 
   function emitChange(y: number, m: number, d: number, h: number, min: number) {
-    const validD = Math.min(d, getDaysInJalaliMonth(y, m));
-    const targetDate = fromJalaliParts(y, m, validD, includeTime ? h : 12, includeTime ? min : 0);
-    onChange(targetDate.toISOString());
+    try {
+      const validD = Math.min(d, getDaysInJalaliMonth(y, m));
+      const targetDate = fromJalaliParts(y, m, validD, includeTime ? h : 12, includeTime ? min : 0);
+      if (!isNaN(targetDate.getTime())) {
+        onChange(targetDate.toISOString());
+      }
+    } catch {
+      // Ignored
+    }
   }
 
   function handleSetNow() {
@@ -65,12 +71,18 @@ export default function ShamsiDateTimePicker({
     onChange(now.toISOString());
   }
 
-  // Generate Year options around current Jalali year
+  // Generate Year options around current Jalali year and selected year
   const currentJy = toJalaliParts(new Date()).jy;
-  const years = [];
-  for (let y = currentJy - 3; y <= currentJy + 3; y++) {
-    years.push(y);
+  const yearsSet = new Set<number>();
+  for (let y = currentJy - 5; y <= currentJy + 5; y++) {
+    yearsSet.add(y);
   }
+  if (year) {
+    yearsSet.add(year);
+  }
+  const years = Array.from(yearsSet).sort((a, b) => a - b);
+
+  const displayString = value ? (typeof value === 'string' ? value : value.toISOString()) : null;
 
   return (
     <div className={`space-y-1.5 text-xs ${className}`}>
@@ -89,7 +101,7 @@ export default function ShamsiDateTimePicker({
         </div>
       )}
 
-      {/* Date Pickers (Jalali: Year / Month / Day) */}
+      {/* Date Pickers (Jalali: Day / Month / Year) */}
       <div className="grid grid-cols-3 gap-1.5">
         {/* Day */}
         <div>
@@ -102,7 +114,7 @@ export default function ShamsiDateTimePicker({
             }}
             className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
           >
-            {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => (
+            {Array.from({ length: Math.max(1, daysInMonth) }, (_, i) => i + 1).map((d) => (
               <option key={d} value={d}>
                 {toPersianDigits(d)}
               </option>
@@ -190,11 +202,11 @@ export default function ShamsiDateTimePicker({
       )}
 
       {/* Live Shamsi Preview Badge */}
-      {value && (
+      {displayString && (
         <div className="text-[10px] text-slate-500 dark:text-slate-400 bg-amber-50/60 dark:bg-amber-950/30 px-2 py-1 rounded-md border border-amber-200/60 flex items-center justify-between">
           <span>📅 شمسی:</span>
           <strong className="text-amber-900 dark:text-amber-300">
-            {toJalaliDisplay(value, includeTime)}
+            {toJalaliDisplay(displayString, includeTime)}
           </strong>
         </div>
       )}
