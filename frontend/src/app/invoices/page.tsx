@@ -1263,128 +1263,166 @@ function safeIsoString(val?: any): string {
       {/* 2. RECEIPT SLIPS PRINT PREVIEW MODAL */}
       {/* ========================================================================= */}
       {showReceiptPrintModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full p-6 border border-slate-100 my-8">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-6 print:hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn print:p-0 print:bg-transparent print:static">
+          <div className="printable-modal-box bg-white rounded-2xl shadow-2xl max-w-xl sm:max-w-2xl w-full max-h-[90vh] flex flex-col border border-slate-200 overflow-hidden print:max-w-none print:w-full print:border-none print:shadow-none print:m-0 print:overflow-visible">
+            
+            {/* Sticky Header: ALWAYS visible regardless of scroll */}
+            <div className="p-3.5 sm:p-4 border-b border-slate-200 bg-white z-20 flex items-center justify-between shrink-0 print:hidden shadow-2xs">
               <div className="flex items-center gap-2">
-                <span className="text-2xl">🖨️</span>
+                <span className="text-xl">🖨️</span>
                 <div>
-                  <h2 className="font-black text-lg text-slate-900">پیش‌نمایش چاپ رسیدها</h2>
-                  <p className="text-xs text-slate-500">
-                    تعداد {toPersianDigits(selectedInvoicesList.length)} رسید اختصاصی با طراحی مناسب پرینتر حرارتی
+                  <h2 className="font-extrabold text-sm sm:text-base text-slate-900 flex items-center gap-2">
+                    <span>پیش‌نمایش چاپ رسیدها</span>
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                      {toPersianDigits(selectedInvoicesList.length)} رسید انتخاب‌شده
+                    </span>
+                  </h2>
+                  <p className="text-[11px] text-slate-500 mt-0.5 hidden sm:block">
+                    طراحی استاندارد فاکتور و رسید مشتری جهت چاپ مستقیم یا ذخیره فایل
                   </p>
                 </div>
               </div>
+              
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={triggerBrowserPrint}
-                  className="py-2 px-5 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5"
+                  className="py-2 px-3 sm:px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all"
                 >
-                  <span>🖨️</span> چاپ رسیدها (Print)
+                  <span>🖨️</span>
+                  <span>چاپ رسیدها</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowReceiptPrintModal(false)}
-                  className="py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
+                  className="py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all"
+                  title="بستن پنجره"
                 >
-                  بستن
+                  ✕ بستن
                 </button>
               </div>
             </div>
 
-            {/* Printable Receipts Container */}
-            <div className="space-y-8 print:space-y-0" dir="rtl">
+            {/* Scrollable Receipts Container (Compact on-screen preview, full-page print) */}
+            <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-4 bg-slate-100/70 print:bg-white print:p-0 print:space-y-0 print:overflow-visible" dir="rtl">
               {selectedInvoicesList.map((inv, idx) => (
                 <div
                   key={inv.id}
-                  className={`p-6 bg-white border-2 border-slate-300 rounded-2xl text-xs font-vazir relative print:border-black print:rounded-none print:p-8 ${
-                    idx < selectedInvoicesList.length - 1 ? 'break-after-page print:break-after-page mb-8 print:mb-0' : ''
+                  className={`max-w-md mx-auto p-4 sm:p-5 bg-white border border-slate-300 rounded-xl shadow-xs text-xs font-vazir relative print:max-w-none print:shadow-none print:border-black print:rounded-none print:p-4 print:m-0 ${
+                    idx < selectedInvoicesList.length - 1 ? 'break-after-page print:break-after-page mb-4 print:mb-0' : ''
                   }`}
                   style={{ pageBreakAfter: idx < selectedInvoicesList.length - 1 ? 'always' : 'auto' }}
                 >
-                  <div className="text-center border-b border-slate-200 pb-3 mb-3">
-                    <h3 className="text-xl font-black text-slate-900 print:text-black">{settings?.cafe_name || "کافه بردگیم"}</h3>
-                    <p className="text-[11px] text-slate-500">رسید الکترونیک مشتری / فاکتور تسویه حساب</p>
-                    <div className="flex justify-between items-center mt-2 text-[10px] text-slate-600 font-mono">
-                      <span>شماره فاکتور: <strong>{inv.invoice_number}</strong></span>
-                      <span>تاریخ و زمان: <strong>{formatDateTime(inv.created_at)}</strong></span>
-                      <span>میز: <strong>{inv.table ? `میز ${toPersianDigits(inv.table.table_number)}` : 'بیرون‌بر'}</strong></span>
+                  {/* Header */}
+                  <div className="text-center border-b-2 border-slate-800 print:border-black pb-2.5 mb-2.5">
+                    <h3 className="text-base sm:text-lg font-black text-slate-900 print:text-black">{settings?.cafe_name || 'کافه بردگیم'}</h3>
+                    <p className="text-[10px] text-slate-500 print:text-black">رسید الکترونیک مشتری / فاکتور تسویه حساب</p>
+                    <div className="grid grid-cols-3 gap-1 mt-2 text-[10px] text-slate-700 print:text-black font-mono pt-1.5 border-t border-dashed border-slate-300 print:border-black">
+                      <span className="text-right">فاکتور: <strong>{inv.invoice_number}</strong></span>
+                      <span className="text-center">میز: <strong>{inv.table ? `میز ${toPersianDigits(inv.table.table_number)}` : 'بیرون‌بر'}</strong></span>
+                      <span className="text-left font-sans">{toJalaliDisplay(inv.created_at, true)}</span>
                     </div>
                   </div>
 
-                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 mb-3 flex justify-between items-center text-[11px]">
+                  {/* Customer Meta */}
+                  <div className="bg-slate-50 print:bg-transparent p-2 rounded-lg border border-slate-200 print:border-black mb-2.5 flex justify-between items-center text-[10px] print:text-black">
                     <div>
-                      <span className="text-slate-500">طرف حساب: </span>
-                      <strong className="text-slate-900">{inv.customer ? inv.customer.name : 'مشتری مهمان'}</strong>
+                      <span className="text-slate-500 print:text-black">طرف حساب: </span>
+                      <strong className="text-slate-900 print:text-black">{inv.customer ? inv.customer.name : 'مشتری مهمان'}</strong>
+                      {inv.customer?.phone && (
+                        <span className="font-mono text-slate-500 mr-1.5">({toPersianDigits(inv.customer.phone)})</span>
+                      )}
                     </div>
-                    {inv.customer?.phone && (
-                      <div className="font-mono text-slate-600">{toPersianDigits(inv.customer.phone)}</div>
-                    )}
                     <div>
-                      <span className="text-slate-500">روش پرداخت: </span>
+                      <span className="text-slate-500 print:text-black">پرداخت: </span>
                       <strong>{inv.payment_method === 'card' ? 'کارت‌خوان' : inv.payment_method === 'cash' ? 'وجه نقد' : 'امتیاز'}</strong>
                     </div>
                   </div>
 
-                  <table className="w-full text-right text-[11px] mb-3 border-collapse">
+                  {/* Table of items */}
+                  <table className="w-full text-right text-[11px] mb-2.5 border-collapse">
                     <thead>
-                      <tr className="border-b border-slate-300 text-slate-600">
+                      <tr className="border-b border-slate-300 print:border-black text-slate-700 print:text-black font-bold">
                         <th className="py-1">شرح کالا / خدمات</th>
-                        <th className="py-1 text-center">تعداد / مدت</th>
-                        <th className="py-1 text-left">مبلغ (تومان)</th>
+                        <th className="py-1 text-center w-24">تعداد / مدت</th>
+                        <th className="py-1 text-left w-24">مبلغ (تومان)</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 print:divide-black">
                       {inv.items && inv.items.length > 0 ? (
                         inv.items.map((it) => (
                           <tr key={it.id}>
-                            <td className="py-1.5">{it.title}</td>
-                            <td className="py-1.5 text-center font-mono">
+                            <td className="py-1">{it.title}</td>
+                            <td className="py-1 text-center font-mono">
                               {it.item_type === 'game_service' && it.billable_minutes
                                 ? `${toPersianDigits(it.billable_minutes)} دقیقه`
                                 : toPersianDigits(it.quantity)}
                             </td>
-                            <td className="py-1.5 text-left font-mono">{formatPrice(it.total_price)}</td>
+                            <td className="py-1 text-left font-mono font-medium">{formatPrice(it.total_price)}</td>
                           </tr>
                         ))
                       ) : (
                         <tr>
-                          <td className="py-1.5">خدمات استفاده از بردگیم</td>
-                          <td className="py-1.5 text-center font-mono">—</td>
-                          <td className="py-1.5 text-left font-mono">{formatPrice(inv.game_service_fee)}</td>
+                          <td className="py-1">خدمات استفاده از بردگیم</td>
+                          <td className="py-1 text-center font-mono">—</td>
+                          <td className="py-1 text-left font-mono font-medium">{formatPrice(inv.game_service_fee)}</td>
                         </tr>
                       )}
                     </tbody>
                   </table>
 
-                  <div className="border-t-2 border-slate-300 pt-2 space-y-1 text-[11px]">
-                    <div className="flex justify-between text-slate-600">
+                  {/* Totals Summary */}
+                  <div className="border-t-2 border-slate-800 print:border-black pt-1.5 space-y-1 text-[11px]">
+                    <div className="flex justify-between text-slate-600 print:text-black">
                       <span>جمع خدمات بازی:</span>
                       <span className="font-mono">{formatPrice(inv.game_service_fee || 0)}</span>
                     </div>
-                    <div className="flex justify-between text-slate-600">
+                    <div className="flex justify-between text-slate-600 print:text-black">
                       <span>جمع سفارشات بوفه:</span>
                       <span className="font-mono">{formatPrice(inv.orders_fee || 0)}</span>
                     </div>
                     {inv.discount_amount > 0 && (
-                      <div className="flex justify-between text-emerald-800 font-bold">
+                      <div className="flex justify-between text-emerald-800 print:text-black font-bold">
                         <span>تخفیف اعمال‌شده:</span>
                         <span className="font-mono">- {formatPrice(inv.discount_amount)}</span>
                       </div>
                     )}
-                    <div className="flex justify-between items-center text-sm font-black text-slate-900 pt-1.5 border-t border-slate-200">
+                    <div className="flex justify-between items-center text-xs sm:text-sm font-black text-slate-900 print:text-black pt-1 border-t border-slate-200 print:border-black">
                       <span>مبلغ قابل پرداخت نهایی:</span>
-                      <span className="font-mono text-base">{formatPrice(inv.final_amount)}</span>
+                      <span className="font-mono text-sm sm:text-base font-black">{formatPrice(inv.final_amount)}</span>
                     </div>
                   </div>
 
-                  <div className="text-center text-[10px] text-slate-400 mt-4 border-t border-slate-100 pt-2">
-                    از همراهی و انتخاب شما سپاسگزاریم • سامانه مدیریت هوشمند کافه بردگیم
+                  <div className="text-center text-[10px] text-slate-400 print:text-black mt-3 border-t border-dashed border-slate-200 print:border-black pt-1.5">
+                    از همراهی و انتخاب شما سپاسگزاریم • {settings?.cafe_name || 'کافه بردگیم'}
                   </div>
                 </div>
               ))}
             </div>
+
+            {/* Sticky Bottom Actions Bar */}
+            <div className="p-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs print:hidden shrink-0">
+              <span className="text-[11px] text-slate-500 font-medium hidden sm:inline">
+                پیش‌نمایش بهینه جهت چاپ رول و کاغذ فاکتور
+              </span>
+              <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptPrintModal(false)}
+                  className="py-1.5 px-4 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-bold transition-all"
+                >
+                  بستن
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerBrowserPrint}
+                  className="py-1.5 px-5 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all"
+                >
+                  <span>🖨️</span> چاپ همه رسیدها
+                </button>
+              </div>
+            </div>
+
           </div>
         </div>
       )}
