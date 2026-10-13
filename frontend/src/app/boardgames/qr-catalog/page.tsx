@@ -9,11 +9,27 @@ import { toPersianDigits } from '@/lib/utils';
 export default function QrCatalogPage() {
   const [games, setGames] = useState<Boardgame[]>([]);
   const [loading, setLoading] = useState(true);
+  const [itemsPerPage, setItemsPerPage] = useState<number>(6); // Default 6 (2x3) fits A4 without splitting
+  const [cafeName, setCafeName] = useState<string>('کافه بردگیم');
+
+  useEffect(() => {
+    try {
+      const cached = localStorage.getItem('cafe_name');
+      if (cached) setCafeName(cached);
+    } catch (_) {}
+
+    api.settings.get().then((s: any) => {
+      if (s?.cafe_name) {
+        setCafeName(s.cafe_name);
+        try { localStorage.setItem('cafe_name', s.cafe_name); } catch (_) {}
+      }
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     async function load() {
       try {
-        const data = await api.boardgames.list();
+        const data = await api.boardgames.list({ limit: 1000 });
         if (data && data.length > 0 && data[0].qr_svg) {
           setGames(data);
         } else {
@@ -32,28 +48,74 @@ export default function QrCatalogPage() {
     load();
   }, []);
 
+  // Partition games into complete pages (Issue 2 Fix: exactly itemsPerPage per sheet, never cut in half)
+  const pages: Boardgame[][] = [];
+  for (let i = 0; i < games.length; i += itemsPerPage) {
+    pages.push(games.slice(i, i + itemsPerPage));
+  }
+
   return (
     <div className="space-y-6">
-      {/* Non-print action header */}
-      <div className="print:hidden flex items-center justify-between bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+      {/* Non-print action header & sticker sheet controls */}
+      <div className="print:hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
         <div>
           <h2 className="text-xl font-extrabold text-slate-800">کاتالوگ برچسب‌های QR بردگیم‌ها</h2>
           <p className="text-xs text-slate-500 mt-1">
-            این برگه به گونه‌ای طراحی شده که می‌توانید مستقیماً آن را پرینت گرفته و برچسب‌های QR را روی جعبه بازی‌ها بچسبانید.
+            برچسب‌ها به صورت برگه‌بندی استاندارد صفحه‌بندی شده‌اند تا هیچ کد QR در چاپ نصف نشود و روی هر برگه کامل چاپ شود.
           </p>
         </div>
-        <div className="flex gap-2">
+
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Sticker Density Selector */}
+          <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-xl border border-slate-200 text-xs">
+            <span className="text-[11px] text-slate-500 px-2 font-bold">تعداد در هر صفحه:</span>
+            <button
+              type="button"
+              onClick={() => setItemsPerPage(6)}
+              className={`px-2.5 py-1.5 rounded-lg font-bold transition-all ${
+                itemsPerPage === 6
+                  ? 'bg-amber-800 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              ۶ تایی (۲×۳ بزرگ)
+            </button>
+            <button
+              type="button"
+              onClick={() => setItemsPerPage(8)}
+              className={`px-2.5 py-1.5 rounded-lg font-bold transition-all ${
+                itemsPerPage === 8
+                  ? 'bg-amber-800 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              ۸ تایی (۲×۴ متوسط)
+            </button>
+            <button
+              type="button"
+              onClick={() => setItemsPerPage(9)}
+              className={`px-2.5 py-1.5 rounded-lg font-bold transition-all ${
+                itemsPerPage === 9
+                  ? 'bg-amber-800 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              ۹ تایی (۳×۳ فشرده)
+            </button>
+          </div>
+
           <Link
             href="/boardgames"
-            className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all"
+            className="py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all"
           >
             بازگشت به بازی‌ها
           </Link>
+
           <button
             onClick={() => window.print()}
-            className="py-2.5 px-5 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2"
+            className="py-2 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-1.5"
           >
-            <span>🖨️</span> چاپ برچسب‌ها
+            <span>🖨️</span> چاپ برچسب‌ها ({toPersianDigits(pages.length)} صفحه)
           </button>
         </div>
       </div>
@@ -61,40 +123,71 @@ export default function QrCatalogPage() {
       {loading ? (
         <div className="py-20 text-center text-slate-400 text-sm">در حال آماده‌سازی کاتالوگ و تولید کدهای QR...</div>
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 print:grid-cols-3 print:gap-3">
-          {games.map((g) => (
+        <div className="space-y-8 print:space-y-0">
+          {pages.map((pageGames, pageIdx) => (
             <div
-              key={g.id}
-              className="bg-white border-2 border-dashed border-slate-300 rounded-2xl p-4 flex flex-col items-center justify-between text-center relative break-inside-avoid print:border-black"
+              key={pageIdx}
+              className="qr-print-sheet bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs print:p-0 print:border-none print:shadow-none print:m-0"
+              style={{
+                pageBreakAfter: pageIdx < pages.length - 1 ? 'always' : 'auto',
+                breakAfter: pageIdx < pages.length - 1 ? 'page' : 'auto',
+                pageBreakInside: 'avoid',
+                breakInside: 'avoid',
+              }}
             >
-              <div className="w-full">
-                <div className="text-[10px] font-mono text-slate-400 font-bold uppercase tracking-wider mb-1">
-                  کافه بردگیم • Boardgame Cafe
-                </div>
-                <h3 className="font-black text-sm text-slate-900">{g.persian_name}</h3>
-                <div className="text-[10px] font-mono text-slate-500">{g.english_name || g.name}</div>
+              {/* Screen page indicator banner */}
+              <div className="print:hidden text-xs font-bold text-slate-500 pb-2 mb-3 border-b border-slate-100 flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <span>📄</span> برگه چاپی شماره {toPersianDigits(pageIdx + 1)} از {toPersianDigits(pages.length)}
+                </span>
+                <span className="font-mono text-amber-900 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full text-[11px]">
+                  {toPersianDigits(pageGames.length)} برچسب کامل در این برگه
+                </span>
               </div>
 
-              {/* QR Image */}
-              <div className="my-3 p-2 bg-white border border-slate-200 rounded-xl inline-block shadow-2xs">
-                {g.qr_svg ? (
-                  <img src={g.qr_svg} alt={g.qr_code_identifier} className="w-32 h-32 mx-auto" />
-                ) : (
-                  <div className="w-32 h-32 bg-slate-100 flex items-center justify-center text-xs font-mono">
-                    {g.qr_code_identifier}
+              {/* Grid of QR cards for this sheet */}
+              <div className={`grid gap-3 sm:gap-4 ${
+                itemsPerPage === 6 ? 'grid-cols-2 print:grid-cols-2 print:gap-4' :
+                itemsPerPage === 8 ? 'grid-cols-2 sm:grid-cols-4 print:grid-cols-2 print:gap-2' :
+                'grid-cols-3 print:grid-cols-3 print:gap-2'
+              }`}>
+                {pageGames.map((g) => (
+                  <div
+                    key={g.id}
+                    className="qr-card-item bg-white border-2 border-dashed border-slate-300 rounded-xl p-3 flex flex-col items-center justify-between text-center relative print:border-black print:rounded-lg print:p-2"
+                    style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+                  >
+                    <div className="w-full">
+                      <div className="text-[9px] font-mono text-slate-400 font-bold uppercase tracking-wider mb-0.5 print:text-black">
+                        {cafeName} • Boardgame Cafe
+                      </div>
+                      <h3 className="font-black text-xs sm:text-sm text-slate-900 print:text-black leading-tight line-clamp-1">{g.persian_name}</h3>
+                      <div className="text-[9px] font-mono text-slate-500 print:text-black truncate">{g.english_name || g.name}</div>
+                    </div>
+
+                    {/* QR Image */}
+                    <div className="my-2 p-1 bg-white border border-slate-200 rounded-lg inline-block print:border-black shadow-2xs">
+                      {g.qr_svg ? (
+                        <img src={g.qr_svg} alt={g.qr_code_identifier} className="w-24 h-24 sm:w-28 sm:h-28 mx-auto object-contain" />
+                      ) : (
+                        <div className="w-24 h-24 sm:w-28 sm:h-28 bg-slate-100 flex items-center justify-center text-xs font-mono">
+                          {g.qr_code_identifier}
+                        </div>
+                      )}
+                      <div className="text-[9px] font-mono font-bold text-slate-800 print:text-black mt-0.5">
+                        کد: {g.qr_code_identifier}
+                      </div>
+                    </div>
+
+                    {/* Info footer */}
+                    <div className="w-full text-[9px] space-y-0.5 border-t border-slate-100 print:border-black pt-1.5 text-slate-600 print:text-black">
+                      <div>👥 {toPersianDigits(g.min_players)} تا {toPersianDigits(g.max_players)} نفره • ⏱️ {toPersianDigits(g.estimated_play_time)} د</div>
+                      <div className="font-bold text-amber-900 print:text-black truncate">
+                        📍 {g.shelf_position?.label || 'قفسه عمومی'}
+                      </div>
+                    </div>
                   </div>
-                )}
-                <div className="text-[10px] font-mono font-bold text-slate-800 mt-1">
-                  کد: {g.qr_code_identifier}
-                </div>
-              </div>
-
-              {/* Info footer */}
-              <div className="w-full text-[10px] space-y-0.5 border-t border-slate-100 pt-2 text-slate-600">
-                <div>👥 {toPersianDigits(g.min_players)} تا {toPersianDigits(g.max_players)} نفره • ⏱️ {toPersianDigits(g.estimated_play_time)} دقیقه</div>
-                <div className="font-bold text-amber-900 truncate">
-                  📍 {g.shelf_position?.label || 'قفسه عمومی'}
-                </div>
+                ))}
               </div>
             </div>
           ))}
