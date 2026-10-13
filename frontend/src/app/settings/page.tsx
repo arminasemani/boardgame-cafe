@@ -18,6 +18,8 @@ export default function SettingsPage() {
   const [roundingMinutes, setRoundingMinutes] = useState<number>(30);
   const [maxBillableHours, setMaxBillableHours] = useState<number | "">("");
   const [savingSettings, setSavingSettings] = useState(false);
+  const [cafeName, setCafeName] = useState<string>('کافه بردگیم');
+  const [savingCafeName, setSavingCafeName] = useState(false);
 
   // Boardgame Team Share Rates
   const [cafeShareRate, setCafeShareRate] = useState<number>(0.15);
@@ -39,6 +41,12 @@ export default function SettingsPage() {
       ]);
       setLevels(lvlsData);
       if (settingsData) {
+        if (settingsData.cafe_name) {
+          setCafeName(settingsData.cafe_name);
+          try {
+            localStorage.setItem('cafe_name', settingsData.cafe_name);
+          } catch (_) {}
+        }
         setHourlyRate(settingsData.game_service_hourly_price_per_person || settingsData.hourly_rate_per_person || 80000);
         setRoundingMinutes(settingsData.billing_interval_minutes || settingsData.rounding_minutes || 30);
         if (settingsData.max_billable_hours_per_person) {
@@ -62,6 +70,29 @@ export default function SettingsPage() {
     }
   }
 
+  async function handleSaveCafeName(e: React.FormEvent) {
+    e.preventDefault();
+    if (!cafeName.trim()) {
+      showToast('لطفاً نام کافه را وارد کنید', 'error');
+      return;
+    }
+    setSavingCafeName(true);
+    try {
+      await api.settings.update({
+        cafe_name: cafeName.trim(),
+      });
+      try {
+        localStorage.setItem('cafe_name', cafeName.trim());
+        window.dispatchEvent(new Event('cafe_name_updated'));
+      } catch (_) {}
+      showToast('نام تجاری کافه با موفقیت ذخیره و در فاکتورها، هدر و تب مرورگر اعمال شد', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'خطا در ذخیره نام کافه', 'error');
+    } finally {
+      setSavingCafeName(false);
+    }
+  }
+
   async function handleSaveCafeSettings(e: React.FormEvent) {
     e.preventDefault();
     setSavingSettings(true);
@@ -73,6 +104,7 @@ export default function SettingsPage() {
         rounding_minutes: Number(roundingMinutes),
         boardgame_team_cafe_share_rate: Number(cafeShareRate),
         boardgame_team_game_share_rate: Number(gameShareRate),
+        cafe_name: cafeName.trim() || 'کافه بردگیم',
         max_billable_hours_per_person: maxBillableHours !== "" && Number(maxBillableHours) > 0 ? Number(maxBillableHours) : 0,
       });
       showToast('تنظیمات مالی و ضرایب سهم تیم بردگیم با موفقیت ذخیره شد', 'success');
@@ -133,6 +165,46 @@ export default function SettingsPage() {
           <span>💾</span>
           <span>پشتیبان‌گیری و بازیابی داده‌ها</span>
         </Link>
+      </div>
+
+      {/* Cafe Branding & Name Card */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <span className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-900 font-black text-lg flex items-center justify-center">
+              🏢
+            </span>
+            <div>
+              <h3 className="font-extrabold text-base text-slate-900">نام کافه و هویت تجاری (برندینگ)</h3>
+              <p className="text-xs text-slate-400">این نام در بالای فاکتورهای چاپی مشتریان، هدر سامانه، تایتل تب مرورگر و صفحه اصلی درج می‌شود</p>
+            </div>
+          </div>
+          <span className="text-xs font-bold px-3 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
+            نام فعلی: {cafeName}
+          </span>
+        </div>
+
+        <form onSubmit={handleSaveCafeName} className="flex flex-col sm:flex-row gap-3 items-end text-xs">
+          <div className="flex-1 w-full">
+            <label className="block font-bold text-slate-700 mb-1">نام کافه بردگیم / مجموعه بازی:</label>
+            <input
+              type="text"
+              required
+              value={cafeName}
+              onChange={(e) => setCafeName(e.target.value)}
+              placeholder="مثلاً: کافه بردگیم شش‌ضلعی"
+              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-sm text-slate-900 focus:bg-white"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={savingCafeName}
+            className="py-2.5 px-5 bg-amber-800 hover:bg-amber-900 text-white rounded-xl font-bold shadow-xs transition-all disabled:opacity-50 shrink-0 flex items-center justify-center gap-1.5"
+          >
+            <span>💾</span>
+            <span>{savingCafeName ? 'در حال ذخیره‌سازی...' : 'ذخیره نام کافه'}</span>
+          </button>
+        </form>
       </div>
 
       {/* Hourly Rate & Rounding Policy Card */}

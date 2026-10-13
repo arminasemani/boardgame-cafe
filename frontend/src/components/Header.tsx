@@ -14,6 +14,7 @@ export default function Header() {
   const [user, setUser] = useState<User | null>(null);
   const [shiftStatus, setShiftStatus] = useState<any>(null);
   const [loadingShift, setLoadingShift] = useState(false);
+  const [cafeName, setCafeName] = useState<string>('کافه بردگیم');
 
   useEffect(() => {
     const u = getStoredUser();
@@ -21,6 +22,41 @@ export default function Header() {
     if (u) {
       loadShiftStatus();
     }
+    // Load cafe name from cache and API
+    try {
+      const cached = localStorage.getItem('cafe_name');
+      if (cached) {
+        setCafeName(cached);
+        document.title = `${cached} | سامانه مدیریت کافه بردگیم`;
+      }
+    } catch (_) {}
+
+    api.settings.get().then((s: any) => {
+      if (s?.cafe_name) {
+        setCafeName(s.cafe_name);
+        document.title = `${s.cafe_name} | سامانه مدیریت کافه بردگیم`;
+        try {
+          localStorage.setItem('cafe_name', s.cafe_name);
+        } catch (_) {}
+      }
+    }).catch(() => {});
+
+    const onCafeNameUpdated = () => {
+      try {
+        const updated = localStorage.getItem('cafe_name');
+        if (updated) {
+          setCafeName(updated);
+          document.title = `${updated} | سامانه مدیریت کافه بردگیم`;
+        }
+      } catch (_) {}
+    };
+
+    window.addEventListener('cafe_name_updated', onCafeNameUpdated);
+    window.addEventListener('storage', onCafeNameUpdated);
+    return () => {
+      window.removeEventListener('cafe_name_updated', onCafeNameUpdated);
+      window.removeEventListener('storage', onCafeNameUpdated);
+    };
   }, []);
 
   async function loadShiftStatus() {
@@ -71,7 +107,7 @@ export default function Header() {
         </div>
         <div>
           <h1 className="font-extrabold text-base md:text-lg text-slate-800 dark:text-slate-100 leading-tight">
-            کافه بردگیم
+            {cafeName}
           </h1>
           <p className="text-xs text-slate-400 dark:text-slate-500 font-medium hidden sm:block">
             سامانه جامع مدیریت و هوشمندسازی کافه بازی

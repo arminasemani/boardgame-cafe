@@ -2,6 +2,7 @@ from typing import Optional
 from pydantic import BaseModel
 
 class SettingsOut(BaseModel):
+    cafe_name: str = "کافه بردگیم"
     game_service_hourly_price_per_person: float = 80000.0
     billing_interval_minutes: int = 30
     points_award_rate: float = 1.0
@@ -16,6 +17,7 @@ class SettingsOut(BaseModel):
         from_attributes = True
 
 class SettingsUpdate(BaseModel):
+    cafe_name: Optional[str] = None
     game_service_hourly_price_per_person: Optional[float] = None
     billing_interval_minutes: Optional[int] = None
     points_award_rate: Optional[float] = None

@@ -1304,7 +1304,7 @@ function safeIsoString(val?: any): string {
                   style={{ pageBreakAfter: idx < selectedInvoicesList.length - 1 ? 'always' : 'auto' }}
                 >
                   <div className="text-center border-b border-slate-200 pb-3 mb-3">
-                    <h3 className="font-black text-base text-slate-900">کافه بردگیم</h3>
+                    <h3 className="text-xl font-black text-slate-900 print:text-black">{settings?.cafe_name || "کافه بردگیم"}</h3>
                     <p className="text-[11px] text-slate-500">رسید الکترونیک مشتری / فاکتور تسویه حساب</p>
                     <div className="flex justify-between items-center mt-2 text-[10px] text-slate-600 font-mono">
                       <span>شماره فاکتور: <strong>{inv.invoice_number}</strong></span>
