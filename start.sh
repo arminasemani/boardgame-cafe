@@ -73,7 +73,7 @@ detect_docker() {
 sync_configs() {
     # If compose.yaml exists with obsolete version or duplicates, ensure docker-compose.yml is standard
     if [ -f "docker-compose.yml" ]; then
-        cp -f docker-compose.yml compose.yaml 2>/dev/null || true
+        rm -f compose.yaml 2>/dev/null || true
     fi
 
     # Create .env from template if missing
@@ -111,7 +111,7 @@ show_status() {
 seed_database() {
     print_banner
     log_info "در حال اجرای اسکریپت تزریق و پاک‌سازی داده‌ها (seed.py)..."
-    $DOCKER_COMPOSE exec -T backend python seed.py
+    $DOCKER_COMPOSE exec -T backend python seed.py --force-reset
     log_success "داده‌های ۹۸ بردگیم، ۱۲۳ آیتم منو و قفسه‌ها با موفقیت تزریق شدند."
     exit 0
 }
@@ -183,15 +183,39 @@ start_services() {
         log_success "رابط کاربری Next.js با موفقیت آماده استفاده شد."
     fi
 
+    # Check Cloudflare Tunnel URL
+    local TUNNEL_URL=""
+    local T_COUNT=0
+    echo -ne "⏳ در حال دریافت آدرس اینترنتی امن تونل Cloudflare: "
+    while [ $T_COUNT -lt 10 ]; do
+        TUNNEL_URL=$($DOCKER_COMPOSE logs tunnel 2>&1 | grep -o 'https://[-a-zA-Z0-9@:%._\+~#=]*\.trycloudflare\.com' | tail -n 1 || true)
+        if [ -n "$TUNNEL_URL" ]; then
+            break
+        fi
+        echo -ne "."
+        sleep 2
+        T_COUNT=$((T_COUNT + 1))
+    done
+    echo ""
+
+    if [ -n "$TUNNEL_URL" ]; then
+        log_success "آدرس تونل امن اینترنتی با موفقیت آماده شد: $TUNNEL_URL"
+    fi
+
     # Display final summary card
     echo ""
     echo -e "${GREEN}======================================================================${NC}"
     echo -e "${GREEN}🎉 سامانه مدیریت کافه بردگیم با موفقیت راه‌اندازی شد!${NC}"
     echo -e "${GREEN}======================================================================${NC}"
     echo ""
-    echo -e "  🌐 ${BOLD}رابط کاربری سامانه (Frontend):${NC}  http://localhost:3000"
-    echo -e "  ⚙️  ${BOLD}وب‌سرویس و API بک‌اند (Backend):${NC} http://localhost:8000"
-    echo -e "  📚 ${BOLD}مستندات تعاملی Swagger:${NC}         http://localhost:8000/docs"
+    echo -e "  🌐 ${BOLD}رابط کاربری داخل شبکه کافه (Local):${NC}    http://localhost:3000"
+    if [ -n "$TUNNEL_URL" ]; then
+        echo -e "  🌍 ${BOLD}دسترسی اینترنتی از راه دور (Cloudflare):${NC} ${CYAN}${BOLD}${TUNNEL_URL}${NC}"
+    else
+        echo -e "  🌍 ${BOLD}دسترسی اینترنتی از راه دور (Cloudflare):${NC} اجرای دستور ${BOLD}./start.sh --tunnel${NC}"
+    fi
+    echo -e "  ⚙️  ${BOLD}وب‌سرویس و API بک‌اند (Backend):${NC}         http://localhost:8000"
+    echo -e "  📚 ${BOLD}مستندات تعاملی Swagger:${NC}                 http://localhost:8000/docs"
     echo ""
     echo -e "${BOLD}🔑 مشخصات ورود اولیه مدیر سیستم (Admin):${NC}"
     echo -e "   • نام کاربری: ${CYAN}${BOLD}admin${NC}"
@@ -199,7 +223,7 @@ start_services() {
     echo ""
     echo -e "${YELLOW}💡 دستورات پرکاربرد:${NC}"
     echo -e "   • مشاهده لاگ‌های زنده:      ${BOLD}./start.sh --logs${NC}  یا  ${BOLD}docker compose logs -f${NC}"
-    echo -e "   • تزریق مجدد داده‌های منو/بازی: ${BOLD}./start.sh --seed${NC}  یا  ${BOLD}docker compose exec backend python seed.py${NC}"
+    echo -e "   • ریست و راه‌اندازی مجدد دیتابیس: ${BOLD}./start.sh --seed${NC}  یا  ${BOLD}docker compose exec backend python seed.py --force-reset${NC}"
     echo -e "   • بیلد و ریست کامل دیتابیس: ${BOLD}./start.sh --build${NC} یا  ${BOLD}./start.sh --reset${NC}"
     echo -e "   • توقف کامل سامانه:         ${BOLD}./start.sh --stop${NC}  یا  ${BOLD}docker compose down${NC}"
     echo ""
@@ -208,6 +232,23 @@ start_services() {
 
 # Command dispatching
 case "$1" in
+    --tunnel|-t|tunnel)
+        detect_docker
+        log_info "در حال دریافت آدرس تونل اینترنتی Cloudflare..."
+        T_URL=$($DOCKER_COMPOSE logs tunnel 2>&1 | grep -o 'https://[-a-zA-Z0-9@:%._\+~#=]*\.trycloudflare\.com' | tail -n 1 || true)
+        if [ -n "$T_URL" ]; then
+            echo ""
+            log_success "آدرس اینترنتی فعال سامانه:"
+            echo -e "🔗 ${CYAN}${BOLD}$T_URL${NC}"
+            echo ""
+        else
+            log_warning "آدرس تونل هنوز در دسترس نیست یا کانتینر در حال راه‌اندازی است."
+            $DOCKER_COMPOSE logs --tail 15 tunnel
+        fi
+        ;;
+    --local|local)
+        exec "$PROJECT_DIR/run-local.sh"
+        ;;
     --stop|-s|stop)
         detect_docker
         stop_services
@@ -237,7 +278,9 @@ case "$1" in
         echo "  ./start.sh           راه‌اندازی خودکار تمامی سرویس‌ها با داکر"
         echo "  ./start.sh --build   بیلد مجدد بدون کش و ریست کامل اطلاعات دیتابیس"
         echo "  ./start.sh --reset   پاک‌سازی کامل دیتابیس و راه‌اندازی تازه سامانه"
-        echo "  ./start.sh --seed    تزریق مجدد اطلاعات ۹۸ بردگیم و منوی کافه"
+        echo "  ./start.sh --seed    راه‌اندازی مجدد و تنظیم کاربر مدیر
+  ./start.sh --tunnel  نمایش آدرس امن اینترنتی Cloudflare Tunnel برای دسترسی از راه دور
+  ./start.sh --local   راه‌اندازی مستقیم روی سیستم بدون نیاز به داکر"
         echo "  ./start.sh --logs    مشاهده لحظه‌ای و زنده لاگ‌های سیستم"
         echo "  ./start.sh --status  نمایش وضعیت سلامت و وضعیت کانتینرها"
         echo "  ./start.sh --restart راه‌اندازی مجدد کانتینرها"

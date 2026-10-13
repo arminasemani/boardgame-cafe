@@ -127,7 +127,6 @@ export function toJalaliParts(date?: Date | string | null): {
         const [jy, jm, jd] = gregorianToJalali(now.getFullYear(), now.getMonth() + 1, now.getDate());
         return { jy, jm, jd, hour: now.getHours(), minute: now.getMinutes(), second: now.getSeconds() };
       }
-      // Check if already Jalali string YYYY/MM/DD or YYYY-MM-DD
       const m = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
       if (m && Number(m[1]) > 1300 && Number(m[1]) < 1500) {
         return {
@@ -201,9 +200,9 @@ export function toJalaliDisplay(isoString?: string | null, includeTime: boolean 
     const monthName = JALALI_MONTH_NAMES[parts.jm - 1] || '';
     const pad = (n: number) => String(n).padStart(2, '0');
     if (!includeTime) {
-      return `${parts.jd} ${monthName} ${parts.jy}`;
+      return parts.jd + ' ' + monthName + ' ' + parts.jy;
     }
-    return `${parts.jd} ${monthName} ${parts.jy} - ${pad(parts.hour)}:${pad(parts.minute)}`;
+    return parts.jd + ' ' + monthName + ' ' + parts.jy + ' - ' + pad(parts.hour) + ':' + pad(parts.minute);
   } catch {
     return String(isoString || '');
   }
@@ -214,7 +213,7 @@ export function toJalaliDateString(isoString?: string | null): string {
   try {
     const parts = toJalaliParts(isoString);
     const pad = (n: number) => String(n).padStart(2, '0');
-    return `${parts.jy}/${pad(parts.jm)}/${pad(parts.jd)}`;
+    return parts.jy + '/' + pad(parts.jm) + '/' + pad(parts.jd);
   } catch {
     return String(isoString || '');
   }
