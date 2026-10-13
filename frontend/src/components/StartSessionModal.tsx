@@ -320,7 +320,7 @@ export default function StartSessionModal({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setPlayers((p) => Math.min(12, p + 1))}
+                  onClick={() => setPlayers((p) => Math.min(99, p + 1))}
                   className="w-10 h-10 rounded-lg bg-white border border-slate-300 font-bold text-lg text-slate-700 hover:bg-slate-100"
                 >
                   +
