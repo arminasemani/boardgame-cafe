@@ -28,64 +28,91 @@ export default function ShamsiDateTimePicker({
   className = '',
 }: ShamsiDateTimePickerProps) {
   const initialParts = toJalaliParts(value || new Date());
-  const [year, setYear] = useState<number>(initialParts.jy);
-  const [month, setMonth] = useState<number>(initialParts.jm);
-  const [day, setDay] = useState<number>(initialParts.jd);
-  const [hour, setHour] = useState<number>(initialParts.hour);
-  const [minute, setMinute] = useState<number>(initialParts.minute);
+  const [year, setYear] = useState<number>(initialParts?.jy || 1405);
+  const [month, setMonth] = useState<number>(initialParts?.jm || 1);
+  const [day, setDay] = useState<number>(initialParts?.jd || 1);
+  const [hour, setHour] = useState<number>(initialParts?.hour ?? 12);
+  const [minute, setMinute] = useState<number>(initialParts?.minute ?? 0);
 
   useEffect(() => {
     if (value) {
-      const p = toJalaliParts(value);
+      try {
+        const p = toJalaliParts(value);
+        if (p && !isNaN(p.jy)) {
+          setYear(p.jy);
+          setMonth(p.jm);
+          setDay(p.jd);
+          setHour(p.hour ?? 12);
+          setMinute(p.minute ?? 0);
+        }
+      } catch (err) {
+        console.error('Error parsing value in ShamsiDateTimePicker:', err);
+      }
+    }
+  }, [value]);
+
+  const safeYear = Number(year) || 1405;
+  const safeMonth = Math.max(1, Math.min(12, Number(month) || 1));
+  const daysInMonth = Math.max(1, Math.min(31, getDaysInJalaliMonth(safeYear, safeMonth) || 30));
+  const effectiveDay = Math.max(1, Math.min(daysInMonth, Number(day) || 1));
+
+  function emitChange(y: number, m: number, d: number, h: number, min: number) {
+    try {
+      const sY = Number(y) || 1405;
+      const sM = Math.max(1, Math.min(12, Number(m) || 1));
+      const maxD = Math.max(1, Math.min(31, getDaysInJalaliMonth(sY, sM) || 30));
+      const sD = Math.max(1, Math.min(maxD, Number(d) || 1));
+      const sH = Math.max(0, Math.min(23, Number(h) || 0));
+      const sMin = Math.max(0, Math.min(59, Number(min) || 0));
+      const targetDate = fromJalaliParts(sY, sM, sD, includeTime ? sH : 12, includeTime ? sMin : 0);
+      if (targetDate && !isNaN(targetDate.getTime())) {
+        onChange(targetDate.toISOString());
+      }
+    } catch (err) {
+      console.error('Error emitting Shamsi datetime change:', err);
+    }
+  }
+
+  function handleSetNow() {
+    try {
+      const now = new Date();
+      const p = toJalaliParts(now);
       setYear(p.jy);
       setMonth(p.jm);
       setDay(p.jd);
       setHour(p.hour);
       setMinute(p.minute);
+      onChange(now.toISOString());
+    } catch (err) {
+      console.error('Error setting now in ShamsiDateTimePicker:', err);
     }
-  }, [value]);
-
-  const daysInMonth = getDaysInJalaliMonth(year, month);
-  const effectiveDay = Math.min(day, daysInMonth);
-
-  function emitChange(y: number, m: number, d: number, h: number, min: number) {
-    try {
-      const validD = Math.min(d, getDaysInJalaliMonth(y, m));
-      const targetDate = fromJalaliParts(y, m, validD, includeTime ? h : 12, includeTime ? min : 0);
-      if (!isNaN(targetDate.getTime())) {
-        onChange(targetDate.toISOString());
-      }
-    } catch {
-      // Ignored
-    }
-  }
-
-  function handleSetNow() {
-    const now = new Date();
-    const p = toJalaliParts(now);
-    setYear(p.jy);
-    setMonth(p.jm);
-    setDay(p.jd);
-    setHour(p.hour);
-    setMinute(p.minute);
-    onChange(now.toISOString());
   }
 
   // Generate Year options around current Jalali year and selected year
-  const currentJy = toJalaliParts(new Date()).jy;
+  let currentJy = 1405;
+  try {
+    currentJy = toJalaliParts(new Date()).jy;
+  } catch {}
   const yearsSet = new Set<number>();
   for (let y = currentJy - 5; y <= currentJy + 5; y++) {
     yearsSet.add(y);
   }
-  if (year) {
-    yearsSet.add(year);
+  if (safeYear) {
+    yearsSet.add(safeYear);
   }
   const years = Array.from(yearsSet).sort((a, b) => a - b);
 
-  const displayString = value ? (typeof value === 'string' ? value : value.toISOString()) : null;
+  let displayString: string | null = null;
+  if (value) {
+    if (typeof value === 'string' && value.trim()) {
+      displayString = value;
+    } else if (value instanceof Date && !isNaN(value.getTime())) {
+      displayString = value.toISOString();
+    }
+  }
 
   return (
-    <div className={`space-y-1.5 text-xs ${className}`}>
+    <div className={"space-y-1.5 text-xs " + className}>
       {label && (
         <div className="flex items-center justify-between">
           <label className="block font-bold text-slate-700 dark:text-slate-300">
@@ -110,7 +137,7 @@ export default function ShamsiDateTimePicker({
             onChange={(e) => {
               const newD = Number(e.target.value);
               setDay(newD);
-              emitChange(year, month, newD, hour, minute);
+              emitChange(safeYear, safeMonth, newD, hour, minute);
             }}
             className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
           >
@@ -125,11 +152,11 @@ export default function ShamsiDateTimePicker({
         {/* Month */}
         <div>
           <select
-            value={month}
+            value={safeMonth}
             onChange={(e) => {
               const newM = Number(e.target.value);
               setMonth(newM);
-              emitChange(year, newM, day, hour, minute);
+              emitChange(safeYear, newM, effectiveDay, hour, minute);
             }}
             className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
           >
@@ -144,11 +171,11 @@ export default function ShamsiDateTimePicker({
         {/* Year */}
         <div>
           <select
-            value={year}
+            value={safeYear}
             onChange={(e) => {
               const newY = Number(e.target.value);
               setYear(newY);
-              emitChange(newY, month, day, hour, minute);
+              emitChange(newY, safeMonth, effectiveDay, hour, minute);
             }}
             className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center font-mono"
           >
@@ -171,7 +198,7 @@ export default function ShamsiDateTimePicker({
               onChange={(e) => {
                 const newH = Number(e.target.value);
                 setHour(newH);
-                emitChange(year, month, day, newH, minute);
+                emitChange(safeYear, safeMonth, effectiveDay, newH, minute);
               }}
               className="flex-1 px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
             >
@@ -187,7 +214,7 @@ export default function ShamsiDateTimePicker({
               onChange={(e) => {
                 const newMin = Number(e.target.value);
                 setMinute(newMin);
-                emitChange(year, month, day, hour, newMin);
+                emitChange(safeYear, safeMonth, effectiveDay, hour, newMin);
               }}
               className="flex-1 px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
             >

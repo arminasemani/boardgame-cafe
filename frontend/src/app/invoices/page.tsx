@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { Invoice, CafeTable, Boardgame, Product } from '@/types';
-import { toPersianDigits, formatPrice, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString } from '@/lib/utils';
+import { toPersianDigits, formatPrice, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 
@@ -243,47 +243,74 @@ export default function InvoicesPage() {
     }
   }
 
-  async function openEditModal(inv: Invoice) {
-    setEditInvoice(inv);
-    setEditDiscount(inv.discount_amount || 0);
-    setEditNotes(inv.notes || '');
-    setEditPaymentMethod(inv.payment_method || 'card');
-    setEditCreatedAt(inv.created_at ? new Date(inv.created_at).toISOString() : new Date().toISOString());
-
-    let detailedInv: Invoice = inv;
-    try {
-      detailedInv = await api.invoices.get(inv.id);
-    } catch {
-      // fallback to inv
+  
+function safeIsoString(val?: any): string {
+  if (!val) return new Date().toISOString();
+  try {
+    if (val instanceof Date) {
+      return isNaN(val.getTime()) ? new Date().toISOString() : val.toISOString();
     }
+    let s = String(val).trim();
+    if (!s) return new Date().toISOString();
+    if (s.includes(' ') && !s.includes('T')) {
+      s = s.replace(' ', 'T');
+    }
+    if (!s.endsWith('Z') && !/[+-]\d{2}:?\d{2}$/.test(s)) {
+      s += 'Z';
+    }
+    const d = new Date(s);
+    if (!isNaN(d.getTime())) return d.toISOString();
+    const d2 = new Date(String(val));
+    if (!isNaN(d2.getTime())) return d2.toISOString();
+  } catch {}
+  return new Date().toISOString();
+}
 
-    const items = detailedInv.items || [];
-    const prodItems = items.filter((it) => it.item_type === 'product');
-    const gsItems = items.filter((it) => it.item_type === 'game_service');
+  async function openEditModal(inv: Invoice) {
+    try {
+      setEditInvoice(inv);
+      setEditDiscount(inv.discount_amount || 0);
+      setEditNotes(inv.notes || '');
+      setEditPaymentMethod(inv.payment_method || 'card');
+      setEditCreatedAt(safeIsoString(inv.created_at));
 
-    setEditCafeItems(
-      prodItems.map((it) => ({
-        id: it.id,
-        product_id: it.product_id || undefined,
-        title: it.title,
-        quantity: it.quantity || 1,
-        unit_price: it.unit_price || 0,
-        total_price: it.total_price || ((it.quantity || 1) * (it.unit_price || 0)),
-      }))
-    );
+      let detailedInv: Invoice = inv;
+      try {
+        detailedInv = await api.invoices.get(inv.id);
+      } catch {
+        // fallback to inv
+      }
 
-    const pCount = gsItems.length > 0 ? gsItems.length : ((detailedInv.session as any)?.number_of_players || (detailedInv.is_non_boardgame ? 0 : 1));
-    setEditPlayerNumbers(pCount);
+      const items = detailedInv.items || [];
+      const prodItems = items.filter((it) => it.item_type === 'product');
+      const gsItems = items.filter((it) => it.item_type === 'game_service');
 
-    const firstGs = gsItems[0];
-    const dur = firstGs?.actual_minutes || firstGs?.billable_minutes || (detailedInv.session as any)?.duration_minutes || 60;
-    setEditGameDuration(dur);
+      setEditCafeItems(
+        prodItems.map((it) => ({
+          id: it.id,
+          product_id: it.product_id || undefined,
+          title: it.title || '',
+          quantity: it.quantity || 1,
+          unit_price: it.unit_price || 0,
+          total_price: it.total_price || ((it.quantity || 1) * (it.unit_price || 0)),
+        }))
+      );
 
-    const rate = firstGs?.unit_price || settings?.game_service_hourly_price_per_person || 80000;
-    setEditHourlyRate(rate);
+      const pCount = gsItems.length > 0 ? gsItems.length : ((detailedInv.session as any)?.number_of_players || (detailedInv.is_non_boardgame ? 0 : 1));
+      setEditPlayerNumbers(pCount || 0);
 
-    setNewCafeProductId('');
-    setNewCafeQuantity(1);
+      const firstGs = gsItems[0];
+      const dur = firstGs?.actual_minutes || firstGs?.billable_minutes || (detailedInv.session as any)?.duration_minutes || 60;
+      setEditGameDuration(dur || 60);
+
+      const rate = firstGs?.unit_price || settings?.game_service_hourly_price_per_person || 80000;
+      setEditHourlyRate(rate || 80000);
+
+      setNewCafeProductId('');
+      setNewCafeQuantity(1);
+    } catch (err: any) {
+      console.error('Error opening edit modal:', err);
+    }
   }
 
   function handleAddCafeItemToEdit() {
@@ -342,7 +369,7 @@ export default function InvoicesPage() {
         discount_amount: Number(editDiscount),
         notes: editNotes.trim() || undefined,
         payment_method: editPaymentMethod,
-        created_at: editCreatedAt ? new Date(editCreatedAt).toISOString() : undefined,
+        created_at: editCreatedAt ? safeIsoString(editCreatedAt) : undefined,
         cafe_items: editCafeItems.map((it) => ({
           product_id: it.product_id,
           title: it.title,
@@ -1479,9 +1506,9 @@ export default function InvoicesPage() {
         const calcBillableMins = editGameDuration > 0 ? Math.ceil(editGameDuration / calcInterval) * calcInterval : 0;
         const calcBillableHours = calcBillableMins / 60;
         const calcGameServiceFee = editPlayerNumbers > 0 ? editPlayerNumbers * Math.round(calcBillableHours * editHourlyRate) : 0;
-        const calcOrdersFee = editCafeItems.reduce((acc, it) => acc + (it.total_price || (it.quantity * it.unit_price) || 0), 0);
+        const calcOrdersFee = (editCafeItems || []).reduce((acc, it) => acc + (it.total_price || ((it.quantity || 1) * (it.unit_price || 0)) || 0), 0);
         const calcSubtotal = calcGameServiceFee + calcOrdersFee;
-        const calcFinalAmount = Math.max(0, calcSubtotal - editDiscount);
+        const calcFinalAmount = Math.max(0, calcSubtotal - (editDiscount || 0));
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
@@ -1677,8 +1704,8 @@ export default function InvoicesPage() {
                       className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
                     >
                       <option value="">بدون آیتم (انتخاب کنید)</option>
-                      {productsList
-                        .filter((p) => p.is_available)
+                      {(productsList || [])
+                        .filter((p) => p && p.is_available)
                         .map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.persian_name} — {formatPrice(p.price)}
@@ -2077,6 +2104,230 @@ export default function InvoicesPage() {
         </div>
       )}
 
+    </div>
+  );
+}
+
+
+
+function ShamsiDateTimePicker({
+  value,
+  onChange,
+  label,
+  required = false,
+  includeTime = true,
+  className = '',
+}: {
+  value?: string | Date | null;
+  onChange: (isoString: string) => void;
+  label?: string;
+  required?: boolean;
+  includeTime?: boolean;
+  className?: string;
+}) {
+  const initialParts = toJalaliParts(value || new Date());
+  const [year, setYear] = useState<number>(initialParts?.jy || 1405);
+  const [month, setMonth] = useState<number>(initialParts?.jm || 1);
+  const [day, setDay] = useState<number>(initialParts?.jd || 1);
+  const [hour, setHour] = useState<number>(initialParts?.hour ?? 12);
+  const [minute, setMinute] = useState<number>(initialParts?.minute ?? 0);
+
+  useEffect(() => {
+    if (value) {
+      try {
+        const p = toJalaliParts(value);
+        if (p && !isNaN(p.jy)) {
+          setYear(p.jy);
+          setMonth(p.jm);
+          setDay(p.jd);
+          setHour(p.hour ?? 12);
+          setMinute(p.minute ?? 0);
+        }
+      } catch (err) {
+        console.error('Error parsing value in ShamsiDateTimePicker:', err);
+      }
+    }
+  }, [value]);
+
+  const safeYear = Number(year) || 1405;
+  const safeMonth = Math.max(1, Math.min(12, Number(month) || 1));
+  const daysInMonth = Math.max(1, Math.min(31, getDaysInJalaliMonth(safeYear, safeMonth) || 30));
+  const effectiveDay = Math.max(1, Math.min(daysInMonth, Number(day) || 1));
+
+  function emitChange(y: number, m: number, d: number, h: number, min: number) {
+    try {
+      const sY = Number(y) || 1405;
+      const sM = Math.max(1, Math.min(12, Number(m) || 1));
+      const maxD = Math.max(1, Math.min(31, getDaysInJalaliMonth(sY, sM) || 30));
+      const sD = Math.max(1, Math.min(maxD, Number(d) || 1));
+      const sH = Math.max(0, Math.min(23, Number(h) || 0));
+      const sMin = Math.max(0, Math.min(59, Number(min) || 0));
+      const targetDate = fromJalaliParts(sY, sM, sD, includeTime ? sH : 12, includeTime ? sMin : 0);
+      if (targetDate && !isNaN(targetDate.getTime())) {
+        onChange(targetDate.toISOString());
+      }
+    } catch (err) {
+      console.error('Error emitting Shamsi datetime change:', err);
+    }
+  }
+
+  function handleSetNow() {
+    try {
+      const now = new Date();
+      const p = toJalaliParts(now);
+      setYear(p.jy);
+      setMonth(p.jm);
+      setDay(p.jd);
+      setHour(p.hour);
+      setMinute(p.minute);
+      onChange(now.toISOString());
+    } catch (err) {
+      console.error('Error setting now in ShamsiDateTimePicker:', err);
+    }
+  }
+
+  let currentJy = 1405;
+  try {
+    currentJy = toJalaliParts(new Date()).jy;
+  } catch {}
+  const yearsSet = new Set<number>();
+  for (let y = currentJy - 5; y <= currentJy + 5; y++) {
+    yearsSet.add(y);
+  }
+  if (safeYear) {
+    yearsSet.add(safeYear);
+  }
+  const years = Array.from(yearsSet).sort((a, b) => a - b);
+
+  let displayString: string | null = null;
+  if (value) {
+    if (typeof value === 'string' && value.trim()) {
+      displayString = value;
+    } else if (value instanceof Date && !isNaN(value.getTime())) {
+      displayString = value.toISOString();
+    }
+  }
+
+  return (
+    <div className={'space-y-1.5 text-xs ' + className}>
+      {label && (
+        <div className="flex items-center justify-between">
+          <label className="block font-bold text-slate-700 dark:text-slate-300">
+            {label} {required && <span className="text-rose-500">*</span>}
+          </label>
+          <button
+            type="button"
+            onClick={handleSetNow}
+            className="text-[10px] text-amber-700 hover:text-amber-800 dark:text-amber-400 font-bold hover:underline flex items-center gap-0.5"
+          >
+            <span>⏱️</span> اکنون
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-3 gap-1.5">
+        <div>
+          <select
+            value={effectiveDay}
+            onChange={(e) => {
+              const newD = Number(e.target.value);
+              setDay(newD);
+              emitChange(safeYear, safeMonth, newD, hour, minute);
+            }}
+            className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
+          >
+            {Array.from({ length: Math.max(1, daysInMonth) }, (_, i) => i + 1).map((d) => (
+              <option key={d} value={d}>
+                {toPersianDigits(d)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <select
+            value={safeMonth}
+            onChange={(e) => {
+              const newM = Number(e.target.value);
+              setMonth(newM);
+              emitChange(safeYear, newM, effectiveDay, hour, minute);
+            }}
+            className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
+          >
+            {JALALI_MONTH_NAMES.map((mName, idx) => (
+              <option key={idx + 1} value={idx + 1}>
+                {mName}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <select
+            value={safeYear}
+            onChange={(e) => {
+              const newY = Number(e.target.value);
+              setYear(newY);
+              emitChange(newY, safeMonth, effectiveDay, hour, minute);
+            }}
+            className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center font-mono"
+          >
+            {years.map((y) => (
+              <option key={y} value={y}>
+                {toPersianDigits(y)}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {includeTime && (
+        <div className="flex items-center gap-1.5 pt-0.5">
+          <span className="text-[11px] text-slate-500 font-medium">ساعت:</span>
+          <div className="flex items-center gap-1 font-mono text-center flex-1" dir="ltr">
+            <select
+              value={hour}
+              onChange={(e) => {
+                const newH = Number(e.target.value);
+                setHour(newH);
+                emitChange(safeYear, safeMonth, effectiveDay, newH, minute);
+              }}
+              className="flex-1 px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
+            >
+              {Array.from({ length: 24 }, (_, i) => i).map((h) => (
+                <option key={h} value={h}>
+                  {String(h).padStart(2, '0')}
+                </option>
+              ))}
+            </select>
+            <span className="text-slate-400 font-bold">:</span>
+            <select
+              value={minute}
+              onChange={(e) => {
+                const newMin = Number(e.target.value);
+                setMinute(newMin);
+                emitChange(safeYear, safeMonth, effectiveDay, hour, newMin);
+              }}
+              className="flex-1 px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
+            >
+              {Array.from({ length: 60 }, (_, i) => i).map((m) => (
+                <option key={m} value={m}>
+                  {String(m).padStart(2, '0')}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
+      {displayString && (
+        <div className="text-[10px] text-slate-500 dark:text-slate-400 bg-amber-50/60 dark:bg-amber-950/30 px-2 py-1 rounded-md border border-amber-200/60 flex items-center justify-between">
+          <span>📅 شمسی:</span>
+          <strong className="text-amber-900 dark:text-amber-300">
+            {toJalaliDisplay(displayString, includeTime)}
+          </strong>
+        </div>
+      )}
     </div>
   );
 }
