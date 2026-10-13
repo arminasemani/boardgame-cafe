@@ -467,6 +467,31 @@ export const api = {
       const qs = q.toString();
       return request<any[]>(`/audit${qs ? `?${qs}` : ''}`);
     },
+    exportCsv: async (params?: any, filename?: string) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const token = getToken();
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const url = `${BASE_URL}/audit/export${q.toString() ? `?${q.toString()}` : ''}`;
+      const res = await fetch(url, { headers });
+      if (!res.ok) throw new Error('خطا در دانلود لاگ‌ها');
+      const blob = await res.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = downloadUrl;
+      a.download = filename || `audit_logs_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+    },
+    clear: (days?: number) =>
+      request<any>(`/audit/clear${days !== undefined ? `?days=${days}` : ''}`, { method: 'DELETE' }),
   },
 
   backup: {

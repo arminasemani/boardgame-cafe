@@ -1,3 +1,4 @@
+from app.core import format_datetime_shamsi
 from typing import List, Optional, Any
 from datetime import datetime, date, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -892,7 +893,7 @@ def print_invoice_html(
         </div>
         """
 
-    created_at_str = invoice.created_at.strftime("%Y/%m/%d %H:%M") if invoice.created_at else ""
+    created_at_str = format_datetime_shamsi(invoice.created_at) if invoice.created_at else ""
     phone_html = f"<div style=\"font-family: monospace; color: #475569;\">{customer_phone}</div>" if customer_phone else ""
 
     html = f"""<!DOCTYPE html>

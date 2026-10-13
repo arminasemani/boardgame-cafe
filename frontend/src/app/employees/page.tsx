@@ -217,8 +217,8 @@ export default function EmployeesPage() {
 
   function openEditShiftModal(shift: any) {
     setEditingShift(shift);
-    setShiftStartTime(toDatetimeLocalString(shift.start_time));
-    setShiftEndTime(shift.end_time ? toDatetimeLocalString(shift.end_time) : "");
+    setShiftStartTime(shift.start_time ? new Date(shift.start_time).toISOString() : new Date().toISOString());
+    setShiftEndTime(shift.end_time ? new Date(shift.end_time).toISOString() : '');
     setShiftNotes(shift.notes || "");
   }
 
@@ -232,8 +232,8 @@ export default function EmployeesPage() {
     setSavingShift(true);
     try {
       const payload: any = {
-        start_time: fromDatetimeLocalString(shiftStartTime),
-        end_time: shiftEndTime ? fromDatetimeLocalString(shiftEndTime) : null,
+        start_time: shiftStartTime ? new Date(shiftStartTime).toISOString() : undefined,
+        end_time: shiftEndTime ? new Date(shiftEndTime).toISOString() : null,
         notes: shiftNotes || "",
       };
       await api.employees.updateShift(editingShift.id, payload);
@@ -608,35 +608,29 @@ export default function EmployeesPage() {
             </p>
 
             <form onSubmit={handleUpdateShift} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">زمان ورود (شروع شیفت):</label>
-                <input
-                  type="datetime-local"
-                  required
-                  value={shiftStartTime}
-                  onChange={(e) => setShiftStartTime(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-left font-mono"
-                  dir="ltr"
-                />
-              </div>
+              <ShamsiDateTimePicker
+                label="زمان ورود (شروع شیفت - شمسی):"
+                required
+                value={shiftStartTime}
+                onChange={(iso) => setShiftStartTime(iso)}
+              />
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block font-bold text-slate-700">زمان خروج (پایان شیفت):</label>
-                  <button
-                    type="button"
-                    onClick={() => setShiftEndTime("")}
-                    className="text-[11px] text-amber-700 hover:text-amber-900 font-bold"
-                  >
-                    خالی کردن (شیفت فعال و باز)
-                  </button>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="block font-bold text-slate-700">زمان خروج (پایان شیفت - اختیاری):</label>
+                  {shiftEndTime && (
+                    <button
+                      type="button"
+                      onClick={() => setShiftEndTime('')}
+                      className="text-[11px] text-amber-700 hover:text-amber-900 font-bold hover:underline"
+                    >
+                      خالی کردن (شیفت فعال و باز)
+                    </button>
+                  )}
                 </div>
-                <input
-                  type="datetime-local"
+                <ShamsiDateTimePicker
                   value={shiftEndTime}
-                  onChange={(e) => setShiftEndTime(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-left font-mono"
-                  dir="ltr"
+                  onChange={(iso) => setShiftEndTime(iso)}
                 />
                 <p className="text-[10px] text-slate-400 mt-1">
                   در صورت خالی گذاشتن، شیفت به عنوان شیفت در حال جریان در نظر گرفته می‌شود.

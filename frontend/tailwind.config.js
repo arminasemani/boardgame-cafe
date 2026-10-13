@@ -30,6 +30,13 @@ module.exports = {
           dark: '#1e2029',
         }
       },
+      zIndex: {
+        '60': '60',
+        '70': '70',
+        '80': '80',
+        '90': '90',
+        '100': '100',
+      },
       fontFamily: {
         vazir: ['Vazirmatn', 'Tahoma', 'sans-serif'],
       },

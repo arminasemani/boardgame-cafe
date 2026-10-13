@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { TableVisual, SessionParticipant, Customer } from '@/types';
 import { showToast } from '@/components/Toast';
 import { toPersianDigits, formatPrice, formatDateTime, toDatetimeLocalString, fromDatetimeLocalString } from '@/lib/utils';
+import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 
 interface TablePlayersModalProps {
   table: TableVisual;
@@ -219,8 +220,8 @@ export default function TablePlayersModal({
     setEditPhone(p.phone || p.player_phone || '');
     const jTime = p.join_time || p.joined_at;
     const lTime = p.leave_time || p.left_at;
-    setEditJoinTime(toDatetimeLocalString(jTime));
-    setEditLeaveTime(toDatetimeLocalString(lTime));
+    setEditJoinTime(jTime ? new Date(jTime).toISOString() : new Date().toISOString());
+    setEditLeaveTime(lTime ? new Date(lTime).toISOString() : '');
   }
 
   async function handleSaveEdit(e: React.FormEvent) {
@@ -243,8 +244,8 @@ export default function TablePlayersModal({
         player_name: editName.trim(),
         phone: editPhone.trim() || undefined,
         player_phone: editPhone.trim() || undefined,
-        join_time: fromDatetimeLocalString(editJoinTime),
-        leave_time: fromDatetimeLocalString(editLeaveTime) || null,
+        join_time: editJoinTime ? new Date(editJoinTime).toISOString() : undefined,
+        leave_time: editLeaveTime ? new Date(editLeaveTime).toISOString() : null,
       });
       showToast('زمان و اطلاعات بازیکن با موفقیت به‌روزرسانی شد', 'success');
       setEditingParticipant(null);
@@ -672,30 +673,29 @@ export default function TablePlayersModal({
                   className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg font-mono text-left"
                 />
               </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">زمان ورود (Join Time):</label>
-                <div dir="ltr" className="text-left">
-                  <input
-                    type="datetime-local"
-                    dir="ltr"
-                    required
-                    value={editJoinTime}
-                    onChange={(e) => setEditJoinTime(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg font-mono text-left"
-                  />
+              <ShamsiDateTimePicker
+                label="زمان ورود (شمسی):"
+                required
+                value={editJoinTime}
+                onChange={(iso) => setEditJoinTime(iso)}
+              />
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="block text-[11px] font-bold text-slate-700">زمان خروج (اختیاری):</label>
+                  {editLeaveTime && (
+                    <button
+                      type="button"
+                      onClick={() => setEditLeaveTime('')}
+                      className="text-[10px] text-rose-600 font-bold hover:underline"
+                    >
+                      خالی کردن (فعال ماندن بازیکن)
+                    </button>
+                  )}
                 </div>
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">زمان خروج (Leave Time - اختیاری):</label>
-                <div dir="ltr" className="text-left">
-                  <input
-                    type="datetime-local"
-                    dir="ltr"
-                    value={editLeaveTime}
-                    onChange={(e) => setEditLeaveTime(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg font-mono text-left"
-                  />
-                </div>
+                <ShamsiDateTimePicker
+                  value={editLeaveTime}
+                  onChange={(iso) => setEditLeaveTime(iso)}
+                />
                 <p className="text-[10px] text-slate-400 mt-0.5">در صورت خالی بودن، بازیکن فعال باقی می‌ماند.</p>
               </div>
 

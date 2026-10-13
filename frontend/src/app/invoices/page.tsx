@@ -248,7 +248,7 @@ export default function InvoicesPage() {
     setEditDiscount(inv.discount_amount || 0);
     setEditNotes(inv.notes || '');
     setEditPaymentMethod(inv.payment_method || 'card');
-    setEditCreatedAt(toDatetimeLocalString(inv.created_at));
+    setEditCreatedAt(inv.created_at ? new Date(inv.created_at).toISOString() : new Date().toISOString());
 
     let detailedInv: Invoice = inv;
     try {
@@ -342,7 +342,7 @@ export default function InvoicesPage() {
         discount_amount: Number(editDiscount),
         notes: editNotes.trim() || undefined,
         payment_method: editPaymentMethod,
-        created_at: fromDatetimeLocalString(editCreatedAt) || undefined,
+        created_at: editCreatedAt ? new Date(editCreatedAt).toISOString() : undefined,
         cafe_items: editCafeItems.map((it) => ({
           product_id: it.product_id,
           title: it.title,
@@ -1512,16 +1512,11 @@ export default function InvoicesPage() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">تاریخ و زمان فاکتور:</label>
-                    <div dir="ltr" className="text-left">
-                      <input
-                        type="datetime-local"
-                        dir="ltr"
-                        value={editCreatedAt}
-                        onChange={(e) => setEditCreatedAt(e.target.value)}
-                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono"
-                      />
-                    </div>
+                    <ShamsiDateTimePicker
+                      label="تاریخ و زمان صدور فاکتور (شمسی):"
+                      value={editCreatedAt}
+                      onChange={(iso) => setEditCreatedAt(iso)}
+                    />
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">روش پرداخت:</label>

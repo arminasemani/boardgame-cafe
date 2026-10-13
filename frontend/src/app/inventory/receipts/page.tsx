@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { toPersianDigits } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
+import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 
 export default function StockReceiptsPage() {
   const [receipts, setReceipts] = useState<any[]>([]);
@@ -442,14 +443,10 @@ export default function StockReceiptsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    تاریخ خرید
-                  </label>
-                  <input
-                    type="datetime-local"
+                  <ShamsiDateTimePicker
+                    label="تاریخ خرید (شمسی):"
                     value={purchaseDate}
-                    onChange={(e) => setPurchaseDate(e.target.value)}
-                    className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                    onChange={(iso) => setPurchaseDate(iso)}
                   />
                 </div>
               </div>

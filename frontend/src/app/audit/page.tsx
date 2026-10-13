@@ -5,12 +5,15 @@ import { api } from '@/lib/api';
 import { AuditLog } from '@/types';
 import { toPersianDigits, formatDateTime } from '@/lib/utils';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
+import { showToast } from '@/components/Toast';
 
 export default function AuditPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [usernameFilter, setUsernameFilter] = useState('');
   const [actionFilter, setActionFilter] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   const currentUser = getStoredUser();
   const isMgmt = canAccessManagement(currentUser?.role);
@@ -18,6 +21,38 @@ export default function AuditPage() {
   useEffect(() => {
     loadLogs();
   }, [actionFilter]);
+
+    async function handleExportLogs() {
+    setExporting(true);
+    try {
+      await api.audit.exportCsv({
+        username: usernameFilter || undefined,
+        action: actionFilter || undefined,
+      });
+      showToast('فایل لاگ‌ها با موفقیت دانلود شد', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'خطا در دانلود لاگ‌ها', 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleClearLogs() {
+    if (!confirm('آیا از پاک‌سازی لاگ‌های سیستم اطمینان دارید؟
+تمام لاگ‌های ثبت‌شده از پایگاه داده حذف می‌شوند تا فضای سرور آزاد و خلوت گردد.')) {
+      return;
+    }
+    setClearing(true);
+    try {
+      const res = await api.audit.clear();
+      showToast(res.message || 'لاگ‌های سیستم با موفقیت پاک‌سازی شدند', 'success');
+      await loadLogs();
+    } catch (err: any) {
+      showToast(err.message || 'خطا در پاک‌سازی لاگ‌ها', 'error');
+    } finally {
+      setClearing(false);
+    }
+  }
 
   async function loadLogs() {
     setLoading(true);
@@ -50,6 +85,26 @@ export default function AuditPage() {
         <div>
           <h2 className="text-xl font-extrabold text-slate-800">لاگ وقایع و ردگیری عملیات (Audit Log)</h2>
           <p className="text-xs text-slate-500 mt-1">ثبت شفاف کلیه فعالیت‌های پرسنل (شروع بازی، تسویه، تغییر عضویت، شیفت‌ها و رزرواسیون)</p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleExportLogs}
+            disabled={exporting}
+            className="py-2 px-3.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-50"
+            title="دانلود فایل خروجی تمام لاگ‌های سیستم"
+          >
+            <span>📥</span> {exporting ? 'در حال دریافت...' : 'دانلود لاگ‌ها (CSV)'}
+          </button>
+          <button
+            type="button"
+            onClick={handleClearLogs}
+            disabled={clearing}
+            className="py-2 px-3.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-50"
+            title="پاک‌سازی و خلوت کردن سرور از لاگ‌های قدیمی"
+          >
+            <span>🗑️</span> {clearing ? 'در حال پاک‌سازی...' : 'پاک‌سازی لاگ‌ها'}
+          </button>
         </div>
       </div>
 

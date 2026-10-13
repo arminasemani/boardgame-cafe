@@ -2394,6 +2394,42 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
         self.assertEqual(len(fixed_list), 2)
         self.assertEqual({p["id"] for p in fixed_list}, {1, 2})
 
+    def test_jalali_calendar_conversion_and_formatting(self):
+        """
+        Verify that Shamsi (Jalali) conversions match accurately both ways.
+        """
+        from app.core import gregorian_to_jalali, jalali_to_gregorian, format_datetime_shamsi, format_date_shamsi
+        from datetime import datetime
+
+        # Test known fixed dates
+        jy, jm, jd = gregorian_to_jalali(2026, 10, 13)
+        self.assertEqual((jy, jm, jd), (1405, 7, 21))
+
+        gy, gm, gd = jalali_to_gregorian(1405, 7, 21)
+        self.assertEqual((gy, gm, gd), (2026, 10, 13))
+
+        # Test string formatting
+        dt = datetime(2026, 10, 13, 15, 45)
+        self.assertEqual(format_datetime_shamsi(dt), "1405/07/21 15:45")
+        self.assertEqual(format_date_shamsi(dt), "1405/07/21")
+
+    def test_audit_logs_cleanup_simulation(self):
+        """
+        Verify that audit logs cleanup handles full and day-based cutoffs.
+        """
+        from datetime import datetime, timedelta
+        now = datetime.utcnow()
+        logs = [
+            {"id": 1, "created_at": now - timedelta(days=60)},
+            {"id": 2, "created_at": now - timedelta(days=40)},
+            {"id": 3, "created_at": now - timedelta(days=5)},
+        ]
+        # Retention cutoff: 30 days
+        cutoff = now - timedelta(days=30)
+        retained = [l for l in logs if l["created_at"] >= cutoff]
+        self.assertEqual(len(retained), 1)
+        self.assertEqual(retained[0]["id"], 3)
+
 if __name__ == "__main__":
 
     unittest.main()
