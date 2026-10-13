@@ -35,7 +35,7 @@
 
 الف) دستور شروع (Start Command)
 مقدار Start Command را به دستور زیر تغییر دهید:
-python init_db.py && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+python init_db.py && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}
 
 ب) دستور بیلد (Build Command)
 بدون تغییر باقی بماند:

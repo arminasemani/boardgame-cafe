@@ -14,7 +14,7 @@ from app.models.reservation import Reservation
 from app.models.invoice import Invoice, InvoiceItem, Payment
 from app.models.customer import CustomerVisit
 from app.schemas.table import TableOut, TableCreate, TableUpdate, TableVisualOut, TableVisualParticipant, TableVisualSegment, TableTransferRequest, TableHourlyRateUpdate
-from app.schemas.session import ChangeGameRequest, SessionOut, CheckoutCreate, CheckoutPreview, GameSessionSegmentOut
+from app.schemas.session import ChangeGameRequest, SessionOut, CheckoutCreate, CheckoutPreview, GameSessionSegmentOut, ResumeGameRequest
 from app.services.session_service import (
     change_boardgame_during_session,
     add_boardgame_to_session,
