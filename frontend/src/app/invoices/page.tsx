@@ -866,6 +866,7 @@ function safeIsoString(val?: any): string {
           </div>
         </div>
       </div>
+      </div>
 
       {/* Invoices List Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden print:hidden">
