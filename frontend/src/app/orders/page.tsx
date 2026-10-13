@@ -130,8 +130,12 @@ export default function OrdersPage() {
         is_shared: it.is_shared,
       }));
 
+      if (!selectedTableId) {
+        showToast('انتخاب میز جهت ثبت سفارش الزامی است', 'error');
+        return;
+      }
       await api.orders.create({
-        table_id: selectedTableId ? Number(selectedTableId) : null,
+        table_id: Number(selectedTableId),
         session_id: selectedTable?.current_session_id || null,
         items,
       });
@@ -384,17 +388,23 @@ export default function OrdersPage() {
               <select
                 value={selectedTableId}
                 onChange={(e) => {
-                  setSelectedTableId(Number(e.target.value));
+                  setSelectedTableId(e.target.value ? Number(e.target.value) : '');
                   setSelectedParticipantId('');
                 }}
-                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-medium"
               >
-                <option value="">سفارش بیرون‌بر / عمومی</option>
-                {tables.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    میز {toPersianDigits(t.table_number)} ({t.status === 'Occupied' ? 'در حال بازی' : t.status === 'Non-boardgame' || t.status === 'غیر بردگیم' ? 'غیر بردگیم' : 'آماده'})
-                  </option>
-                ))}
+                {tables.length === 0 ? (
+                  <option value="">هیچ میزی تعریف نشده است</option>
+                ) : (
+                  <>
+                    <option value="">انتخاب میز کافه...</option>
+                    {tables.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name ? `${t.name} (میز ${toPersianDigits(t.table_number)})` : `میز ${toPersianDigits(t.table_number)}`} ({t.status === 'Occupied' ? 'در حال بازی' : t.status === 'Non-boardgame' || t.status === 'غیر بردگیم' ? 'غیر بردگیم' : 'آماده'})
+                      </option>
+                    ))}
+                  </>
+                )}
               </select>
             </div>
 
@@ -465,7 +475,7 @@ export default function OrdersPage() {
 
             <button
               onClick={handleCreateOrder}
-              disabled={submitting || cart.length === 0}
+              disabled={submitting || cart.length === 0 || !selectedTableId}
               className="w-full py-3 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-black shadow-md transition-all disabled:opacity-50"
             >
               {submitting ? 'در حال ثبت...' : 'ثبت نهایی سفارش'}
@@ -490,7 +500,10 @@ export default function OrdersPage() {
                       سفارش #{o.id}
                     </span>
                     <strong className="text-slate-800">
-                      {o.table_id ? `میز ${toPersianDigits(o.table_id)}` : 'سفارش بیرون‌بر'}
+                      {o.table_id ? (() => {
+                      const tMatch = tables.find((t) => t.id === o.table_id);
+                      return tMatch?.name ? `${tMatch.name} (میز ${toPersianDigits(tMatch.table_number)})` : `میز ${toPersianDigits(o.table_id)}`;
+                    })() : 'سفارش ثبت‌شده قبلی (بدون میز)'}
                     </strong>
                     <span className="text-[11px] text-slate-400 font-mono">{formatDateTime(o.created_at)}</span>
                     <span

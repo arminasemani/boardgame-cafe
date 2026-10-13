@@ -34,6 +34,7 @@ class Invoice(Base):
     deleted_at = Column(DateTime, nullable=True)
 
     notes = Column(Text, nullable=True)
+    last_dispatched_kitchen_items = Column(Text, nullable=True)  # JSON snapshot of last kitchen dispatch
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 

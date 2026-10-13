@@ -693,6 +693,37 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
         "game_segments": segments_summary
     }
 
+def validate_payment_method(db: Session, method_str: str, allow_existing: Optional[str] = None) -> str:
+    from app.models.payment_method import PaymentMethod
+    clean = (method_str or "").strip()
+    clean_lower = clean.lower()
+
+    # If it matches the existing historical record payment method, preserve it without failing
+    if allow_existing and clean_lower == str(allow_existing).strip().lower():
+        return method_str
+
+    active_methods = db.query(PaymentMethod).filter(PaymentMethod.is_active == True).all()
+    if not active_methods:
+        if allow_existing:
+            return method_str
+        raise HTTPException(
+            status_code=400,
+            detail="هیچ روش پرداختی در سامانه فعال نیست. لطفاً ابتدا از بخش تنظیمات توسط مدیر ارشد روش‌های پرداخت را پیکربندی نمایید."
+        )
+
+    for pm in active_methods:
+        if pm.code.lower() == clean_lower or pm.name.strip().lower() == clean_lower or str(pm.id) == clean_lower:
+            return pm.code
+
+    if allow_existing and clean_lower == str(allow_existing).strip().lower():
+        return method_str
+
+    valid_names = "، ".join([f"{pm.name} ({pm.code})" for pm in active_methods])
+    raise HTTPException(
+        status_code=400,
+        detail=f"روش پرداخت «{method_str}» نامعتبر یا غیرفعال است. روش‌های فعال مجاز: {valid_names}"
+    )
+
 def settle_individual_participant(
     db: Session,
     session_id: int,
@@ -1102,6 +1133,7 @@ def complete_session_checkout(
         raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
     if session.status != "active":
         raise HTTPException(status_code=400, detail="این نشست بازی قبلاً تسویه یا لغو شده است")
+    payment_method = validate_payment_method(db, payment_method)
 
     now = datetime.utcnow()
     interval_minutes = get_billing_interval_minutes(db)

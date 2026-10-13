@@ -2,11 +2,20 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { Invoice, CafeTable, Boardgame, Product } from '@/types';
+import { Invoice, CafeTable, Boardgame, Product, PaymentMethod } from '@/types';
+import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 import { toPersianDigits, formatPrice, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay, toJalaliDateString } from '@/lib/utils';
 import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 import { showToast } from '@/components/Toast';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
+
+function getTableDisplayName(table?: CafeTable | null) {
+  if (!table) return 'سفارش ثبت‌شده قبلی (بدون میز)';
+  if (table.name && table.name.trim()) {
+    return `${table.name.trim()} (میز ${toPersianDigits(table.table_number)})`;
+  }
+  return `میز ${toPersianDigits(table.table_number)}`;
+}
 
 export default function InvoicesPage() {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -61,10 +70,18 @@ export default function InvoicesPage() {
   const [voidReason, setVoidReason] = useState('');
   const [submittingVoid, setSubmittingVoid] = useState(false);
 
-  // Advanced Filter Options (Tables, Boardgames, Cafe Products)
+  // Advanced Filter Options (Tables, Boardgames, Cafe Products, Payment Methods)
   const [tablesList, setTablesList] = useState<CafeTable[]>([]);
   const [boardgamesList, setBoardgamesList] = useState<Boardgame[]>([]);
   const [productsList, setProductsList] = useState<Product[]>([]);
+  const [paymentMethodsList, setPaymentMethodsList] = useState<PaymentMethod[]>([]);
+
+  // Kitchen Dispatch Confirmation Modal State
+  const [kitchenConfirmModal, setKitchenConfirmModal] = useState<{
+    isOpen: boolean;
+    diffs: any[];
+    dispatching: boolean;
+  }>({ isOpen: false, diffs: [], dispatching: false });
 
   // Advanced Filters (Committed)
   const [filterTableId, setFilterTableId] = useState<number | 'ALL'>('ALL');
@@ -136,12 +153,13 @@ export default function InvoicesPage() {
   async function loadInvoices(mode: 'ACTIVE' | 'DELETED' = viewMode) {
     setLoading(true);
     try {
-      const [data, sett, tList, bgList, pList] = await Promise.all([
+      const [data, sett, tList, bgList, pList, pmList] = await Promise.all([
         api.invoices.list(mode === 'DELETED' ? { only_deleted: true } : {}),
         api.settings.get().catch(() => null),
         api.tables.list().catch(() => []),
         api.boardgames.list().catch(() => []),
-        api.products.list().catch(() => [])
+        api.products.list().catch(() => []),
+        api.paymentMethods.list().catch(() => [])
       ]);
       setInvoices(data);
       setSelectedIds([]);
@@ -149,6 +167,7 @@ export default function InvoicesPage() {
       if (tList) setTablesList(tList);
       if (bgList) setBoardgamesList(bgList);
       if (pList) setProductsList(pList);
+      if (pmList) setPaymentMethodsList(pmList);
     } catch (err: any) {
       showToast(err.message || 'خطا در بارگذاری لیست فاکتورها', 'error');
     } finally {
@@ -364,11 +383,75 @@ function safeIsoString(val?: any): string {
     setEditCafeItems((prev) => prev.filter((_, idx) => idx !== index));
   }
 
+  function computeInvoiceKitchenDiffs(invoice: Invoice, currentCafeItems: any[]) {
+    let lastDispatched: Record<string, number> = {};
+    if ((invoice as any).last_dispatched_kitchen_items) {
+      try {
+        lastDispatched = JSON.parse((invoice as any).last_dispatched_kitchen_items);
+      } catch {
+        lastDispatched = {};
+      }
+    } else {
+      const origProds = (invoice.items || []).filter((it: any) => it.item_type === 'product');
+      for (const it of origProds) {
+        const t = it.title || 'کالای کافه';
+        lastDispatched[t] = (lastDispatched[t] || 0) + Number(it.quantity || 1);
+      }
+    }
+
+    const currentDict: Record<string, number> = {};
+    for (const it of currentCafeItems) {
+      const t = it.title || 'کالای کافه';
+      currentDict[t] = (currentDict[t] || 0) + Number(it.quantity || 1);
+    }
+
+    const allKeys = Array.from(new Set([...Object.keys(lastDispatched), ...Object.keys(currentDict)]));
+    const diffs: any[] = [];
+    for (const k of allKeys) {
+      const oldQ = Number(lastDispatched[k] || 0);
+      const newQ = Number(currentDict[k] || 0);
+      const delta = Math.round((newQ - oldQ) * 100) / 100;
+      if (delta !== 0) {
+        let cType = 'added';
+        if (oldQ === 0 && newQ > 0) cType = 'added';
+        else if (oldQ > 0 && newQ > oldQ) cType = 'increased';
+        else if (newQ === 0 && oldQ > 0) cType = 'cancelled';
+        else cType = 'decreased';
+
+        diffs.push({
+          title: k,
+          old_quantity: oldQ,
+          new_quantity: newQ,
+          delta,
+          change_type: cType,
+        });
+      }
+    }
+    return diffs;
+  }
+
   async function handleSaveEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!editInvoice) return;
 
+    const diffs = computeInvoiceKitchenDiffs(editInvoice, editCafeItems);
+    if (diffs.length > 0) {
+      setKitchenConfirmModal({
+        isOpen: true,
+        diffs,
+        dispatching: false,
+      });
+      return;
+    }
+
+    await executeSaveInvoiceEdit(false);
+  }
+
+  async function executeSaveInvoiceEdit(dispatchToKitchen: boolean) {
+    if (!editInvoice) return;
+
     setSavingEdit(true);
+    setKitchenConfirmModal((prev) => ({ ...prev, dispatching: true }));
     try {
       await api.invoices.update(editInvoice.id, {
         discount_amount: Number(editDiscount),
@@ -386,13 +469,33 @@ function safeIsoString(val?: any): string {
         game_duration_minutes: Number(editGameDuration),
         hourly_rate: Number(editHourlyRate),
       });
-      showToast('فاکتور با موفقیت ویرایش شد و آمار درآمد و مراجعین مجدداً محاسبه گردید', 'success');
+
+      if (dispatchToKitchen) {
+        try {
+          const res = await api.kitchenTickets.dispatch({
+            invoice_id: editInvoice.id,
+            current_items: editCafeItems.map((it) => ({
+              title: it.title,
+              quantity: Number(it.quantity),
+              product_id: it.product_id,
+            })),
+          });
+          showToast(`فاکتور ذخیره شد و فیش تغییرات به آشپزخانه ارسال گردید: ${res.message}`, 'success');
+        } catch (dispatchErr: any) {
+          showToast(`فاکتور ذخیره شد اما در ارسال به چاپگر آشپزخانه خطایی رخ داد: ${dispatchErr.message}`, 'error');
+        }
+      } else {
+        showToast('فاکتور با موفقیت ویرایش شد (تغییرات بدون ارسال به آشپزخانه ذخیره گردید)', 'success');
+      }
+
+      setKitchenConfirmModal({ isOpen: false, diffs: [], dispatching: false });
       setEditInvoice(null);
       await loadInvoices();
     } catch (err: any) {
       showToast(err.message || 'خطا در ویرایش فاکتور', 'error');
     } finally {
       setSavingEdit(false);
+      setKitchenConfirmModal((prev) => ({ ...prev, dispatching: false }));
     }
   }
 
@@ -755,9 +858,11 @@ function safeIsoString(val?: any): string {
                 className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
               >
                 <option value="ALL">همه روش‌ها</option>
-                <option value="card">کارت‌خوان</option>
-                <option value="cash">وجه نقد</option>
-                <option value="points">امتیاز باشگاه</option>
+                {paymentMethodsList.map((pm) => (
+                  <option key={pm.id} value={pm.code}>
+                    {pm.name}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -773,7 +878,7 @@ function safeIsoString(val?: any): string {
                 <span>🪑 میز:</span>
                 <span className="text-amber-800">
                   {tablesList.find((t) => t.id === filterTableId)
-                    ? `میز ${toPersianDigits(tablesList.find((t) => t.id === filterTableId)?.table_number)}`
+                    ? getTableDisplayName(tablesList.find((t) => t.id === filterTableId))
                     : filterTableId}
                 </span>
                 <button
@@ -926,7 +1031,7 @@ function safeIsoString(val?: any): string {
                         <span className={isVoid ? 'line-through text-slate-400' : ''}>{inv.invoice_number}</span>
                       </td>
                       <td className="p-3.5 font-bold text-slate-700">
-                        {inv.table ? `میز ${toPersianDigits(inv.table.table_number)}` : 'بیرون‌بر'}
+                        {getTableDisplayName(inv.table)}
                       </td>
                       <td className="p-3.5">
                         {inv.customer ? (
@@ -1185,7 +1290,7 @@ function safeIsoString(val?: any): string {
                           </td>
                           <td className="p-2 print:p-1 text-center font-mono text-[10px] print:text-[7.5pt] border-l border-slate-200 print:border-black">{formatDateTime(inv.created_at)}</td>
                           <td className="p-2 print:p-1 text-center font-bold border-l border-slate-200 print:border-black">
-                            {inv.table ? `میز ${toPersianDigits(inv.table.table_number)}` : 'بیرون‌بر'}
+                            {getTableDisplayName(inv.table)}
                             {inv.is_non_boardgame && (
                               <span className="mr-1 text-[9px] px-1 py-0.5 rounded bg-purple-100 text-purple-800 font-bold print:border print:border-black print:bg-transparent print:text-black">
                                 غیر بردگیم
@@ -1320,7 +1425,7 @@ function safeIsoString(val?: any): string {
                     <p className="text-[10px] text-slate-500 print:text-black">رسید الکترونیک مشتری / فاکتور تسویه حساب</p>
                     <div className="grid grid-cols-3 gap-1 mt-2 text-[10px] text-slate-700 print:text-black font-mono pt-1.5 border-t border-dashed border-slate-300 print:border-black">
                       <span className="text-right">فاکتور: <strong>{inv.invoice_number}</strong></span>
-                      <span className="text-center">میز: <strong>{inv.table ? `میز ${toPersianDigits(inv.table.table_number)}` : 'بیرون‌بر'}</strong></span>
+                      <span className="text-center">میز: <strong>{getTableDisplayName(inv.table)}</strong></span>
                       <span className="text-left font-sans">{toJalaliDisplay(inv.created_at, true)}</span>
                     </div>
                   </div>
@@ -1591,9 +1696,27 @@ function safeIsoString(val?: any): string {
                       onChange={(e) => setEditPaymentMethod(e.target.value)}
                       className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-medium"
                     >
-                      <option value="card">💳 کارت‌خوان</option>
-                      <option value="cash">💵 وجه نقد</option>
-                      <option value="points">⭐ کسر امتیاز</option>
+                      {paymentMethodsList.length === 0 ? (
+                        <option value={editInvoice.payment_method || 'card'}>
+                          {editInvoice.payment_method || 'کارت‌خوان (پیش‌فرض)'}
+                        </option>
+                      ) : (
+                        <>
+                          {editInvoice.payment_method &&
+                            !paymentMethodsList.some(
+                              (pm) => pm.code.toLowerCase() === (editInvoice.payment_method || '').toLowerCase()
+                            ) && (
+                              <option value={editInvoice.payment_method}>
+                                {editInvoice.payment_method} (ثبت‌شده در فاکتور)
+                              </option>
+                            )}
+                          {paymentMethodsList.map((pm) => (
+                            <option key={pm.id} value={pm.code}>
+                              {pm.name}
+                            </option>
+                          ))}
+                        </>
+                      )}
                     </select>
                   </div>
                   <div>
@@ -1863,6 +1986,89 @@ function safeIsoString(val?: any): string {
           </form>
         </div>
       )}
+
+      {/* Kitchen Order Confirmation Modal (Option 1 vs Option 2) */}
+      {kitchenConfirmModal.isOpen && editInvoice && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-100 text-xs space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
+                <span>🍳</span>
+                <span>ارسال تغییرات اقلام کافه به آشپزخانه</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setKitchenConfirmModal({ isOpen: false, diffs: [], dispatching: false })}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-slate-600 leading-relaxed text-[11px]">
+              تغییراتی در اقلام منوی کافه برای <strong>{getTableDisplayName(editInvoice.table)}</strong> ایجاد شده است. لطفاً تعیین فرمایید آیا این تغییرات فوراً برای آماده‌سازی به آشپزخانه ارسال شوند یا خیر:
+            </p>
+
+            {/* Diff list breakdown */}
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/90 space-y-2 max-h-52 overflow-y-auto">
+              <div className="text-[10px] font-extrabold text-slate-500">خلاصه تغییرات نسبت به آخرین ارسال:</div>
+              <div className="space-y-1.5">
+                {kitchenConfirmModal.diffs.map((d, idx) => (
+                  <div key={idx} className="flex items-center justify-between bg-white p-2 rounded-lg border border-slate-100 font-medium">
+                    <span className="font-bold text-slate-900">{d.title}</span>
+                    <span className={`text-[11px] font-black px-2 py-0.5 rounded font-mono ${
+                      d.change_type === 'added'
+                        ? 'bg-emerald-100 text-emerald-900'
+                        : d.change_type === 'increased'
+                        ? 'bg-emerald-50 text-emerald-800'
+                        : d.change_type === 'cancelled'
+                        ? 'bg-rose-100 text-rose-900'
+                        : 'bg-amber-50 text-amber-900'
+                    }`}>
+                      {d.change_type === 'added' && `+${toPersianDigits(d.delta)} (جدید)`}
+                      {d.change_type === 'increased' && `+${toPersianDigits(d.delta)} (افزایش از ${toPersianDigits(d.old_quantity)} به ${toPersianDigits(d.new_quantity)})`}
+                      {d.change_type === 'cancelled' && `لغو کامل (${toPersianDigits(d.old_quantity)} عدد)`}
+                      {d.change_type === 'decreased' && `${toPersianDigits(d.delta)} (کاهش از ${toPersianDigits(d.old_quantity)} به ${toPersianDigits(d.new_quantity)})`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Explicit Two Options */}
+            <div className="space-y-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={kitchenConfirmModal.dispatching}
+                onClick={() => executeSaveInvoiceEdit(true)}
+                className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-xs transition-all disabled:opacity-50 text-xs"
+              >
+                <span>🖨️</span>
+                <span>ارسال به آشپزخانه (چاپ فیش تغییرات و ذخیره)</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={kitchenConfirmModal.dispatching}
+                onClick={() => executeSaveInvoiceEdit(false)}
+                className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl font-bold flex items-center justify-center gap-2 transition-all disabled:opacity-50 text-xs border border-slate-200"
+              >
+                <span>💾</span>
+                <span>ویرایش بدون ارسال به آشپزخانه (فقط ذخیره تغییرات)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setKitchenConfirmModal({ isOpen: false, diffs: [], dispatching: false })}
+                className="w-full py-1.5 text-center text-slate-400 hover:text-slate-600 text-[11px] font-medium"
+              >
+                بازگشت به ویرایش
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
 
       {/* ========================================================================= */}
       {/* 5. ADVANCED FILTER MODAL (1 Table, 1 Boardgame, 1+ Cafe Items) */}
@@ -2217,230 +2423,6 @@ function safeIsoString(val?: any): string {
         </div>
       )}
 
-    </div>
-  );
-}
-
-
-
-function ShamsiDateTimePicker({
-  value,
-  onChange,
-  label,
-  required = false,
-  includeTime = true,
-  className = '',
-}: {
-  value?: string | Date | null;
-  onChange: (isoString: string) => void;
-  label?: string;
-  required?: boolean;
-  includeTime?: boolean;
-  className?: string;
-}) {
-  const initialParts = toJalaliParts(value || new Date());
-  const [year, setYear] = useState<number>(initialParts?.jy || 1405);
-  const [month, setMonth] = useState<number>(initialParts?.jm || 1);
-  const [day, setDay] = useState<number>(initialParts?.jd || 1);
-  const [hour, setHour] = useState<number>(initialParts?.hour ?? 12);
-  const [minute, setMinute] = useState<number>(initialParts?.minute ?? 0);
-
-  useEffect(() => {
-    if (value) {
-      try {
-        const p = toJalaliParts(value);
-        if (p && !isNaN(p.jy)) {
-          setYear(p.jy);
-          setMonth(p.jm);
-          setDay(p.jd);
-          setHour(p.hour ?? 12);
-          setMinute(p.minute ?? 0);
-        }
-      } catch (err) {
-        console.error('Error parsing value in ShamsiDateTimePicker:', err);
-      }
-    }
-  }, [value]);
-
-  const safeYear = Number(year) || 1405;
-  const safeMonth = Math.max(1, Math.min(12, Number(month) || 1));
-  const daysInMonth = Math.max(1, Math.min(31, getDaysInJalaliMonth(safeYear, safeMonth) || 30));
-  const effectiveDay = Math.max(1, Math.min(daysInMonth, Number(day) || 1));
-
-  function emitChange(y: number, m: number, d: number, h: number, min: number) {
-    try {
-      const sY = Number(y) || 1405;
-      const sM = Math.max(1, Math.min(12, Number(m) || 1));
-      const maxD = Math.max(1, Math.min(31, getDaysInJalaliMonth(sY, sM) || 30));
-      const sD = Math.max(1, Math.min(maxD, Number(d) || 1));
-      const sH = Math.max(0, Math.min(23, Number(h) || 0));
-      const sMin = Math.max(0, Math.min(59, Number(min) || 0));
-      const targetDate = fromJalaliParts(sY, sM, sD, includeTime ? sH : 12, includeTime ? sMin : 0);
-      if (targetDate && !isNaN(targetDate.getTime())) {
-        onChange(targetDate.toISOString());
-      }
-    } catch (err) {
-      console.error('Error emitting Shamsi datetime change:', err);
-    }
-  }
-
-  function handleSetNow() {
-    try {
-      const now = new Date();
-      const p = toJalaliParts(now);
-      setYear(p.jy);
-      setMonth(p.jm);
-      setDay(p.jd);
-      setHour(p.hour);
-      setMinute(p.minute);
-      onChange(now.toISOString());
-    } catch (err) {
-      console.error('Error setting now in ShamsiDateTimePicker:', err);
-    }
-  }
-
-  let currentJy = 1405;
-  try {
-    currentJy = toJalaliParts(new Date()).jy;
-  } catch {}
-  const yearsSet = new Set<number>();
-  for (let y = currentJy - 5; y <= currentJy + 5; y++) {
-    yearsSet.add(y);
-  }
-  if (safeYear) {
-    yearsSet.add(safeYear);
-  }
-  const years = Array.from(yearsSet).sort((a, b) => a - b);
-
-  let displayString: string | null = null;
-  if (value) {
-    if (typeof value === 'string' && value.trim()) {
-      displayString = value;
-    } else if (value instanceof Date && !isNaN(value.getTime())) {
-      displayString = value.toISOString();
-    }
-  }
-
-  return (
-    <div className={'space-y-1.5 text-xs ' + className}>
-      {label && (
-        <div className="flex items-center justify-between">
-          <label className="block font-bold text-slate-700 dark:text-slate-300">
-            {label} {required && <span className="text-rose-500">*</span>}
-          </label>
-          <button
-            type="button"
-            onClick={handleSetNow}
-            className="text-[10px] text-amber-700 hover:text-amber-800 dark:text-amber-400 font-bold hover:underline flex items-center gap-0.5"
-          >
-            <span>⏱️</span> اکنون
-          </button>
-        </div>
-      )}
-
-      <div className="grid grid-cols-3 gap-1.5">
-        <div>
-          <select
-            value={effectiveDay}
-            onChange={(e) => {
-              const newD = Number(e.target.value);
-              setDay(newD);
-              emitChange(safeYear, safeMonth, newD, hour, minute);
-            }}
-            className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
-          >
-            {Array.from({ length: Math.max(1, daysInMonth) }, (_, i) => i + 1).map((d) => (
-              <option key={d} value={d}>
-                {toPersianDigits(d)}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <select
-            value={safeMonth}
-            onChange={(e) => {
-              const newM = Number(e.target.value);
-              setMonth(newM);
-              emitChange(safeYear, newM, effectiveDay, hour, minute);
-            }}
-            className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
-          >
-            {JALALI_MONTH_NAMES.map((mName, idx) => (
-              <option key={idx + 1} value={idx + 1}>
-                {mName}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <select
-            value={safeYear}
-            onChange={(e) => {
-              const newY = Number(e.target.value);
-              setYear(newY);
-              emitChange(newY, safeMonth, effectiveDay, hour, minute);
-            }}
-            className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center font-mono"
-          >
-            {years.map((y) => (
-              <option key={y} value={y}>
-                {toPersianDigits(y)}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {includeTime && (
-        <div className="flex items-center gap-1.5 pt-0.5">
-          <span className="text-[11px] text-slate-500 font-medium">ساعت:</span>
-          <div className="flex items-center gap-1 font-mono text-center flex-1" dir="ltr">
-            <select
-              value={hour}
-              onChange={(e) => {
-                const newH = Number(e.target.value);
-                setHour(newH);
-                emitChange(safeYear, safeMonth, effectiveDay, newH, minute);
-              }}
-              className="flex-1 px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
-            >
-              {Array.from({ length: 24 }, (_, i) => i).map((h) => (
-                <option key={h} value={h}>
-                  {String(h).padStart(2, '0')}
-                </option>
-              ))}
-            </select>
-            <span className="text-slate-400 font-bold">:</span>
-            <select
-              value={minute}
-              onChange={(e) => {
-                const newMin = Number(e.target.value);
-                setMinute(newMin);
-                emitChange(safeYear, safeMonth, effectiveDay, hour, newMin);
-              }}
-              className="flex-1 px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 font-bold text-center"
-            >
-              {Array.from({ length: 60 }, (_, i) => i).map((m) => (
-                <option key={m} value={m}>
-                  {String(m).padStart(2, '0')}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      )}
-
-      {displayString && (
-        <div className="text-[10px] text-slate-500 dark:text-slate-400 bg-amber-50/60 dark:bg-amber-950/30 px-2 py-1 rounded-md border border-amber-200/60 flex items-center justify-between">
-          <span>📅 شمسی:</span>
-          <strong className="text-amber-900 dark:text-amber-300">
-            {toJalaliDisplay(displayString, includeTime)}
-          </strong>
-        </div>
-      )}
     </div>
   );
 }

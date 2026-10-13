@@ -3,7 +3,8 @@ from app.api.v1 import (
     auth, users, boardgames, shelves, tables, sessions,
     reservations, customers, products, orders, employees,
     reports, audit, checkouts, settings, invoices, backup,
-    inventory, game_services
+    inventory, game_services, printers, kitchen_tickets,
+    table_groups, payment_methods
 )
 
 api_router = APIRouter()
@@ -11,6 +12,7 @@ api_router = APIRouter()
 api_router.include_router(auth.router, prefix="/auth", tags=["Authentication"])
 api_router.include_router(users.router, prefix="/users", tags=["Users"])
 api_router.include_router(tables.router, prefix="/tables", tags=["Tables"])
+api_router.include_router(table_groups.router, prefix="/table-groups", tags=["Table Groups / Tabs"])
 api_router.include_router(boardgames.router, prefix="/boardgames", tags=["Boardgames"])
 api_router.include_router(shelves.router, prefix="/shelves", tags=["Shelves & Locations"])
 api_router.include_router(sessions.router, prefix="/sessions", tags=["Game Sessions & Checkout"])
@@ -27,3 +29,6 @@ api_router.include_router(settings.router, prefix="/settings", tags=["System Set
 api_router.include_router(backup.router, prefix="/backup", tags=["Backup & Restore"])
 api_router.include_router(inventory.router, prefix="/inventory", tags=["Inventory & Recipes"])
 api_router.include_router(game_services.router, prefix="/game-services", tags=["Game Services & Events"])
+api_router.include_router(printers.router, prefix="/printers", tags=["Kitchen Printers"])
+api_router.include_router(kitchen_tickets.router, prefix="/kitchen-tickets", tags=["Kitchen Tickets"])
+api_router.include_router(payment_methods.router, prefix="/payment-methods", tags=["Payment Methods"])

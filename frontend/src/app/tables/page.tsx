@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { TableVisual } from '@/types';
+import { TableVisual, TableGroup } from '@/types';
 import { toPersianDigits, formatPrice, formatDateTime, tableStatusLabels } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
@@ -19,18 +19,27 @@ import { Boardgame } from '@/types';
 
 export default function TablesPage() {
   const [tables, setTables] = useState<TableVisual[]>([]);
+  const [tableGroups, setTableGroups] = useState<TableGroup[]>([]);
+  const [activeGroupTab, setActiveGroupTab] = useState<number | 'ALL' | 'UNASSIGNED'>('ALL');
+  const [manageTabsOpen, setManageTabsOpen] = useState(false);
+  const [newTabName, setNewTabName] = useState('');
+  const [savingTab, setSavingTab] = useState(false);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('ALL');
 
   // Add Table Modal
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newTableNum, setNewTableNum] = useState('');
+  const [newTableName, setNewTableName] = useState('');
+  const [newGroupId, setNewGroupId] = useState<number | ''>('');
   const [newCapacity, setNewCapacity] = useState('4');
   const [newNotes, setNewNotes] = useState('');
 
   // Edit Table Modal
   const [editingTable, setEditingTable] = useState<TableVisual | null>(null);
   const [editTableNum, setEditTableNum] = useState('');
+  const [editTableName, setEditTableName] = useState('');
+  const [editGroupId, setEditGroupId] = useState<number | ''>('');
   const [editCapacity, setEditCapacity] = useState('4');
   const [editNotes, setEditNotes] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
@@ -106,11 +115,13 @@ export default function TablesPage() {
   async function loadTables() {
     setLoading(true);
     try {
-      const [data, settingsData] = await Promise.all([
+      const [data, settingsData, groupsData] = await Promise.all([
         api.tables.getVisual(),
         api.settings.get().catch(() => null),
+        api.tableGroups.list().catch(() => []),
       ]);
       setTables(data);
+      setTableGroups(groupsData || []);
       if (settingsData) {
         setDefaultHourlyRate(settingsData.game_service_hourly_price_per_person || settingsData.hourly_rate_per_person || 80000);
         if (settingsData.max_billable_hours_per_person) {
@@ -179,20 +190,79 @@ export default function TablesPage() {
     }
   }
 
+  async function handleCreateTab(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newTabName.trim()) return;
+    setSavingTab(true);
+    try {
+      await api.tableGroups.create({
+        name: newTabName.trim(),
+        display_order: tableGroups.length + 1,
+      });
+      showToast(`بخش / تب «${newTabName.trim()}» با موفقیت ایجاد شد`, 'success');
+      setNewTabName('');
+      const grps = await api.tableGroups.list();
+      setTableGroups(grps || []);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در ایجاد تب', 'error');
+    } finally {
+      setSavingTab(false);
+    }
+  }
+
+  async function handleDeleteTab(grp: TableGroup) {
+    const assignedCount = tables.filter((t) => t.group_id === grp.id).length;
+    let msg = `آیا از حذف بخش / تب «${grp.name}» اطمینان دارید؟`;
+    if (assignedCount > 0) {
+      msg = `این بخش دارای ${assignedCount} میز است. با حذف آن، میزها پاک نمی‌شوند و به حالت «بدون دسته‌بندی» منتقل می‌گردند. آیا اطمینان دارید؟`;
+    }
+    if (!confirm(msg)) return;
+    try {
+      await api.tableGroups.delete(grp.id);
+      showToast(`بخش «${grp.name}» با موفقیت حذف شد`, 'success');
+      if (activeGroupTab === grp.id) setActiveGroupTab('ALL');
+      await loadTables();
+    } catch (err: any) {
+      showToast(err.message || 'خطا در حذف تب', 'error');
+    }
+  }
+
+  async function handleMoveTab(index: number, direction: 'up' | 'down') {
+    const targetIdx = direction === 'up' ? index - 1 : index + 1;
+    if (targetIdx < 0 || targetIdx >= tableGroups.length) return;
+    const items = [...tableGroups];
+    const temp = items[index];
+    items[index] = items[targetIdx];
+    items[targetIdx] = temp;
+
+    const reorderPayload = items.map((it, idx) => ({ id: it.id, display_order: idx + 1 }));
+    try {
+      const updated = await api.tableGroups.reorder(reorderPayload);
+      setTableGroups(updated || []);
+      showToast('ترتیب تب‌ها بروزرسانی شد', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'خطا در تغییر ترتیب تب‌ها', 'error');
+    }
+  }
+
   async function handleCreateTable(e: React.FormEvent) {
     e.preventDefault();
     if (!newTableNum) return;
     try {
       await api.tables.create({
         table_number: parseInt(newTableNum),
+        name: newTableName.trim() || undefined,
+        group_id: newGroupId !== '' ? Number(newGroupId) : undefined,
         capacity: parseInt(newCapacity),
         status: 'Available',
         custom_hourly_rate: newCustomRate.trim() !== '' ? Number(newCustomRate) : undefined,
         notes: newNotes || undefined,
       });
-      showToast(`میز شماره ${newTableNum} با موفقیت ایجاد شد`, 'success');
+      showToast(`میز ${newTableName.trim() ? newTableName.trim() + ' (شماره ' + newTableNum + ')' : 'شماره ' + newTableNum} با موفقیت ایجاد شد`, 'success');
       setIsAddOpen(false);
       setNewTableNum('');
+      setNewTableName('');
+      setNewGroupId('');
       setNewCapacity('4');
       setNewCustomRate('');
       setNewNotes('');
@@ -205,6 +275,8 @@ export default function TablesPage() {
   function openEditModal(t: TableVisual) {
     setEditingTable(t);
     setEditTableNum(String(t.table_number));
+    setEditTableName(t.name || '');
+    setEditGroupId(t.group_id !== undefined && t.group_id !== null ? t.group_id : '');
     setEditCapacity(String(t.capacity));
     setEditCustomRate(t.custom_hourly_rate && t.custom_hourly_rate > 0 ? String(t.custom_hourly_rate) : '');
     setEditNotes(t.notes || '');
@@ -217,11 +289,13 @@ export default function TablesPage() {
     try {
       await api.tables.update(editingTable.id, {
         table_number: parseInt(editTableNum),
+        name: editTableName.trim() || null,
+        group_id: editGroupId !== '' ? Number(editGroupId) : null,
         capacity: parseInt(editCapacity),
         custom_hourly_rate: editCustomRate.trim() !== '' ? Number(editCustomRate) : null,
         notes: editNotes || undefined,
       });
-      showToast(`مشخصات میز شماره ${editTableNum} بروزرسانی شد`, 'success');
+      showToast(`مشخصات میز ${editTableName.trim() || 'شماره ' + editTableNum} بروزرسانی شد`, 'success');
       setEditingTable(null);
       loadTables();
     } catch (err: any) {
@@ -302,9 +376,12 @@ export default function TablesPage() {
     }
   }
 
-  const filteredTables = statusFilter === 'ALL'
-    ? tables
-    : tables.filter((t) => t.status === statusFilter);
+  const filteredTables = tables.filter((t) => {
+    if (statusFilter !== 'ALL' && t.status !== statusFilter) return false;
+    if (activeGroupTab === 'ALL') return true;
+    if (activeGroupTab === 'UNASSIGNED') return !t.group_id;
+    return t.group_id === activeGroupTab;
+  });
 
   return (
     <div className="space-y-6">
@@ -332,6 +409,65 @@ export default function TablesPage() {
             </button>
           )}
         </div>
+      </div>
+
+      {/* Table Groups / Custom Tabs Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setActiveGroupTab('ALL')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+              activeGroupTab === 'ALL'
+                ? 'bg-amber-800 text-white shadow-xs'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+            }`}
+          >
+            همه بخش‌ها ({toPersianDigits(tables.length)})
+          </button>
+
+          {tableGroups.map((grp) => {
+            const countInGroup = tables.filter((t) => t.group_id === grp.id).length;
+            return (
+              <button
+                key={grp.id}
+                type="button"
+                onClick={() => setActiveGroupTab(grp.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  activeGroupTab === grp.id
+                    ? 'bg-amber-800 text-white shadow-xs'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                {grp.name} ({toPersianDigits(countInGroup)})
+              </button>
+            );
+          })}
+
+          {tables.some((t) => !t.group_id) && tableGroups.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveGroupTab('UNASSIGNED')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                activeGroupTab === 'UNASSIGNED'
+                  ? 'bg-amber-800 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-500'
+              }`}
+            >
+              بدون دسته‌بندی ({toPersianDigits(tables.filter((t) => !t.group_id).length)})
+            </button>
+          )}
+        </div>
+
+        {isMgmt && (
+          <button
+            type="button"
+            onClick={() => setManageTabsOpen(true)}
+            className="py-1.5 px-3 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl text-xs font-bold flex items-center gap-1.5"
+          >
+            <span>🏷️</span> مدیریت تب‌ها / بخش‌ها
+          </button>
+        )}
       </div>
 
       {/* Filter Tabs */}
@@ -389,8 +525,13 @@ export default function TablesPage() {
                         {toPersianDigits(t.table_number)}
                       </span>
                       <div>
-                        <div className="font-extrabold text-base text-slate-800 flex items-center gap-2">
-                          <span>میز {toPersianDigits(t.table_number)}</span>
+                        <div className="font-extrabold text-base text-slate-800 flex items-center gap-2 flex-wrap">
+                          <span>{t.name ? `${t.name} (میز ${toPersianDigits(t.table_number)})` : `میز ${toPersianDigits(t.table_number)}`}</span>
+                          {t.group_name && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 font-normal">
+                              {t.group_name}
+                            </span>
+                          )}
                           {isMgmt && (
                             <div className="flex items-center gap-0.5">
                               <button
@@ -818,6 +959,29 @@ export default function TablesPage() {
                 />
               </div>
               <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">نام نمایشی میز (اختیاری):</label>
+                <input
+                  type="text"
+                  placeholder="مثلاً: میز شاه‌نشین، VIP، کنار پنجره"
+                  value={newTableName}
+                  onChange={(e) => setNewTableName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">بخش / تب میز:</label>
+                <select
+                  value={newGroupId}
+                  onChange={(e) => setNewGroupId(e.target.value ? Number(e.target.value) : '')}
+                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl font-medium"
+                >
+                  <option value="">بدون دسته‌بندی</option>
+                  {tableGroups.map((g) => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">ظرفیت پیش‌فرض (نفر):</label>
                 <input
                   type="number"
@@ -890,6 +1054,29 @@ export default function TablesPage() {
                   onChange={(e) => setEditTableNum(e.target.value)}
                   className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
                 />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">نام نمایشی میز (اختیاری):</label>
+                <input
+                  type="text"
+                  placeholder="مثلاً: میز شاه‌نشین، VIP"
+                  value={editTableName}
+                  onChange={(e) => setEditTableName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">بخش / تب میز:</label>
+                <select
+                  value={editGroupId}
+                  onChange={(e) => setEditGroupId(e.target.value ? Number(e.target.value) : '')}
+                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl font-medium"
+                >
+                  <option value="">بدون دسته‌بندی</option>
+                  {tableGroups.map((g) => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">ظرفیت میز (نفر):</label>
@@ -1308,6 +1495,115 @@ export default function TablesPage() {
           </div>
         </div>
       )}
+
+      {/* Manage Table Groups / Tabs Modal */}
+      {manageTabsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-100 text-xs space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
+                <span>🏷️</span>
+                <span>مدیریت تب‌ها و بخش‌های میزها (Table Groups)</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setManageTabsOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Create new tab form */}
+            <form onSubmit={handleCreateTab} className="flex gap-2">
+              <input
+                type="text"
+                required
+                placeholder="نام بخش جدید (مثلاً: طبقه بالا، فضای باز، سالن اصلی...)"
+                value={newTabName}
+                onChange={(e) => setNewTabName(e.target.value)}
+                className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
+              />
+              <button
+                type="submit"
+                disabled={savingTab || !newTabName.trim()}
+                className="py-2 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl font-bold shadow-xs transition-all disabled:opacity-50 shrink-0"
+              >
+                {savingTab ? 'در حال ایجاد...' : '+ ایجاد تب'}
+              </button>
+            </form>
+
+            {/* List of tabs */}
+            <div className="space-y-2 pt-2">
+              <div className="text-[11px] font-bold text-slate-500">تب‌های تعریف‌شده:</div>
+              {tableGroups.length === 0 ? (
+                <div className="p-4 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-center text-slate-400">
+                  هنوز هیچ بخشی تعریف نشده است. می‌توانید با افزودن بخش، میزها را دسته‌بندی فرمایید.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {tableGroups.map((grp, idx) => {
+                    const assignedCount = tables.filter((t) => t.group_id === grp.id).length;
+                    return (
+                      <div
+                        key={grp.id}
+                        className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-slate-400 font-bold">{toPersianDigits(idx + 1)}.</span>
+                          <span className="font-black text-slate-900 text-xs">{grp.name}</span>
+                          <span className="text-[10px] text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
+                            {toPersianDigits(assignedCount)} میز
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveTab(idx, 'up')}
+                            className="p-1 text-slate-500 hover:text-slate-800 disabled:opacity-30"
+                            title="انتقال به بالا"
+                          >
+                            ▲
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === tableGroups.length - 1}
+                            onClick={() => handleMoveTab(idx, 'down')}
+                            className="p-1 text-slate-500 hover:text-slate-800 disabled:opacity-30"
+                            title="انتقال به پایین"
+                          >
+                            ▼
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTab(grp)}
+                            className="py-1 px-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-[11px] font-bold"
+                          >
+                            حذف تب
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setManageTabsOpen(false)}
+                className="py-2 px-5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl"
+              >
+                بستن
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

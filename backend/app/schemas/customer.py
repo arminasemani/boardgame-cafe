@@ -5,9 +5,14 @@ from pydantic import BaseModel, Field, validator
 class MembershipLevelBase(BaseModel):
     name: str = Field(..., max_length=50)
     persian_name: str = Field(..., max_length=50)
+    tier_type: str = Field(default="points")  # "points" (امتیاز محور) | "purchase" (خریدنی / اشتراکی)
     min_points: int = Field(default=0, ge=0)
+    min_spend: float = Field(default=0.0, ge=0.0)
     discount_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    description: Optional[str] = None
+    benefits: Optional[str] = None
     perk_description: Optional[str] = None
+    display_order: int = Field(default=0)
     is_active: bool = True
 
 class MembershipLevelCreate(MembershipLevelBase):
@@ -16,9 +21,14 @@ class MembershipLevelCreate(MembershipLevelBase):
 class MembershipLevelUpdate(BaseModel):
     name: Optional[str] = None
     persian_name: Optional[str] = None
+    tier_type: Optional[str] = None
     min_points: Optional[int] = Field(None, ge=0)
+    min_spend: Optional[float] = Field(None, ge=0.0)
     discount_percent: Optional[float] = Field(None, ge=0.0, le=100.0)
+    description: Optional[str] = None
+    benefits: Optional[str] = None
     perk_description: Optional[str] = None
+    display_order: Optional[int] = None
     is_active: Optional[bool] = None
 
 class MembershipLevelOut(MembershipLevelBase):
@@ -128,5 +138,6 @@ class CustomerPointsAdjust(BaseModel):
     reason: Optional[str] = None
 
 class UpgradeSubscriptionRequest(BaseModel):
-    level_name: str  # "Gold", "Platinum", "طلایی", "پلاتینیومی"
+    level_id: Optional[int] = None
+    level_name: Optional[str] = None
     notes: Optional[str] = None

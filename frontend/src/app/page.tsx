@@ -21,6 +21,8 @@ export default function DashboardPage() {
   const router = useRouter();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [tables, setTables] = useState<TableVisual[]>([]);
+  const [tableGroups, setTableGroups] = useState<TableGroup[]>([]);
+  const [activeGroupTab, setActiveGroupTab] = useState<number | 'ALL' | 'UNASSIGNED'>('ALL');
   const [cafeName, setCafeName] = useState<string>("کافه بردگیم");
   const [loading, setLoading] = useState(true);
 
@@ -177,12 +179,14 @@ export default function DashboardPage() {
       }
     }).catch(() => {});
     try {
-      const [statsData, tablesData] = await Promise.all([
+      const [statsData, tablesData, groupsData] = await Promise.all([
         api.reports.getDashboard(),
         api.tables.getVisual(),
+        api.tableGroups.list().catch(() => []),
       ]);
       setStats(statsData);
       setTables(tablesData);
+      setTableGroups(groupsData || []);
     } catch {
       // Ignored
     } finally {
@@ -351,11 +355,70 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {/* Table Group Tabs Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-2xl border border-slate-200 shadow-xs mb-3">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setActiveGroupTab('ALL')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                activeGroupTab === 'ALL'
+                  ? 'bg-amber-800 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              همه میزها ({toPersianDigits(tables.length)})
+            </button>
+
+            {tableGroups.map((grp) => {
+              const countInGroup = tables.filter((t) => t.group_id === grp.id).length;
+              return (
+                <button
+                  key={grp.id}
+                  type="button"
+                  onClick={() => setActiveGroupTab(grp.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    activeGroupTab === grp.id
+                      ? 'bg-amber-800 text-white shadow-xs'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {grp.name} ({toPersianDigits(countInGroup)})
+                </button>
+              );
+            })}
+
+            {tables.some((t) => !t.group_id) && tableGroups.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveGroupTab('UNASSIGNED')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  activeGroupTab === 'UNASSIGNED'
+                    ? 'bg-amber-800 text-white shadow-xs'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-500'
+                }`}
+              >
+                بدون دسته‌بندی ({toPersianDigits(tables.filter((t) => !t.group_id).length)})
+              </button>
+            )}
+          </div>
+
+          <div className="text-[11px] text-slate-400 font-medium">
+            تعداد کل میزها: {toPersianDigits(tables.length)}
+          </div>
+        </div>
+
         {loading ? (
           <div className="py-20 text-center text-slate-400 text-sm">در حال بارگذاری میزها...</div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {tables.map((t) => {
+            {tables
+              .filter((t) => {
+                if (activeGroupTab === 'ALL') return true;
+                if (activeGroupTab === 'UNASSIGNED') return !t.group_id;
+                return t.group_id === activeGroupTab;
+              })
+              .map((t) => {
               const statusCfg = tableStatusLabels[t.status] || tableStatusLabels.Available;
               const isOccupied = t.status === 'Occupied';
               const isNonBoardgame = t.status === 'Non-boardgame' || t.status === 'غیر بردگیم';
@@ -378,8 +441,13 @@ export default function DashboardPage() {
                           {toPersianDigits(t.table_number)}
                         </span>
                         <div>
-                          <div className="font-extrabold text-sm text-slate-800">
-                            میز شماره {toPersianDigits(t.table_number)}
+                          <div className="font-extrabold text-sm text-slate-800 flex items-center gap-1.5 flex-wrap">
+                            <span>{t.name ? `${t.name} (میز ${toPersianDigits(t.table_number)})` : `میز شماره ${toPersianDigits(t.table_number)}`}</span>
+                            {t.group_name && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200 font-normal">
+                                {t.group_name}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10px] text-slate-400">
                             ظرفیت {toPersianDigits(t.capacity)} نفر

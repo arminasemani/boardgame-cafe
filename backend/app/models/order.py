@@ -1,5 +1,5 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float, Text
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -32,6 +32,7 @@ class Order(Base):
     payment_status = Column(String(30), default="unpaid", nullable=False)  # unpaid, paid
     total_price = Column(Float, default=0.0, nullable=False)
     notes = Column(String(255), nullable=True)
+    last_dispatched_kitchen_items = Column(Text, nullable=True)  # JSON snapshot of last kitchen dispatch
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 
     # Relationships

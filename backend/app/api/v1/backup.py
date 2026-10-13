@@ -14,7 +14,7 @@ from fastapi import Request
 from app.models.user import User
 from app.models.employee import Employee, EmployeeShift
 from app.models.customer import MembershipLevel, Customer, CustomerPointsTransaction, CustomerVisit
-from app.models.table import CafeTable
+from app.models.table import CafeTable, TableGroup
 from app.models.shelf import Shelf, ShelfPosition
 from app.models.boardgame import Boardgame
 from app.models.session import GameSession, GameSessionSegment, SessionParticipant, Checkout
@@ -28,8 +28,11 @@ from app.models.game_service import GameServiceItem, SessionGameService
 from app.models.inventory import (
     InventoryItem, StockReceipt, StockReceiptLine,
     Recipe, RecipeIngredient, ShoppingListEntry,
-    InventoryTransaction
+    InventoryTransaction, InventoryBatch, InventoryBatchAllocation,
+    InventoryDiscrepancy, InvoiceInventoryProcessing
 )
+from app.models.printer import KitchenPrinter, KitchenTicket, KitchenTicketDispatch
+from app.models.payment_method import PaymentMethod
 from app.services.audit_service import log_action
 
 router = APIRouter()
@@ -39,6 +42,7 @@ MODELS_IN_ORDER = [
     ("employees", Employee),
     ("employee_shifts", EmployeeShift),
     ("membership_levels", MembershipLevel),
+    ("table_groups", TableGroup),
     ("cafe_tables", CafeTable),
     ("customers", Customer),
     ("customer_points_transactions", CustomerPointsTransaction),
@@ -55,16 +59,24 @@ MODELS_IN_ORDER = [
     ("inventory_items", InventoryItem),
     ("stock_receipts", StockReceipt),
     ("stock_receipt_lines", StockReceiptLine),
+    ("inventory_batches", InventoryBatch),
     ("recipes", Recipe),
     ("recipe_ingredients", RecipeIngredient),
     ("shopping_list_entries", ShoppingListEntry),
+    ("inventory_discrepancies", InventoryDiscrepancy),
     ("game_service_items", GameServiceItem),
     ("session_game_services", SessionGameService),
     ("orders", Order),
     ("order_items", OrderItem),
     ("invoices", Invoice),
     ("invoice_items", InvoiceItem),
+    ("invoice_inventory_processings", InvoiceInventoryProcessing),
+    ("inventory_batch_allocations", InventoryBatchAllocation),
     ("payments", Payment),
+    ("payment_methods", PaymentMethod),
+    ("kitchen_printers", KitchenPrinter),
+    ("kitchen_tickets", KitchenTicket),
+    ("kitchen_ticket_dispatches", KitchenTicketDispatch),
     ("inventory_transactions", InventoryTransaction),
     ("settings", AppSetting),
     ("audit_logs", AuditLog),
@@ -119,6 +131,14 @@ def deserialize_val(col: Any, val: Any) -> Any:
             return date.fromisoformat(val_str)
         except Exception:
             return val
+    elif "boolean" in col_type or "bool" in col_type:
+        if isinstance(val, bool):
+            return val
+        if isinstance(val, (int, float)):
+            return bool(val)
+        if isinstance(val, str):
+            return val.lower() in ("true", "1", "yes", "t")
+        return bool(val)
     return val
 
 def dict_to_row(model_cls: Any, d: Dict[str, Any]) -> Any:

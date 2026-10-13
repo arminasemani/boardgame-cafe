@@ -1,5 +1,5 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float, Text
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -7,11 +7,16 @@ class MembershipLevel(Base):
     __tablename__ = "membership_levels"
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(50), unique=True, nullable=False)  # Bronze, Silver, Gold, Platinum
-    persian_name = Column(String(50), nullable=False)        # برنزی, نقره‌ای, طلایی, پلاتینیومی
+    name = Column(String(50), unique=True, nullable=False)  # Bronze, Silver, Gold, Platinum or custom name
+    persian_name = Column(String(50), nullable=False)        # برنزی, نقره‌ای, طلایی, یا نام دلخواه
+    tier_type = Column(String(30), default="points", nullable=False)  # "points" (امتیاز محور) | "purchase" (خریدنی / اشتراکی)
     min_points = Column(Integer, nullable=False, default=0)
+    min_spend = Column(Float, nullable=False, default=0.0)  # حداقل مبلغ خرید یا هزینه خرید اشتراک به تومان
     discount_percent = Column(Float, nullable=False, default=0.0)
-    perk_description = Column(String(255), nullable=True)
+    description = Column(Text, nullable=True)               # توضیحات کامل سطح و شرایط احراز
+    benefits = Column(Text, nullable=True)                  # مزایا و امکانات به صورت متن یا لیست
+    perk_description = Column(String(255), nullable=True)   # برای سازگاری با کدهای قبلی
+    display_order = Column(Integer, default=0, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 

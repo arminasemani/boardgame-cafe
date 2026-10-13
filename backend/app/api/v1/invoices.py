@@ -294,9 +294,11 @@ def update_invoice(
         invoice.notes = update_data["notes"]
 
     if "payment_method" in update_data and update_data["payment_method"]:
-        invoice.payment_method = update_data["payment_method"]
+        from app.services.session_service import validate_payment_method
+        clean_pm = validate_payment_method(db, update_data["payment_method"], allow_existing=old_method)
+        invoice.payment_method = clean_pm
         for pmt in invoice.payments:
-            pmt.payment_method = update_data["payment_method"]
+            pmt.payment_method = clean_pm
 
     if "created_at" in update_data and update_data["created_at"]:
         invoice.created_at = update_data["created_at"]

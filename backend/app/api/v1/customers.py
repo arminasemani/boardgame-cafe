@@ -11,7 +11,7 @@ from app.models.session import GameSession
 from app.models.order import Order
 from app.schemas.customer import (
     CustomerOut, CustomerDetailOut, CustomerCreate, CustomerUpdate,
-    MembershipLevelOut, MembershipLevelUpdate, CustomerVisitCreate, CustomerVisitOut, CustomerPointsAdjust,
+    MembershipLevelCreate, MembershipLevelOut, MembershipLevelUpdate, CustomerVisitCreate, CustomerVisitOut, CustomerPointsAdjust,
     UpgradeSubscriptionRequest
 )
 from app.services.customer_service import recalculate_customer_membership, award_customer_points
@@ -22,10 +22,64 @@ router = APIRouter()
 @router.get("/membership-levels", response_model=List[MembershipLevelOut])
 @router.get("/membership-levels/all", response_model=List[MembershipLevelOut])
 def list_membership_levels(
+    active_only: bool = False,
+    tier_type: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    return db.query(MembershipLevel).order_by(MembershipLevel.discount_percent).all()
+    query = db.query(MembershipLevel)
+    if active_only:
+        query = query.filter(MembershipLevel.is_active == True)
+    if tier_type:
+        query = query.filter(MembershipLevel.tier_type == tier_type)
+    return query.order_by(MembershipLevel.display_order.asc(), MembershipLevel.min_points.asc(), MembershipLevel.discount_percent.asc()).all()
+
+@router.post("/membership-levels", response_model=MembershipLevelOut)
+def create_membership_level(
+    lvl_in: MembershipLevelCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin)
+):
+    clean_name = lvl_in.name.strip()
+    existing = db.query(MembershipLevel).filter(
+        (func.lower(MembershipLevel.name) == clean_name.lower()) |
+        (MembershipLevel.persian_name == lvl_in.persian_name.strip())
+    ).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="سطح عضویت با این نام از قبل وجود دارد")
+
+    lvl = MembershipLevel(
+        name=clean_name,
+        persian_name=lvl_in.persian_name.strip(),
+        tier_type=lvl_in.tier_type or "points",
+        min_points=lvl_in.min_points or 0,
+        min_spend=lvl_in.min_spend or 0.0,
+        discount_percent=lvl_in.discount_percent or 0.0,
+        description=lvl_in.description.strip() if lvl_in.description else None,
+        benefits=lvl_in.benefits.strip() if lvl_in.benefits else None,
+        perk_description=lvl_in.perk_description or lvl_in.benefits or lvl_in.description,
+        display_order=lvl_in.display_order or 0,
+        is_active=lvl_in.is_active if lvl_in.is_active is not None else True
+    )
+    db.add(lvl)
+    db.commit()
+    db.refresh(lvl)
+
+    # Re-evaluate customers if points tier
+    if lvl.tier_type == "points":
+        for cust in db.query(Customer).all():
+            recalculate_customer_membership(db, cust)
+
+    log_action(
+        db,
+        username=admin.username,
+        action="CREATE_MEMBERSHIP_LEVEL",
+        entity="MembershipLevel",
+        entity_id=str(lvl.id),
+        details=f"ایجاد سطح عضویت جدید «{lvl.persian_name}» (نوع: {lvl.tier_type})",
+        user_id=admin.id
+    )
+    return lvl
 
 @router.put("/membership-levels/{level_id}", response_model=MembershipLevelOut)
 def update_membership_level(
@@ -37,10 +91,21 @@ def update_membership_level(
     lvl = db.query(MembershipLevel).filter(MembershipLevel.id == level_id).first()
     if not lvl:
         raise HTTPException(status_code=404, detail="سطح عضویت یافت نشد")
-        
+
     update_data = lvl_in.dict(exclude_unset=True)
-    for field, val in update_data.items():
-        setattr(lvl, field, val)
+    if "name" in update_data and update_data["name"]:
+        clean_name = update_data["name"].strip()
+        conflict = db.query(MembershipLevel).filter(func.lower(MembershipLevel.name) == clean_name.lower(), MembershipLevel.id != level_id).first()
+        if conflict:
+            raise HTTPException(status_code=400, detail="سطح عضویت دیگری با این نام انگلیسی وجود دارد")
+        lvl.name = clean_name
+
+    if "persian_name" in update_data and update_data["persian_name"]:
+        lvl.persian_name = update_data["persian_name"].strip()
+
+    for field in ["tier_type", "min_points", "min_spend", "discount_percent", "description", "benefits", "perk_description", "display_order", "is_active"]:
+        if field in update_data and update_data[field] is not None:
+            setattr(lvl, field, update_data[field])
 
     db.commit()
     db.refresh(lvl)
@@ -56,10 +121,41 @@ def update_membership_level(
         action="UPDATE_MEMBERSHIP_LEVEL",
         entity="MembershipLevel",
         entity_id=str(lvl.id),
-        details=f"تغییر آستانه سطح عضویت {lvl.persian_name} به {lvl.min_points} امتیاز و {lvl.discount_percent}٪ تخفیف",
+        details=f"ویرایش مشخصات سطح عضویت {lvl.persian_name} (نوع: {lvl.tier_type})",
         user_id=admin.id
     )
     return lvl
+
+@router.delete("/membership-levels/{level_id}")
+def delete_membership_level(
+    level_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin)
+):
+    lvl = db.query(MembershipLevel).filter(MembershipLevel.id == level_id).first()
+    if not lvl:
+        raise HTTPException(status_code=404, detail="سطح عضویت یافت نشد")
+
+    customer_count = db.query(Customer).filter(Customer.membership_level_id == level_id).count()
+    if customer_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"این سطح عضویت دارای {customer_count} مشتری متصل است و جهت حفظ تاریخچه قابل حذف نیست. می‌توانید آن را غیرفعال (Deactivate) نمایید."
+        )
+
+    db.delete(lvl)
+    db.commit()
+
+    log_action(
+        db,
+        username=admin.username,
+        action="DELETE_MEMBERSHIP_LEVEL",
+        entity="MembershipLevel",
+        entity_id=str(level_id),
+        details=f"حذف سطح عضویت {lvl.persian_name}",
+        user_id=admin.id
+    )
+    return {"message": f"سطح عضویت «{lvl.persian_name}» با موفقیت حذف شد."}
 
 @router.get("", response_model=List[CustomerOut])
 def list_customers(
@@ -309,22 +405,32 @@ def upgrade_customer_subscription(
     if not customer:
         raise HTTPException(status_code=404, detail="مشتری یافت نشد")
 
-    req_name = req.level_name.strip().lower()
-    level = db.query(MembershipLevel).filter(
-        (func.lower(MembershipLevel.name) == req_name) |
-        (MembershipLevel.persian_name == req.level_name.strip())
-    ).first()
+    level = None
+    if req.level_id:
+        level = db.query(MembershipLevel).filter(MembershipLevel.id == req.level_id).first()
+    elif req.level_name:
+        req_name = req.level_name.strip().lower()
+        level = db.query(MembershipLevel).filter(
+            (func.lower(MembershipLevel.name) == req_name) |
+            (MembershipLevel.persian_name == req.level_name.strip())
+        ).first()
+        if not level:
+            if "طلا" in req.level_name:
+                level = db.query(MembershipLevel).filter(func.lower(MembershipLevel.name) == "gold").first()
+            elif "پلاتین" in req.level_name:
+                level = db.query(MembershipLevel).filter(func.lower(MembershipLevel.name) == "platinum").first()
 
     if not level:
-        if "طلا" in req.level_name:
-            level = db.query(MembershipLevel).filter(func.lower(MembershipLevel.name) == "gold").first()
-        elif "پلاتین" in req.level_name:
-            level = db.query(MembershipLevel).filter(func.lower(MembershipLevel.name) == "platinum").first()
+        raise HTTPException(status_code=404, detail="سطح عضویت انتخاب‌شده یافت نشد")
 
-    if not level or level.name.lower() not in ["gold", "platinum"]:
+    if not level.is_active:
+        raise HTTPException(status_code=400, detail="سطح عضویت انتخاب‌شده غیرفعال است و امکان ارتقا به آن وجود ندارد")
+
+    is_purchase_type = (getattr(level, "tier_type", "points") == "purchase") or (level.name.lower() in ["gold", "platinum"])
+    if not is_purchase_type:
         raise HTTPException(
             status_code=400,
-            detail="سطح اشتراک انتخاب‌شده نامعتبر است. صرفاً سطوح طلایی یا پلاتینیومی قابل ارتقا هستند."
+            detail="سطح انتخاب‌شده از نوع امتیاز محور است و ارتقای دستی به آن مجاز نیست. ارتقا منحصراً برای سطوح خریدنی/اشتراکی انجام می‌شود."
         )
 
     customer.is_club_member = True

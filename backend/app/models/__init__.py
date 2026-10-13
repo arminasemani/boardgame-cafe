@@ -4,7 +4,7 @@ from app.models.employee import Employee, EmployeeShift
 from app.models.customer import MembershipLevel, Customer, CustomerPointsTransaction, CustomerVisit
 from app.models.shelf import Shelf, ShelfPosition
 from app.models.boardgame import Boardgame
-from app.models.table import CafeTable
+from app.models.table import CafeTable, TableGroup
 from app.models.session import GameSession, GameSessionSegment, SessionParticipant, SessionPlayer, Checkout
 from app.models.setting import AppSetting
 from app.models.reservation import Reservation
@@ -18,6 +18,8 @@ from app.models.inventory import (
     InvoiceInventoryProcessing
 )
 from app.models.game_service import GameServiceItem, SessionGameService
+from app.models.printer import KitchenPrinter, KitchenTicket, KitchenTicketDispatch
+from app.models.payment_method import PaymentMethod
 
 __all__ = [
     "Base",
@@ -32,6 +34,7 @@ __all__ = [
     "ShelfPosition",
     "Boardgame",
     "CafeTable",
+    "TableGroup",
     "GameSession",
     "GameSessionSegment",
     "SessionParticipant",
@@ -58,5 +61,9 @@ __all__ = [
     "InventoryDiscrepancy",
     "InvoiceInventoryProcessing",
     "GameServiceItem",
-    "SessionGameService"
+    "SessionGameService",
+    "KitchenPrinter",
+    "KitchenTicket",
+    "KitchenTicketDispatch",
+    "PaymentMethod"
 ]

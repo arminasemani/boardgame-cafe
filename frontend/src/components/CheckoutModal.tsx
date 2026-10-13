@@ -28,7 +28,8 @@ export default function CheckoutModal({
   const [preview, setPreview] = useState<CheckoutPreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(true);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<'card' | 'cash' | 'points'>('card');
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
+  const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [customDiscount, setCustomDiscount] = useState<number>(0);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -46,6 +47,13 @@ export default function CheckoutModal({
       if (s?.cafe_name) {
         setCafeName(s.cafe_name);
         try { localStorage.setItem('cafe_name', s.cafe_name); } catch (_) {}
+      }
+    }).catch(() => {});
+
+    api.paymentMethods.list({ active_only: true }).then((list) => {
+      setPaymentMethods(list || []);
+      if (list && list.length > 0) {
+        setPaymentMethod(list[0].code);
       }
     }).catch(() => {});
   }, []);
@@ -360,11 +368,9 @@ export default function CheckoutModal({
     const rawServicesFee = settledResult.game_services_fee || 0;
     const calcSubtotal = rawGameFee + rawOrdersFee + rawServicesFee;
     const discountAmount = settledResult.discount_amount || 0;
-    const paymentMethodLabel = settledResult.payment_method === 'card'
-      ? 'کارت‌خوان بانکی'
-      : settledResult.payment_method === 'cash'
-      ? 'وجه نقد'
-      : 'کسر امتیاز وفاداری';
+    const settledMethodCode = settledResult?.payment_method || paymentMethod;
+    const matchedMethod = paymentMethods.find((m) => m.code === settledMethodCode);
+    const paymentMethodLabel = matchedMethod ? matchedMethod.name : (settledMethodCode === 'card' ? 'کارت‌خوان بانکی' : (settledMethodCode === 'cash' ? 'وجه نقد' : settledMethodCode));
 
     let rowNumber = 1;
 
@@ -386,7 +392,7 @@ export default function CheckoutModal({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-slate-700 print:text-black mt-3 pt-2.5 border-t border-dashed border-slate-300 print:border-black text-right font-medium">
                 <div>شماره فاکتور: <strong className="font-mono font-bold">{settledResult.invoice_number || `INV-${settledResult.id || ''}`}</strong></div>
                 <div>تاریخ: <strong>{toJalaliDisplay(settledResult.created_at || new Date().toISOString(), true)}</strong></div>
-                <div>میز: <strong>{preview?.table_number ? `میز شماره ${toPersianDigits(preview.table_number)}` : 'سفارش آزاد'}</strong></div>
+                <div>میز: <strong>{table?.name || (preview as any)?.table_name || (preview?.table_number ? `میز شماره ${toPersianDigits(preview.table_number)}` : 'سفارش آزاد')}</strong></div>
                 <div>مشتری: <strong>{customerName}</strong></div>
               </div>
             </div>
@@ -564,8 +570,8 @@ export default function CheckoutModal({
             <div>
               <h2 className="font-extrabold text-lg text-slate-900">
                 {preview?.is_non_boardgame
-                  ? `تسویه فاکتور کافه میز ${toPersianDigits(preview.table_number || '')} (غیر بردگیم)`
-                  : `تسویه حساب میز ${toPersianDigits(preview?.table_number || '')}`}
+                  ? `تسویه فاکتور کافه ${table?.name || (preview as any)?.table_name || `میز ${toPersianDigits(preview?.table_number || '')}`} (غیر بردگیم)`
+                  : `تسویه حساب ${table?.name || (preview as any)?.table_name || `میز ${toPersianDigits(preview?.table_number || '')}`}`}
               </h2>
               <p className="text-xs text-slate-500">
                 {preview?.is_non_boardgame
@@ -618,7 +624,7 @@ export default function CheckoutModal({
                 </div>
                 <div className="flex justify-between items-center text-slate-600">
                   <span>میز:</span>
-                  <span className="font-bold text-slate-800">میز شماره {toPersianDigits(preview.table_number || "")}</span>
+                  <span className="font-bold text-slate-800">{table?.name || (preview as any)?.table_name || `میز شماره ${toPersianDigits(preview.table_number || "")}`}</span>
                 </div>
                 <div className="text-[11px] text-purple-900 bg-purple-100/60 p-2 rounded-lg font-medium">
                   در این حالت فروش سرویس بازی ۰ تومان محاسبه شده و فقط اقلام سفارش کافه تسویه می‌گردند.
@@ -1273,26 +1279,28 @@ export default function CheckoutModal({
             {/* Payment Method */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-2">روش پرداخت:</label>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { id: 'card', label: '💳 کارت‌خوان' },
-                  { id: 'cash', label: '💵 وجه نقد' },
-                  { id: 'points', label: '⭐ کسر امتیاز' },
-                ].map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setPaymentMethod(m.id as any)}
-                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
-                      paymentMethod === m.id
-                        ? 'bg-amber-800 text-white border-amber-800 shadow-xs'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
+              {paymentMethods.length === 0 ? (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-bold text-center">
+                  ⚠️ هیچ روش پرداختی در سامانه فعال نیست. لطفاً ابتدا در بخش تنظیمات توسط مدیر ارشد حداقل یک روش پرداخت تعریف فرمایید.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {paymentMethods.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setPaymentMethod(m.code)}
+                      className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
+                        paymentMethod === m.code
+                          ? 'bg-amber-800 text-white border-amber-800 shadow-xs'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {m.name}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Action Buttons: Separate Settlement and Settlement with Print */}

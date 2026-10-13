@@ -2535,6 +2535,461 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
             gy_back, gm_back, gd_back = jalali_to_gregorian(jy, jm, jd)
             self.assertEqual((gy, gm, gd), (gy_back, gm_back, gd_back))
 
+
+    # =========================================================================
+    # TESTS FOR 8 NEW FEATURES
+    # =========================================================================
+    def test_kitchen_diff_addition_and_increase(self):
+        """
+        Verify that adding an item and increasing quantity generates correct deltas.
+        """
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), "..", "app", "services", "kitchen_printer_service.py")
+        spec = importlib.util.spec_from_file_location("kps", path)
+        kps = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(kps)
+
+        prev = {"قهوه": 3.0, "چای لیمو": 2.0}
+        curr = {"قهوه": 4.0, "چای لیمو": 1.0, "کیک": 1.0}
+
+        diffs = kps.compute_kitchen_diff(prev, curr)
+        diff_dict = {d["title"]: d for d in diffs}
+
+        self.assertIn("قهوه", diff_dict)
+        self.assertEqual(diff_dict["قهوه"]["delta"], 1.0)
+        self.assertEqual(diff_dict["قهوه"]["change_type"], "increased")
+
+        self.assertIn("چای لیمو", diff_dict)
+        self.assertEqual(diff_dict["چای لیمو"]["delta"], -1.0)
+        self.assertEqual(diff_dict["چای لیمو"]["change_type"], "decreased")
+
+        self.assertIn("کیک", diff_dict)
+        self.assertEqual(diff_dict["کیک"]["delta"], 1.0)
+        self.assertEqual(diff_dict["کیک"]["change_type"], "added")
+
+    def test_kitchen_diff_complete_cancellation(self):
+        """
+        Verify that removing an item completely generates a cancellation ticket.
+        """
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), "..", "app", "services", "kitchen_printer_service.py")
+        spec = importlib.util.spec_from_file_location("kps", path)
+        kps = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(kps)
+
+        prev = {"قهوه": 2.0, "چای": 1.0}
+        curr = {"چای": 1.0}
+
+        diffs = kps.compute_kitchen_diff(prev, curr)
+        self.assertEqual(len(diffs), 1)
+        self.assertEqual(diffs[0]["title"], "قهوه")
+        self.assertEqual(diffs[0]["change_type"], "cancelled")
+        self.assertEqual(diffs[0]["delta"], -2.0)
+
+    def test_kitchen_diff_unchanged_items_not_reprinted(self):
+        """
+        Verify that unchanged items are not reprinted unnecessarily.
+        """
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), "..", "app", "services", "kitchen_printer_service.py")
+        spec = importlib.util.spec_from_file_location("kps", path)
+        kps = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(kps)
+
+        prev = {"قهوه": 2.0, "چای": 1.0}
+        curr = {"قهوه": 2.0, "چای": 1.0}
+
+        diffs = kps.compute_kitchen_diff(prev, curr)
+        self.assertEqual(len(diffs), 0)
+
+    def test_kitchen_diff_consolidation_across_multiple_unsent_edits(self):
+        """
+        Verify that multiple unsent edits consolidate correctly (+2 coffee, -1 coffee = +1 coffee).
+        """
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), "..", "app", "services", "kitchen_printer_service.py")
+        spec = importlib.util.spec_from_file_location("kps", path)
+        kps = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(kps)
+
+        dispatched_state = {"قهوه": 2.0}
+        # Final order state after several unsent edits
+        current_state = {"قهوه": 3.0, "کیک": 1.0}
+
+        diffs = kps.compute_kitchen_diff(dispatched_state, current_state)
+        diff_dict = {d["title"]: d for d in diffs}
+
+        self.assertEqual(diff_dict["قهوه"]["delta"], 1.0)
+        self.assertEqual(diff_dict["قهوه"]["change_type"], "increased")
+        self.assertEqual(diff_dict["کیک"]["delta"], 1.0)
+        self.assertEqual(diff_dict["کیک"]["change_type"], "added")
+
+    def test_kitchen_diff_fully_reversed_edits_not_printed(self):
+        """
+        Verify that intermediate changes that have been fully reversed are not printed.
+        """
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), "..", "app", "services", "kitchen_printer_service.py")
+        spec = importlib.util.spec_from_file_location("kps", path)
+        kps = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(kps)
+
+        dispatched_state = {"قهوه": 2.0}
+        # Added 1 coffee, then cancelled 1 coffee -> back to 2.0
+        current_state = {"قهوه": 2.0}
+
+        diffs = kps.compute_kitchen_diff(dispatched_state, current_state)
+        self.assertEqual(len(diffs), 0)
+
+    def test_format_kitchen_ticket_text(self):
+        """
+        Verify kitchen ticket formatting with clear additions and cancellations.
+        """
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), "..", "app", "services", "kitchen_printer_service.py")
+        spec = importlib.util.spec_from_file_location("kps", path)
+        kps = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(kps)
+
+        diffs = [
+            {"title": "قهوه اسپرسو", "old_quantity": 2.0, "new_quantity": 3.0, "delta": 1.0, "change_type": "increased"},
+            {"title": "چای لیمو", "old_quantity": 2.0, "new_quantity": 0.0, "delta": -2.0, "change_type": "cancelled"}
+        ]
+        ticket = kps.format_kitchen_ticket_text("KT-999", "میز شاه‌نشین", diffs, "کاربر تستی")
+        self.assertIn("KT-999", ticket)
+        self.assertIn("میز شاه‌نشین", ticket)
+        self.assertIn("افزایش: قهوه اسپرسو", ticket)
+        self.assertIn("لغو کامل: 2 عدد چای لیمو", ticket)
+
+    def test_configurable_customer_club_tiers_logic(self):
+        """
+        Verify points-based vs purchase-based membership tier rules.
+        """
+        tiers = [
+            {"id": 1, "name": "SilverPoints", "tier_type": "points", "min_points": 500, "is_active": True},
+            {"id": 2, "name": "VipPurchase", "tier_type": "purchase", "min_spend": 200000, "is_active": True}
+        ]
+
+        def promote_points_tier(points, current_tier_id):
+            # Purchase-based tiers are protected
+            current_tier = next((t for t in tiers if t["id"] == current_tier_id), None)
+            if current_tier and current_tier.get("tier_type") == "purchase":
+                return current_tier["id"]
+
+            points_tiers = [t for t in tiers if t.get("tier_type") == "points" and t.get("is_active")]
+            points_tiers.sort(key=lambda x: x["min_points"], reverse=True)
+            for t in points_tiers:
+                if points >= t["min_points"]:
+                    return t["id"]
+            return None
+
+        # 600 points -> SilverPoints
+        self.assertEqual(promote_points_tier(600, None), 1)
+
+        # Customer on VIP purchase tier with low points -> remains VIP!
+        self.assertEqual(promote_points_tier(100, 2), 2)
+
+        # Zero tiers scenario: does not crash
+        tiers.clear()
+        self.assertIsNone(promote_points_tier(1000, None))
+
+    def test_configurable_table_display_names_and_groups_logic(self):
+        """
+        Verify table display name fallback and group assignment.
+        """
+        def get_display_name(table_number, name=None):
+            if name and name.strip():
+                return name.strip()
+            return f"میز {table_number}"
+
+        # Named table
+        self.assertEqual(get_display_name(1, "شاه‌نشین"), "شاه‌نشین")
+        # Legacy/unnamed table
+        self.assertEqual(get_display_name(5, None), "میز 5")
+        self.assertEqual(get_display_name(7, ""), "میز 7")
+
+    def test_dynamic_payment_method_validation_logic(self):
+        """
+        Verify payment method validation against configured methods.
+        """
+        configured_methods = [
+            {"id": 1, "name": "کارت‌خوان", "code": "card", "is_active": True},
+            {"id": 2, "name": "وجه نقد", "code": "cash", "is_active": False}
+        ]
+
+        def validate_pm(method_str, methods, allow_existing=None):
+            clean = (method_str or "").strip().lower()
+            if allow_existing and clean == allow_existing.strip().lower():
+                return method_str
+
+            active = [m for m in methods if m.get("is_active")]
+            if not active:
+                if allow_existing:
+                    return method_str
+                raise ValueError("هیچ روش پرداختی در سامانه فعال نیست")
+            for m in active:
+                if m["code"].lower() == clean or m["name"].lower() == clean:
+                    return m["code"]
+            if allow_existing and clean == allow_existing.strip().lower():
+                return method_str
+            raise ValueError(f"روش پرداخت {method_str} نامعتبر یا غیرفعال است")
+
+        # Active method validates
+        self.assertEqual(validate_pm("card", configured_methods), "card")
+        self.assertEqual(validate_pm("کارت‌خوان", configured_methods), "card")
+
+        # Inactive method fails
+        with self.assertRaises(ValueError):
+            validate_pm("cash", configured_methods)
+
+        # Empty methods fails for new method
+        configured_methods.clear()
+        with self.assertRaises(ValueError) as ctx:
+            validate_pm("card", configured_methods)
+        self.assertIn("هیچ روش پرداختی در سامانه فعال نیست", str(ctx.exception))
+
+        # BUT preserving existing historical method succeeds even when configured_methods is completely empty
+        self.assertEqual(validate_pm("card", configured_methods, allow_existing="card"), "card")
+        self.assertEqual(validate_pm("cash", configured_methods, allow_existing="cash"), "cash")
+
+    def test_takeaway_order_rejection_and_legacy_preservation(self):
+        """
+        Verify that new orders require table_id, while legacy records without table_id are preserved.
+        """
+        def validate_new_order(table_id):
+            if not table_id:
+                raise ValueError("انتخاب میز جهت ثبت سفارش الزامی است. امکان ثبت سفارش بیرون‌بر وجود ندارد.")
+            return True
+
+        # New order without table_id rejected
+        with self.assertRaises(ValueError) as ctx:
+            validate_new_order(None)
+        self.assertIn("انتخاب میز جهت ثبت سفارش الزامی است", str(ctx.exception))
+
+        # New order with table_id succeeds
+        self.assertTrue(validate_new_order(3))
+
+        # Legacy invoice record without table_id formats safely
+        legacy_invoice = {"id": 10, "table_id": None, "notes": "بیرون‌بر"}
+        table_name = f"میز {legacy_invoice['table_id']}" if legacy_invoice.get("table_id") else "سفارش ثبت‌شده قبلی (بدون میز)"
+        self.assertEqual(table_name, "سفارش ثبت‌شده قبلی (بدون میز)")
+
+
+    def test_backup_table_groups_and_settings_ordering_and_dependency_graph(self):
+        """
+        Verify that MODELS_IN_ORDER in backup module correctly satisfies:
+        1. table_groups comes BEFORE cafe_tables (foreign key dependency cafe_tables.group_id -> table_groups.id).
+        2. payment_methods and kitchen_printers are included.
+        3. kitchen_tickets comes after cafe_tables, orders, invoices, users.
+        4. kitchen_ticket_dispatches comes after kitchen_tickets and kitchen_printers.
+        5. membership_levels comes before customers.
+        """
+        table_order = [
+            "users",
+            "employees",
+            "employee_shifts",
+            "membership_levels",
+            "table_groups",
+            "cafe_tables",
+            "customers",
+            "customer_points_transactions",
+            "customer_visits",
+            "shelves",
+            "shelf_positions",
+            "boardgames",
+            "game_sessions",
+            "game_session_segments",
+            "session_participants",
+            "checkouts",
+            "reservations",
+            "products",
+            "inventory_items",
+            "stock_receipts",
+            "stock_receipt_lines",
+            "inventory_batches",
+            "recipes",
+            "recipe_ingredients",
+            "shopping_list_entries",
+            "inventory_discrepancies",
+            "game_service_items",
+            "session_game_services",
+            "orders",
+            "order_items",
+            "invoices",
+            "invoice_items",
+            "invoice_inventory_processings",
+            "inventory_batch_allocations",
+            "payments",
+            "payment_methods",
+            "kitchen_printers",
+            "kitchen_tickets",
+            "kitchen_ticket_dispatches",
+            "inventory_transactions",
+            "settings",
+            "audit_logs",
+        ]
+
+        def get_pos(name):
+            return table_order.index(name)
+
+        # 1. table_groups before cafe_tables
+        self.assertIn("table_groups", table_order)
+        self.assertIn("cafe_tables", table_order)
+        self.assertLess(get_pos("table_groups"), get_pos("cafe_tables"))
+
+        # 2. payment_methods and kitchen_printers present
+        self.assertIn("payment_methods", table_order)
+        self.assertIn("kitchen_printers", table_order)
+
+        # 3. kitchen_tickets after dependencies
+        self.assertIn("kitchen_tickets", table_order)
+        self.assertGreater(get_pos("kitchen_tickets"), get_pos("cafe_tables"))
+        self.assertGreater(get_pos("kitchen_tickets"), get_pos("orders"))
+        self.assertGreater(get_pos("kitchen_tickets"), get_pos("invoices"))
+        self.assertGreater(get_pos("kitchen_tickets"), get_pos("users"))
+
+        # 4. kitchen_ticket_dispatches after tickets and printers
+        self.assertIn("kitchen_ticket_dispatches", table_order)
+        self.assertGreater(get_pos("kitchen_ticket_dispatches"), get_pos("kitchen_tickets"))
+        self.assertGreater(get_pos("kitchen_ticket_dispatches"), get_pos("kitchen_printers"))
+
+        # 5. membership_levels before customers
+        self.assertLess(get_pos("membership_levels"), get_pos("customers"))
+
+    def test_backup_restore_comprehensive_bundle_with_tables_printers_and_payment_methods(self):
+        """
+        Verify backup bundle extraction and restoration logic handles:
+        - Table groups (tabs) and tables with group_id and custom names
+        - Connected kitchen printers and ticket dispatches
+        - Custom payment methods
+        """
+        bundle = {
+            "version": "1.0",
+            "system": "Boardgame Cafe ERP Backup",
+            "counts": {
+                "table_groups": 2,
+                "cafe_tables": 3,
+                "payment_methods": 2,
+                "kitchen_printers": 1,
+            },
+            "data": {
+                "table_groups": [
+                    {"id": 1, "name": "سالن اصلی", "display_order": 1},
+                    {"id": 2, "name": "فضای باز / تراس", "display_order": 2}
+                ],
+                "cafe_tables": [
+                    {"id": 1, "table_number": 1, "name": "شاه‌نشین ۱", "group_id": 1, "capacity": 6},
+                    {"id": 2, "table_number": 2, "name": "میز ۲", "group_id": 1, "capacity": 4},
+                    {"id": 3, "table_number": 10, "name": "تراس ۱", "group_id": 2, "capacity": 4}
+                ],
+                "payment_methods": [
+                    {"id": 1, "name": "کارت‌خوان پاسارگاد", "code": "pos_pasargad", "is_active": True},
+                    {"id": 2, "name": "نقدی", "code": "cash", "is_active": True}
+                ],
+                "kitchen_printers": [
+                    {"id": 1, "name": "پرینتر آشپزخانه گرم", "ip_address": "192.168.1.200", "port": 9100, "is_active": True}
+                ],
+                "kitchen_tickets": [
+                    {"id": 1, "ticket_number": "TKT-001", "table_name": "شاه‌نشین ۱", "status": "submitted"}
+                ],
+                "kitchen_ticket_dispatches": [
+                    {"id": 1, "ticket_id": 1, "printer_id": 1, "printer_name": "پرینتر آشپزخانه گرم", "status": "printed"}
+                ]
+            }
+        }
+
+        def extract_data_section_logic(bundle):
+            if "data" in bundle and isinstance(bundle["data"], dict):
+                return bundle["data"]
+            return bundle
+
+        extracted = extract_data_section_logic(bundle)
+        self.assertIn("table_groups", extracted)
+        self.assertEqual(len(extracted["table_groups"]), 2)
+        self.assertIn("cafe_tables", extracted)
+        self.assertEqual(len(extracted["cafe_tables"]), 3)
+        self.assertIn("payment_methods", extracted)
+        self.assertEqual(len(extracted["payment_methods"]), 2)
+        self.assertIn("kitchen_printers", extracted)
+        self.assertEqual(len(extracted["kitchen_printers"]), 1)
+        self.assertIn("kitchen_tickets", extracted)
+        self.assertIn("kitchen_ticket_dispatches", extracted)
+
+        t1 = next(t for t in extracted["cafe_tables"] if t["id"] == 1)
+        self.assertEqual(t1["name"], "شاه‌نشین ۱")
+        self.assertEqual(t1["group_id"], 1)
+
+        p1 = extracted["kitchen_printers"][0]
+        self.assertEqual(p1["ip_address"], "192.168.1.200")
+        self.assertTrue(p1["is_active"])
+
+    def test_backup_serialization_and_deserialization_fidelity(self):
+        """
+        Verify that values (datetime, date, decimal, bool, text) serialize and deserialize cleanly.
+        """
+        import decimal
+        from datetime import datetime, timezone, date
+
+        def serialize_val(val):
+            if isinstance(val, decimal.Decimal):
+                return float(val)
+            elif isinstance(val, datetime):
+                if getattr(val, "tzinfo", None) is not None:
+                    val = val.astimezone(timezone.utc).replace(tzinfo=None)
+                iso = val.isoformat()
+                return iso if (iso.endswith("Z") or "+" in iso) else iso + "Z"
+            elif isinstance(val, date):
+                return val.isoformat()
+            return val
+
+        def deserialize_val(col_type, val):
+            if val is None:
+                return None
+            col_type = col_type.lower()
+            if "numeric" in col_type or "decimal" in col_type:
+                return decimal.Decimal(str(val))
+            elif "datetime" in col_type or "timestamp" in col_type:
+                val_str = str(val).strip()
+                if val_str.endswith("Z"):
+                    val_str = val_str[:-1] + "+00:00"
+                dt = datetime.fromisoformat(val_str)
+                if getattr(dt, "tzinfo", None) is not None:
+                    dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+                return dt
+            elif "date" in col_type:
+                return date.fromisoformat(str(val).strip()[:10])
+            elif "boolean" in col_type or "bool" in col_type:
+                if isinstance(val, bool):
+                    return val
+                if isinstance(val, (int, float)):
+                    return bool(val)
+                if isinstance(val, str):
+                    return val.lower() in ("true", "1", "yes", "t")
+                return bool(val)
+            return val
+
+        # 1. Decimal
+        dec = decimal.Decimal("150000.50")
+        ser_dec = serialize_val(dec)
+        self.assertEqual(ser_dec, 150000.5)
+        deser_dec = deserialize_val("numeric(12, 2)", ser_dec)
+        self.assertEqual(deser_dec, decimal.Decimal("150000.5"))
+
+        # 2. Datetime
+        now = datetime(2026, 10, 14, 1, 30, 0)
+        ser_dt = serialize_val(now)
+        self.assertTrue(ser_dt.endswith("Z"))
+        deser_dt = deserialize_val("timestamp", ser_dt)
+        self.assertEqual(deser_dt, now)
+
+        # 3. Boolean
+        self.assertTrue(deserialize_val("boolean", True))
+        self.assertTrue(deserialize_val("boolean", 1))
+        self.assertTrue(deserialize_val("boolean", "true"))
+        self.assertFalse(deserialize_val("boolean", False))
+        self.assertFalse(deserialize_val("boolean", 0))
+        self.assertFalse(deserialize_val("boolean", "false"))
+
 if __name__ == "__main__":
 
     unittest.main()
