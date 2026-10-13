@@ -285,7 +285,7 @@ export default function CheckoutModal({
     }
   }
 
-  async function handleConfirmCheckout() {
+  async function handleConfirmCheckout(withPrint: boolean = true) {
     if (selectedParticipantIds.length === 0 && selectedOrderItemIds.length === 0 && selectedGameServiceIds.length === 0) {
       showToast('لطفاً حداقل یک ورودی بازیکن، سفارش کافه یا خدمت بازی را برای تسویه انتخاب کنید', 'error');
       return;
@@ -325,15 +325,19 @@ export default function CheckoutModal({
               : 'تسویه زودهنگام اقلام انتخابی انجام شد و فاکتور تفکیکی صادر گردید'),
         'success'
       );
-      setSettledResult({
-        ...res,
-        preview,
-        settled_participants: selectedParticipants,
-        settled_orders: selectedOrderItems,
-        is_early_settlement: !isFullSettlement,
-        is_non_boardgame: preview?.is_non_boardgame,
-      });
       onSuccess();
+      if (withPrint) {
+        setSettledResult({
+          ...res,
+          preview,
+          settled_participants: selectedParticipants,
+          settled_orders: selectedOrderItems,
+          is_early_settlement: !isFullSettlement,
+          is_non_boardgame: preview?.is_non_boardgame,
+        });
+      } else {
+        onClose();
+      }
     } catch (err: any) {
       showToast(err.message || 'خطا در ثبت تسویه حساب', 'error');
     } finally {
@@ -1291,30 +1295,37 @@ export default function CheckoutModal({
               </div>
             </div>
 
-            {/* Action Buttons */}
-            <div className="pt-3 flex gap-3">
+            {/* Action Buttons: Separate Settlement and Settlement with Print */}
+            <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 py-3 px-4 border border-slate-200 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-50"
+                className="py-2.5 px-4 border border-slate-200 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-all order-3 sm:order-1"
               >
                 انصراف
               </button>
+              
               <button
                 type="button"
-                onClick={handleConfirmCheckout}
-                disabled={submitting || (selectedParticipantIds.length === 0 && selectedOrderItemIds.length === 0)}
-                className={`flex-2 py-3 px-4 rounded-xl text-sm font-extrabold shadow-md transition-all disabled:opacity-50 flex items-center justify-center gap-2 ${
-                  isFullSettlement
-                    ? 'bg-emerald-800 hover:bg-emerald-900 text-white'
-                    : 'bg-amber-800 hover:bg-amber-900 text-white'
-                }`}
+                onClick={() => handleConfirmCheckout(false)}
+                disabled={submitting || (selectedParticipantIds.length === 0 && selectedOrderItemIds.length === 0 && selectedGameServiceIds.length === 0)}
+                className="flex-1 py-2.5 px-4 bg-slate-700 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-bold shadow-xs transition-all disabled:opacity-50 flex items-center justify-center gap-1.5 order-2"
+                title="تسویه حساب بدون چاپ فاکتور و بازگشت به میز"
               >
-                {submitting ? 'در حال ثبت تسویه...' : isFullSettlement ? (
-                  <><span>🧾</span> تایید تسویه کامل و بستن میز ({formatPrice(finalPayable)})</>
-                ) : (
-                  <><span>⚡</span> تسویه زودهنگام اقلام انتخابی ({formatPrice(finalPayable)})</>
-                )}
+                <span>✅</span>
+                <span>{submitting ? 'در حال ثبت...' : 'تسویه بدون چاپ'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleConfirmCheckout(true)}
+                disabled={submitting || (selectedParticipantIds.length === 0 && selectedOrderItemIds.length === 0 && selectedGameServiceIds.length === 0)}
+                className="flex-1 py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs sm:text-sm font-black shadow-md transition-all disabled:opacity-50 flex items-center justify-center gap-1.5 order-1 sm:order-3"
+                title="تسویه حساب و ارسال خودکار برای چاپ فاکتور"
+              >
+                <span>🖨️</span>
+                <span>{submitting ? 'در حال ثبت...' : isFullSettlement ? 'تسویه و چاپ فاکتور' : 'تسویه زودهنگام و چاپ'}</span>
+                <span className="font-mono text-xs opacity-90 mr-1">({formatPrice(finalPayable)})</span>
               </button>
             </div>
           </div>
