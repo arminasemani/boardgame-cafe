@@ -1,6 +1,6 @@
 /**
  * Pure TypeScript Jalali (Shamsi) Calendar Conversion and Formatting Utility
- * Zero external dependencies.
+ * Zero external dependencies. Fully resilient against null, undefined, empty, or malformed inputs.
  */
 
 export const JALALI_MONTH_NAMES = [
@@ -90,15 +90,19 @@ export function gregorianToJalali(gy: number, gm: number, gd: number): [number, 
 }
 
 export function getDaysInJalaliMonth(jy: number, jm: number): number {
+  if (isNaN(jy) || isNaN(jm)) return 30;
   if (jm <= 6) return 31;
   if (jm <= 11) return 30;
-  // Is Jalali leap year?
-  const [gy, gm, gd] = jalaliToGregorian(jy, 12, 30);
-  const [backJy] = gregorianToJalali(gy, gm, gd);
-  return backJy === jy ? 30 : 29;
+  try {
+    const [gy, gm, gd] = jalaliToGregorian(jy, 12, 30);
+    const [backJy] = gregorianToJalali(gy, gm, gd);
+    return backJy === jy ? 30 : 29;
+  } catch {
+    return 29;
+  }
 }
 
-export function toJalaliParts(date: Date | string): {
+export function toJalaliParts(date?: Date | string | null): {
   jy: number;
   jm: number;
   jd: number;
@@ -106,21 +110,67 @@ export function toJalaliParts(date: Date | string): {
   minute: number;
   second: number;
 } {
-  const d = typeof date === 'string' ? new Date(date) : date;
-  if (isNaN(d.getTime())) {
+  try {
+    if (!date) {
+      const now = new Date();
+      const [jy, jm, jd] = gregorianToJalali(now.getFullYear(), now.getMonth() + 1, now.getDate());
+      return { jy, jm, jd, hour: now.getHours(), minute: now.getMinutes(), second: now.getSeconds() };
+    }
+
+    let d: Date;
+    if (date instanceof Date) {
+      d = isNaN(date.getTime()) ? new Date() : date;
+    } else if (typeof date === 'string') {
+      const s = date.trim();
+      if (!s) {
+        const now = new Date();
+        const [jy, jm, jd] = gregorianToJalali(now.getFullYear(), now.getMonth() + 1, now.getDate());
+        return { jy, jm, jd, hour: now.getHours(), minute: now.getMinutes(), second: now.getSeconds() };
+      }
+      // Check if already Jalali string YYYY/MM/DD or YYYY-MM-DD
+      const m = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
+      if (m && Number(m[1]) > 1300 && Number(m[1]) < 1500) {
+        return {
+          jy: Number(m[1]),
+          jm: Number(m[2]),
+          jd: Number(m[3]),
+          hour: 12,
+          minute: 0,
+          second: 0,
+        };
+      }
+      let iso = s;
+      if (iso.includes(' ') && !iso.includes('T')) {
+        iso = iso.replace(' ', 'T');
+      }
+      if (!iso.endsWith('Z') && !/[+-]\d{2}:?\d{2}$/.test(iso)) {
+        iso += 'Z';
+      }
+      d = new Date(iso);
+      if (isNaN(d.getTime())) {
+        d = new Date(s);
+      }
+      if (isNaN(d.getTime())) {
+        d = new Date();
+      }
+    } else {
+      d = new Date();
+    }
+
+    const [jy, jm, jd] = gregorianToJalali(d.getFullYear(), d.getMonth() + 1, d.getDate());
+    return {
+      jy,
+      jm,
+      jd,
+      hour: d.getHours(),
+      minute: d.getMinutes(),
+      second: d.getSeconds(),
+    };
+  } catch {
     const now = new Date();
     const [jy, jm, jd] = gregorianToJalali(now.getFullYear(), now.getMonth() + 1, now.getDate());
     return { jy, jm, jd, hour: now.getHours(), minute: now.getMinutes(), second: now.getSeconds() };
   }
-  const [jy, jm, jd] = gregorianToJalali(d.getFullYear(), d.getMonth() + 1, d.getDate());
-  return {
-    jy,
-    jm,
-    jd,
-    hour: d.getHours(),
-    minute: d.getMinutes(),
-    second: d.getSeconds(),
-  };
 }
 
 export function fromJalaliParts(
@@ -130,8 +180,18 @@ export function fromJalaliParts(
   hour: number = 0,
   minute: number = 0
 ): Date {
-  const [gy, gm, gd] = jalaliToGregorian(jy, jm, jd);
-  return new Date(gy, gm - 1, gd, hour, minute, 0, 0);
+  try {
+    const safeJy = isNaN(jy) ? 1405 : jy;
+    const safeJm = isNaN(jm) ? 1 : Math.max(1, Math.min(12, jm));
+    const maxDays = getDaysInJalaliMonth(safeJy, safeJm);
+    const safeJd = isNaN(jd) ? 1 : Math.max(1, Math.min(maxDays, jd));
+    const safeHour = isNaN(hour) ? 0 : Math.max(0, Math.min(23, hour));
+    const safeMinute = isNaN(minute) ? 0 : Math.max(0, Math.min(59, minute));
+    const [gy, gm, gd] = jalaliToGregorian(safeJy, safeJm, safeJd);
+    return new Date(gy, gm - 1, gd, safeHour, safeMinute, 0, 0);
+  } catch {
+    return new Date();
+  }
 }
 
 export function toJalaliDisplay(isoString?: string | null, includeTime: boolean = true): string {
@@ -145,7 +205,7 @@ export function toJalaliDisplay(isoString?: string | null, includeTime: boolean 
     }
     return `${parts.jd} ${monthName} ${parts.jy} - ${pad(parts.hour)}:${pad(parts.minute)}`;
   } catch {
-    return isoString || '';
+    return String(isoString || '');
   }
 }
 
@@ -156,6 +216,6 @@ export function toJalaliDateString(isoString?: string | null): string {
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${parts.jy}/${pad(parts.jm)}/${pad(parts.jd)}`;
   } catch {
-    return isoString || '';
+    return String(isoString || '');
   }
 }

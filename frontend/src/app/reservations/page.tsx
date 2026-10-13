@@ -5,6 +5,8 @@ import { api } from '@/lib/api';
 import { Reservation, CafeTable, Boardgame } from '@/types';
 import { toPersianDigits, reservationStatusLabels } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
+import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
+import { toJalaliDisplay } from '@/lib/jalali';
 
 const TIME_OPTIONS = [
   '10:00', '10:30', '11:00', '11:30',
@@ -217,7 +219,7 @@ export default function ReservationsPage() {
                         میز {toPersianDigits(r.table?.table_number || r.table_id)}
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-slate-800">{r.reservation_date}</div>
+                        <div className="font-bold text-slate-800">{toJalaliDisplay(r.reservation_date, false) || r.reservation_date}</div>
                         <div className="text-[11px] text-amber-950 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200/60 inline-block mt-0.5">
                           از ساعت {toPersianDigits(sTime)} تا ساعت {toPersianDigits(eTime)}
                         </div>
@@ -346,13 +348,14 @@ export default function ReservationsPage() {
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">تاریخ رزرو:</label>
-                <input
-                  type="date"
+                <ShamsiDateTimePicker
+                  label="تاریخ رزرو (شمسی):"
                   required
+                  includeTime={false}
                   value={resDate}
-                  onChange={(e) => setResDate(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-left font-mono"
+                  onChange={(iso) => {
+                    if (iso) setResDate(iso.slice(0, 10));
+                  }}
                 />
               </div>
 
