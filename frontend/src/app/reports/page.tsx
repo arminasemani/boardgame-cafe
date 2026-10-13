@@ -4,9 +4,103 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { toPersianDigits, formatPrice, formatDurationPersian, formatDateTime } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
+import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 
 export default function ReportsPage() {
   const [activeTab, setActiveTab] = useState<'financial' | 'cafe_items' | 'boardgames' | 'tables' | 'customers'>('financial');
+  // Individual section date filter states (Requirement 3)
+  const [finStart, setFinStart] = useState('');
+  const [finEnd, setFinEnd] = useState('');
+  const [finPreset, setFinPreset] = useState('ALL');
+  const [loadingFin, setLoadingFin] = useState(false);
+
+  const [cafeStart, setCafeStart] = useState('');
+  const [cafeEnd, setCafeEnd] = useState('');
+  const [cafePreset, setCafePreset] = useState('ALL');
+  const [loadingCafe, setLoadingCafe] = useState(false);
+
+  const [bgStart, setBgStart] = useState('');
+  const [bgEnd, setBgEnd] = useState('');
+  const [bgPreset, setBgPreset] = useState('ALL');
+  const [loadingBg, setLoadingBg] = useState(false);
+
+  const [tblStart, setTblStart] = useState('');
+  const [tblEnd, setTblEnd] = useState('');
+  const [tblPreset, setTblPreset] = useState('ALL');
+  const [loadingTbl, setLoadingTbl] = useState(false);
+
+  async function loadFinancialData(start: string = finStart, end: string = finEnd, preset: string = finPreset) {
+    setLoadingFin(true);
+    setFinStart(start);
+    setFinEnd(end);
+    setFinPreset(preset);
+    try {
+      const data = await api.reports.getFinancial({
+        start_date: start || undefined,
+        end_date: end || undefined,
+      });
+      setFinancial(data);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در بارگذاری گزارش مالی', 'error');
+    } finally {
+      setLoadingFin(false);
+    }
+  }
+
+  async function loadCafeItemsData(start: string = cafeStart, end: string = cafeEnd, preset: string = cafePreset) {
+    setLoadingCafe(true);
+    setCafeStart(start);
+    setCafeEnd(end);
+    setCafePreset(preset);
+    try {
+      const data = await api.reports.getPopularCafeItems({
+        start_date: start || undefined,
+        end_date: end || undefined,
+      });
+      setCafeItems(data);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در بارگذاری گزارش اقلام کافه', 'error');
+    } finally {
+      setLoadingCafe(false);
+    }
+  }
+
+  async function loadBoardgamesData(start: string = bgStart, end: string = bgEnd, preset: string = bgPreset) {
+    setLoadingBg(true);
+    setBgStart(start);
+    setBgEnd(end);
+    setBgPreset(preset);
+    try {
+      const data = await api.reports.getBoardgames({
+        start_date: start || undefined,
+        end_date: end || undefined,
+      });
+      setBoardgames(data);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در بارگذاری گزارش بردگیم‌ها', 'error');
+    } finally {
+      setLoadingBg(false);
+    }
+  }
+
+  async function loadTablesData(start: string = tblStart, end: string = tblEnd, preset: string = tblPreset) {
+    setLoadingTbl(true);
+    setTblStart(start);
+    setTblEnd(end);
+    setTblPreset(preset);
+    try {
+      const data = await api.reports.getTables({
+        start_date: start || undefined,
+        end_date: end || undefined,
+      });
+      setTables(data);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در بارگذاری گزارش میزها', 'error');
+    } finally {
+      setLoadingTbl(false);
+    }
+  }
+
   const [cafeItems, setCafeItems] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -29,7 +123,7 @@ export default function ReportsPage() {
     setExportingBgExcel(true);
     try {
       const dateTag = new Date().toISOString().slice(0, 10);
-      await api.reports.exportBoardgamesExcel(`boardgames_report_${dateTag}.xlsx`);
+      await api.reports.exportBoardgamesExcel({ start_date: bgStart || undefined, end_date: bgEnd || undefined }, `boardgames_report_${dateTag}.xlsx`);
       showToast("فایل اکسل نشست‌ها و ساعات بازی تمام بردگیم‌ها با موفقیت دانلود شد", "success");
     } catch (err: any) {
       showToast(err.message || "خطا در دریافت فایل اکسل بردگیم‌ها", "error");
@@ -42,7 +136,7 @@ export default function ReportsPage() {
     setExportingCafeExcel(true);
     try {
       const dateTag = new Date().toISOString().slice(0, 10);
-      await api.reports.exportCafeItemsExcel(`popular_cafe_items_${dateTag}.xlsx`);
+      await api.reports.exportCafeItemsExcel({ start_date: cafeStart || undefined, end_date: cafeEnd || undefined }, `popular_cafe_items_${dateTag}.xlsx`);
       showToast("فایل اکسل رتبه‌بندی، فروش و سهم بازار اقلام کافه با موفقیت دانلود شد", "success");
     } catch (err: any) {
       showToast(err.message || "خطا در دریافت فایل اکسل اقلام کافه", "error");
@@ -55,7 +149,7 @@ export default function ReportsPage() {
     setExportingTablesExcel(true);
     try {
       const dateTag = new Date().toISOString().slice(0, 10);
-      await api.reports.exportTablesExcel(`tables_report_${dateTag}.xlsx`);
+      await api.reports.exportTablesExcel({ start_date: tblStart || undefined, end_date: tblEnd || undefined }, `tables_report_${dateTag}.xlsx`);
       showToast("فایل اکسل کارکرد و نشست‌های تمام میزها با موفقیت دانلود شد", "success");
     } catch (err: any) {
       showToast(err.message || "خطا در دریافت فایل اکسل کارکرد میزها", "error");
@@ -166,6 +260,14 @@ export default function ReportsPage() {
           {/* Financial Tab */}
           {activeTab === 'financial' && financial && (
             <div className="space-y-6">
+              {/* Financial Tab Date Filter */}
+              <ShamsiDateFilter
+                startDate={finStart}
+                endDate={finEnd}
+                activePreset={finPreset}
+                onChange={(start, end, preset) => loadFinancialData(start, end, preset)}
+                title="فیلتر زمانی درآمد و گزارش مالی:"
+              />
               {/* Metric Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
@@ -219,6 +321,14 @@ export default function ReportsPage() {
           {/* Cafe Items Tab */}
           {activeTab === 'cafe_items' && cafeItems && (
             <div className="space-y-6">
+              {/* Cafe Items Tab Date Filter */}
+              <ShamsiDateFilter
+                startDate={cafeStart}
+                endDate={cafeEnd}
+                activePreset={cafePreset}
+                onChange={(start, end, preset) => loadCafeItemsData(start, end, preset)}
+                title="فیلتر زمانی محبوبیت آیتم‌های کافه:"
+              />
               {/* Summary Metric Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs text-center">
@@ -376,6 +486,14 @@ export default function ReportsPage() {
           {/* Boardgames Tab */}
           {activeTab === 'boardgames' && boardgames && (
             <div className="space-y-6">
+              {/* Boardgames Tab Date Filter */}
+              <ShamsiDateFilter
+                startDate={bgStart}
+                endDate={bgEnd}
+                activePreset={bgPreset}
+                onChange={(start, end, preset) => loadBoardgamesData(start, end, preset)}
+                title="فیلتر زمانی محبوبیت بردگیم‌ها:"
+              />
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs text-center">
                   <div className="text-xs text-slate-500 font-bold">کل نشست‌های بازی تکمیل‌شده</div>
@@ -462,6 +580,14 @@ export default function ReportsPage() {
           {/* Tables Tab */}
           {activeTab === 'tables' && tables && (
             <div className="space-y-6">
+              {/* Tables Tab Date Filter */}
+              <ShamsiDateFilter
+                startDate={tblStart}
+                endDate={tblEnd}
+                activePreset={tblPreset}
+                onChange={(start, end, preset) => loadTablesData(start, end, preset)}
+                title="فیلتر زمانی بهره‌وری و کارکرد میزها:"
+              />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs text-center">
                   <div className="text-xs text-slate-500 font-bold">درصد اشغال لحظه‌ای سالن</div>
