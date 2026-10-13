@@ -1197,7 +1197,11 @@ function safeIsoString(val?: any): string {
                     {filteredInvoices.map((inv, idx) => {
                       const isVoid = inv.is_voided || inv.status === 'VOID' || inv.status === 'CANCELLED';
                       return (
-                        <tr key={inv.id} className={isVoid ? 'bg-rose-50/40 text-slate-400 print:text-black' : idx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}>
+                        <tr
+                          key={inv.id}
+                          className={`table-row-avoid-break print:break-inside-avoid ${isVoid ? 'bg-rose-50/40 text-slate-400 print:text-black' : idx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}`}
+                          style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+                        >
                           <td className="p-1.5 print:p-0.5 text-center font-mono text-[9px] print:text-[7pt] border-l border-slate-200 print:border-black">{toPersianDigits(idx + 1)}</td>
                           <td className="p-1.5 print:p-0.5 text-center font-mono font-bold text-slate-900 print:text-black text-[9px] print:text-[7pt] truncate border-l border-slate-200 print:border-black">
                             <span className={isVoid ? 'line-through text-slate-400 print:text-black' : ''}>{inv.invoice_number}</span>
@@ -1232,7 +1236,10 @@ function safeIsoString(val?: any): string {
                     })}
                   </tbody>
                   {/* Totals Summary Footer */}
-                  <tfoot className="bg-slate-100 border-t-2 border-slate-400 print:border-black font-extrabold text-slate-900 print:text-black text-[10px] print:text-[7.5pt]">
+                  <tfoot
+                    className="bg-slate-100 border-t-2 border-slate-400 print:border-black font-extrabold text-slate-900 print:text-black text-[10px] print:text-[7.5pt]"
+                    style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+                  >
                     <tr>
                       <td colSpan={5} className="p-2 text-right font-black border-l border-slate-300 print:border-black">
                         جمع کل فاکتورهای معتبر ({toPersianDigits(validInvoices.length)} فاکتور):

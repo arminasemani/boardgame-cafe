@@ -200,7 +200,7 @@ body {
     visibility: hidden !important;
   }
 
-  /* 2. CRITICAL FOR MULTI-PAGE PRINTING & PAGINATION (Issue 1):
+  /* 2. CRITICAL FOR MULTI-PAGE PRINTING & PAGINATION:
      Reset html, body, and all layout/modal ancestors to prevent scroll clipping */
   html,
   body,
@@ -254,7 +254,99 @@ body {
     margin: 8mm 10mm;
   }
 
-  /* 5. Receipts Multi-page Page Breaks (Issue 1) */
+  /* 5. Invoices Table Report (Issue 1 Fix: No row splitting across pages) */
+  .table-report-print-wrapper {
+    display: block !important;
+    width: 100% !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  table.invoices-report-table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    margin: 6px 0 !important;
+    page-break-inside: auto !important;
+  }
+
+  /* Crucial: Prevent table rows and cells from splitting across 2 pages */
+  table.invoices-report-table tr,
+  table.print-table tr,
+  tr.table-row-avoid-break {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  table.invoices-report-table td,
+  table.invoices-report-table th,
+  td, th {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  table.invoices-report-table thead {
+    display: table-header-group !important;
+  }
+
+  table.invoices-report-table tfoot {
+    display: table-footer-group !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  table.invoices-report-table th,
+  table.invoices-report-table td {
+    padding: 3px 4px !important;
+    border: 1px solid #000000 !important;
+    font-size: 7.5pt !important;
+    line-height: 1.25 !important;
+    color: #000000 !important;
+    word-break: break-word !important;
+    overflow-wrap: break-word !important;
+  }
+
+  table.invoices-report-table th {
+    background-color: #f1f5f9 !important;
+    font-weight: 800 !important;
+  }
+
+  table.invoices-report-table tfoot td {
+    font-weight: 800 !important;
+    background-color: #f8fafc !important;
+  }
+
+  /* 6. QR Code Label Sheets (Issue 2 Fix: Complete QR sets per page, no splitting) */
+  .qr-print-sheet {
+    display: block !important;
+    width: 100% !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .qr-print-sheet:not(:last-child) {
+    page-break-after: always !important;
+    break-after: page !important;
+    margin-bottom: 0 !important;
+  }
+
+  .qr-print-sheet:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  .qr-card-item {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    display: flex !important;
+    box-sizing: border-box !important;
+  }
+
+  /* 7. Receipts Multi-page Page Breaks */
   .print-receipt-item {
     display: block !important;
     position: relative !important;
@@ -289,43 +381,6 @@ body {
     padding: 6mm 8mm !important;
     margin: 0 !important;
     width: 100% !important;
-  }
-
-  /* 6. Invoices Table Report Sizing & Column Visibility (Issue 2) */
-  .table-report-print-wrapper {
-    display: block !important;
-    width: 100% !important;
-    overflow: visible !important;
-    margin: 0 !important;
-    padding: 0 !important;
-  }
-
-  table.invoices-report-table {
-    width: 100% !important;
-    table-layout: fixed !important;
-    border-collapse: collapse !important;
-    margin: 6px 0 !important;
-  }
-
-  table.invoices-report-table th,
-  table.invoices-report-table td {
-    padding: 3px 4px !important;
-    border: 1px solid #000000 !important;
-    font-size: 7.5pt !important;
-    line-height: 1.25 !important;
-    color: #000000 !important;
-    word-break: break-word !important;
-    overflow-wrap: break-word !important;
-  }
-
-  table.invoices-report-table th {
-    background-color: #f1f5f9 !important;
-    font-weight: 800 !important;
-  }
-
-  table.invoices-report-table tfoot td {
-    font-weight: 800 !important;
-    background-color: #f8fafc !important;
   }
 
   /* Standard print-table */
