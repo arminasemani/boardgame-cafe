@@ -390,57 +390,126 @@ export const api = {
   reports: {
     getDashboard: () => request<any>('/reports/dashboard'),
     getCustomers: () => request<any>('/reports/customers'),
-    getBoardgames: () => request<any>('/reports/boardgames'),
-    getTables: () => request<any>('/reports/tables'),
-    getFinancial: () => request<any>('/reports/financial'),
-    getPopularCafeItems: () => request<any>('/reports/cafe-items'),
-    getCafeItems: () => request<any>('/reports/cafe-items'),
-    exportBoardgamesExcel: async (filename?: string) => {
+    getBoardgames: (params?: any) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any>(`/reports/boardgames${qs ? `?${qs}` : ''}`);
+    },
+    getTables: (params?: any) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any>(`/reports/tables${qs ? `?${qs}` : ''}`);
+    },
+    getFinancial: (params?: any) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any>(`/reports/financial${qs ? `?${qs}` : ''}`);
+    },
+    getPopularCafeItems: (params?: any) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any>(`/reports/cafe-items${qs ? `?${qs}` : ''}`);
+    },
+    getCafeItems: (params?: any) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any>(`/reports/cafe-items${qs ? `?${qs}` : ''}`);
+    },
+    exportBoardgamesExcel: async (paramsOrFilename?: any, maybeFilename?: string) => {
       const token = getToken();
       const headers: Record<string, string> = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
-      const url = `${BASE_URL}/reports/boardgames/export/excel`;
+      const q = new URLSearchParams();
+      if (typeof paramsOrFilename === 'object' && paramsOrFilename !== null) {
+        Object.entries(paramsOrFilename).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      const url = `${BASE_URL}/reports/boardgames/export/excel${qs ? `?${qs}` : ''}`;
       const response = await fetch(url, { headers });
       if (!response.ok) throw new Error("خطا در دریافت فایل اکسل گزارش بردگیم‌ها");
       const blob = await response.blob();
       const downloadUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = downloadUrl;
-      a.download = filename || `boardgames_report_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      const fn = typeof paramsOrFilename === 'string' ? paramsOrFilename : maybeFilename;
+      a.download = fn || `boardgames_report_${new Date().toISOString().slice(0, 10)}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       window.URL.revokeObjectURL(downloadUrl);
     },
-    exportCafeItemsExcel: async (filename?: string) => {
+    exportCafeItemsExcel: async (paramsOrFilename?: any, maybeFilename?: string) => {
       const token = getToken();
       const headers: Record<string, string> = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
-      const url = `${BASE_URL}/reports/cafe-items/export/excel`;
+      const q = new URLSearchParams();
+      if (typeof paramsOrFilename === 'object' && paramsOrFilename !== null) {
+        Object.entries(paramsOrFilename).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      const url = `${BASE_URL}/reports/cafe-items/export/excel${qs ? `?${qs}` : ''}`;
       const response = await fetch(url, { headers });
       if (!response.ok) throw new Error("خطا در دریافت فایل اکسل گزارش اقلام کافه");
       const blob = await response.blob();
       const downloadUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = downloadUrl;
-      a.download = filename || `popular_cafe_items_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      const fn = typeof paramsOrFilename === 'string' ? paramsOrFilename : maybeFilename;
+      a.download = fn || `popular_cafe_items_${new Date().toISOString().slice(0, 10)}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       window.URL.revokeObjectURL(downloadUrl);
     },
-    exportTablesExcel: async (filename?: string) => {
+    exportTablesExcel: async (paramsOrFilename?: any, maybeFilename?: string) => {
       const token = getToken();
       const headers: Record<string, string> = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
-      const url = `${BASE_URL}/reports/tables/export/excel`;
+      const q = new URLSearchParams();
+      if (typeof paramsOrFilename === 'object' && paramsOrFilename !== null) {
+        Object.entries(paramsOrFilename).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      const url = `${BASE_URL}/reports/tables/export/excel${qs ? `?${qs}` : ''}`;
       const response = await fetch(url, { headers });
       if (!response.ok) throw new Error("خطا در دریافت فایل اکسل گزارش کارکرد میزها");
       const blob = await response.blob();
       const downloadUrl = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = downloadUrl;
-      a.download = filename || `tables_report_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      const fn = typeof paramsOrFilename === 'string' ? paramsOrFilename : maybeFilename;
+      a.download = fn || `tables_report_${new Date().toISOString().slice(0, 10)}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();

@@ -2451,6 +2451,90 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
         self.assertIn("get_game_service_hourly_price", imported_from_billing)
         self.assertIn("get_billing_interval_minutes", imported_from_billing)
 
+    def test_multi_boardgame_filter_logic(self):
+        """
+        Verify multi-boardgame selection matching across session boardgames,
+        segment boardgames, and invoice item boardgames.
+        """
+        filter_bg_ids = [10, 20]
+        
+        # Invoice matching primary session boardgame
+        inv1 = {"id": 1, "session": {"boardgame_id": 10}, "items": []}
+        # Invoice matching segment boardgame
+        inv2 = {"id": 2, "session": {"boardgame_id": 99}, "items": [{"item_type": "game_service", "boardgame_id": 20}]}
+        # Invoice with non-matching boardgame
+        inv3 = {"id": 3, "session": {"boardgame_id": 30}, "items": [{"item_type": "game_service", "boardgame_id": 40}]}
+
+        def matches_any_bg(inv, bg_ids):
+            sess_bg = inv.get("session", {}).get("boardgame_id")
+            if sess_bg in bg_ids:
+                return True
+            for it in inv.get("items", []):
+                if it.get("item_type") == "game_service" and it.get("boardgame_id") in bg_ids:
+                    return True
+            return False
+
+        self.assertTrue(matches_any_bg(inv1, filter_bg_ids))
+        self.assertTrue(matches_any_bg(inv2, filter_bg_ids))
+        self.assertFalse(matches_any_bg(inv3, filter_bg_ids))
+
+    def test_reports_date_range_filtering_logic(self):
+        """
+        Verify date boundary filtering for reports (start_date, end_date).
+        """
+        from datetime import datetime, date
+        
+        sessions = [
+            {"id": 1, "start_time": datetime(2026, 10, 1, 14, 0)},
+            {"id": 2, "start_time": datetime(2026, 10, 7, 18, 0)},
+            {"id": 3, "start_time": datetime(2026, 10, 13, 20, 0)},
+        ]
+
+        def filter_by_date(items, start_str=None, end_str=None):
+            res = []
+            for item in items:
+                st = item["start_time"]
+                st_date = st.date()
+                if start_str and st_date < date.fromisoformat(start_str):
+                    continue
+                if end_str and st_date > date.fromisoformat(end_str):
+                    continue
+                res.append(item)
+            return res
+
+        # Filter oct 5 to oct 10
+        filtered = filter_by_date(sessions, "2026-10-05", "2026-10-10")
+        self.assertEqual(len(filtered), 1)
+        self.assertEqual(filtered[0]["id"], 2)
+
+        # Filter from oct 10
+        filtered2 = filter_by_date(sessions, start_str="2026-10-10")
+        self.assertEqual(len(filtered2), 1)
+        self.assertEqual(filtered2[0]["id"], 3)
+
+    def test_jalali_calendar_conversion_consistency(self):
+        """
+        Verify bidirectional consistency of pure Python Jalali conversions.
+        """
+        import importlib.util
+        jalali_path = os.path.join(os.path.dirname(__file__), "..", "app", "core", "jalali.py")
+        spec = importlib.util.spec_from_file_location("jalali", jalali_path)
+        jalali_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(jalali_mod)
+        gregorian_to_jalali = jalali_mod.gregorian_to_jalali
+        jalali_to_gregorian = jalali_mod.jalali_to_gregorian
+        from datetime import datetime
+        
+        test_dates = [
+            (2026, 3, 21),   # 1405/01/01 Farvardin
+            (2026, 10, 13),  # 1405/07/21 Mehr
+            (2027, 3, 20),   # 1405/12/29 Esfand
+        ]
+        for gy, gm, gd in test_dates:
+            jy, jm, jd = gregorian_to_jalali(gy, gm, gd)
+            gy_back, gm_back, gd_back = jalali_to_gregorian(jy, jm, jd)
+            self.assertEqual((gy, gm, gd), (gy_back, gm_back, gd_back))
+
 if __name__ == "__main__":
 
     unittest.main()

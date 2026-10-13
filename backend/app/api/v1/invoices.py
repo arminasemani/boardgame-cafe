@@ -12,7 +12,7 @@ from app.api.deps import get_db, get_current_user, require_staff_or_above, requi
 from app.models.user import User
 from app.models.invoice import Invoice, InvoiceItem, Payment
 from app.models.customer import Customer, CustomerPointsTransaction
-from app.models.session import GameSession, SessionParticipant, Checkout
+from app.models.session import GameSession, SessionParticipant, Checkout, GameSessionSegment
 from app.models.order import Order, OrderItem, Product
 from app.models.table import CafeTable
 from app.models.boardgame import Boardgame
@@ -38,6 +38,7 @@ def list_invoices(
     table_id: Optional[int] = None,
     table_number: Optional[int] = None,
     boardgame_id: Optional[int] = None,
+    boardgame_ids: Optional[str] = None,
     product_ids: Optional[str] = None,
     employee_id: Optional[int] = None,
     status_filter: Optional[str] = Query(None, alias="status"),
@@ -74,8 +75,29 @@ def list_invoices(
         query = query.filter(Invoice.table_id == table_id)
     if table_number:
         query = query.join(CafeTable, Invoice.table_id == CafeTable.id, isouter=True).filter(CafeTable.table_number == table_number)
-    if boardgame_id:
-        query = query.join(GameSession, Invoice.session_id == GameSession.id, isouter=True).filter(GameSession.boardgame_id == boardgame_id)
+    if boardgame_ids:
+        try:
+            bg_ids = [int(b.strip()) for b in boardgame_ids.split(',') if b.strip()]
+            if bg_ids:
+                query = query.join(GameSession, Invoice.session_id == GameSession.id, isouter=True).filter(
+                    or_(
+                        GameSession.boardgame_id.in_(bg_ids),
+                        GameSession.id.in_(
+                            db.query(GameSessionSegment.session_id).filter(GameSessionSegment.boardgame_id.in_(bg_ids))
+                        )
+                    )
+                ).distinct()
+        except ValueError:
+            pass
+    elif boardgame_id:
+        query = query.join(GameSession, Invoice.session_id == GameSession.id, isouter=True).filter(
+            or_(
+                GameSession.boardgame_id == boardgame_id,
+                GameSession.id.in_(
+                    db.query(GameSessionSegment.session_id).filter(GameSessionSegment.boardgame_id == boardgame_id)
+                )
+            )
+        )
     if product_ids:
         try:
             pids = [int(p.strip()) for p in product_ids.split(',') if p.strip()]
@@ -108,6 +130,7 @@ def export_invoices_excel(
     table_id: Optional[int] = None,
     table_number: Optional[int] = None,
     boardgame_id: Optional[int] = None,
+    boardgame_ids: Optional[str] = None,
     product_ids: Optional[str] = None,
     status_filter: Optional[str] = Query(None, alias="status"),
     payment_method: Optional[str] = None,
@@ -142,8 +165,29 @@ def export_invoices_excel(
 
     if table_id:
         query = query.filter(Invoice.table_id == table_id)
-    if boardgame_id:
-        query = query.join(GameSession, Invoice.session_id == GameSession.id, isouter=True).filter(GameSession.boardgame_id == boardgame_id)
+    if boardgame_ids:
+        try:
+            bg_ids = [int(b.strip()) for b in boardgame_ids.split(',') if b.strip()]
+            if bg_ids:
+                query = query.join(GameSession, Invoice.session_id == GameSession.id, isouter=True).filter(
+                    or_(
+                        GameSession.boardgame_id.in_(bg_ids),
+                        GameSession.id.in_(
+                            db.query(GameSessionSegment.session_id).filter(GameSessionSegment.boardgame_id.in_(bg_ids))
+                        )
+                    )
+                ).distinct()
+        except ValueError:
+            pass
+    elif boardgame_id:
+        query = query.join(GameSession, Invoice.session_id == GameSession.id, isouter=True).filter(
+            or_(
+                GameSession.boardgame_id == boardgame_id,
+                GameSession.id.in_(
+                    db.query(GameSessionSegment.session_id).filter(GameSessionSegment.boardgame_id == boardgame_id)
+                )
+            )
+        )
     if product_ids:
         try:
             pids = [int(p.strip()) for p in product_ids.split(',') if p.strip()]

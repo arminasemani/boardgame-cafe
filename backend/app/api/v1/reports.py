@@ -390,25 +390,26 @@ def get_effective_session_duration(session: GameSession, db: Optional[Session] =
     return effective_dur
 
 
-def get_valid_completed_sessions(db: Session) -> List[GameSession]:
+def get_valid_completed_sessions(
+    db: Session,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None
+) -> List[GameSession]:
     """
-    Returns all valid completed game sessions.
-    Crucial fix: A session is considered completed and valid if:
-    1. It has at least one valid, paid, non-deleted, non-voided invoice
-       (regardless of whether session.status was mistakenly marked 'cancelled' by deleting a duplicate 0-amount invoice).
-    2. OR, its session.status == 'completed' and it has no voided invoice.
+    Returns all valid completed game sessions, optionally filtered by date range.
     """
     # 1. Fetch all paid, active, non-voided invoices
-    paid_invoices = (
-        db.query(Invoice)
-        .filter(
-            Invoice.is_voided == False,
-            Invoice.is_deleted == False,
-            Invoice.status.notin_(["VOID", "CANCELLED"]),
-            Invoice.payment_status.in_(["paid", "PAID"])
-        )
-        .all()
+    inv_query = db.query(Invoice).filter(
+        Invoice.is_voided == False,
+        Invoice.is_deleted == False,
+        Invoice.status.notin_(["VOID", "CANCELLED"]),
+        Invoice.payment_status.in_(["paid", "PAID"])
     )
+    if start_date:
+        inv_query = inv_query.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+    if end_date:
+        inv_query = inv_query.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+    paid_invoices = inv_query.all()
 
     valid_sessions_map: Dict[int, GameSession] = {}
     healed_any = False
@@ -437,13 +438,12 @@ def get_valid_completed_sessions(db: Session) -> List[GameSession]:
                                     pass
                     valid_sessions_map[sess.id] = sess
 
-    completed_without_inv = (
-        db.query(GameSession)
-        .filter(
-            GameSession.status == "completed"
-        )
-        .all()
-    )
+    sess_query = db.query(GameSession).filter(GameSession.status == "completed")
+    if start_date:
+        sess_query = sess_query.filter(GameSession.created_at >= datetime.combine(start_date, datetime.min.time()))
+    if end_date:
+        sess_query = sess_query.filter(GameSession.created_at <= datetime.combine(end_date, datetime.max.time()))
+    completed_without_inv = sess_query.all()
     for sess in completed_without_inv:
         if sess.id not in valid_sessions_map:
             has_void = any(inv.is_voided or inv.status in ["VOID", "CANCELLED"] for inv in sess.invoices)
@@ -461,10 +461,12 @@ def get_valid_completed_sessions(db: Session) -> List[GameSession]:
 
 @router.get("/boardgames", response_model=BoardgameReports)
 def get_boardgame_reports(
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
-    valid_sessions = get_valid_completed_sessions(db)
+    valid_sessions = get_valid_completed_sessions(db, start_date=start_date, end_date=end_date)
 
     bg_plays = {}
     bg_minutes = {}
@@ -523,10 +525,12 @@ def get_boardgame_reports(
 
 @router.get("/boardgames/export/excel")
 def export_boardgames_report_excel(
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
-    valid_sessions = get_valid_completed_sessions(db)
+    valid_sessions = get_valid_completed_sessions(db, start_date=start_date, end_date=end_date)
 
     bg_plays = {}
     bg_minutes = {}
@@ -612,6 +616,8 @@ def export_boardgames_report_excel(
 
 @router.get("/tables", response_model=TableReports)
 def get_table_reports(
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
@@ -622,7 +628,7 @@ def get_table_reports(
     tables = db.query(CafeTable).order_by(CafeTable.table_number).all()
     sessions_per_table = []
 
-    valid_sessions = get_valid_completed_sessions(db)
+    valid_sessions = get_valid_completed_sessions(db, start_date=start_date, end_date=end_date)
 
     for t in tables:
         valid_t_sessions = [
@@ -651,6 +657,8 @@ def get_table_reports(
 
 @router.get("/tables/export/excel")
 def export_tables_report_excel(
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
@@ -658,7 +666,7 @@ def export_tables_report_excel(
     sessions_per_table = []
     detailed_table_sessions = []
 
-    valid_sessions = get_valid_completed_sessions(db)
+    valid_sessions = get_valid_completed_sessions(db, start_date=start_date, end_date=end_date)
 
     for t in tables:
         valid_t_sessions = [
@@ -718,6 +726,8 @@ def export_tables_report_excel(
 
 @router.get("/financial", response_model=FinancialReports)
 def get_financial_reports(
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
@@ -758,36 +768,30 @@ def get_financial_reports(
             "revenue": float(inv_rev or 0.0) + float(ord_rev or 0.0)
         })
 
-    game_fees_total = (
-        db.query(func.coalesce(func.sum(Invoice.game_service_fee), 0.0))
-        .filter(
-            Invoice.is_voided == False,
-            Invoice.is_deleted == False,
-            Invoice.status.notin_(["VOID", "CANCELLED"]),
-            Invoice.payment_status.in_(["paid", "PAID"])
-        )
-        .scalar()
+    gf_q = db.query(func.coalesce(func.sum(Invoice.game_service_fee), 0.0)).filter(
+        Invoice.is_voided == False, Invoice.is_deleted == False,
+        Invoice.status.notin_(["VOID", "CANCELLED"]), Invoice.payment_status.in_(["paid", "PAID"])
     )
-    orders_fees_total = (
-        db.query(func.coalesce(func.sum(Invoice.orders_fee), 0.0))
-        .filter(
-            Invoice.is_voided == False,
-            Invoice.is_deleted == False,
-            Invoice.status.notin_(["VOID", "CANCELLED"]),
-            Invoice.payment_status.in_(["paid", "PAID"])
-        )
-        .scalar()
+    of_q = db.query(func.coalesce(func.sum(Invoice.orders_fee), 0.0)).filter(
+        Invoice.is_voided == False, Invoice.is_deleted == False,
+        Invoice.status.notin_(["VOID", "CANCELLED"]), Invoice.payment_status.in_(["paid", "PAID"])
     )
-    standalone_orders_total = (
-        db.query(func.coalesce(func.sum(Order.total_price), 0.0))
-        .filter(
-            Order.payment_status == "paid",
-            Order.status != "cancelled",
-            Order.session_id.is_(None),
-            Order.table_id.is_(None)
-        )
-        .scalar()
+    so_q = db.query(func.coalesce(func.sum(Order.total_price), 0.0)).filter(
+        Order.payment_status == "paid", Order.status != "cancelled",
+        Order.session_id.is_(None), Order.table_id.is_(None)
     )
+    if start_date:
+        gf_q = gf_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+        of_q = of_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+        so_q = so_q.filter(Order.created_at >= datetime.combine(start_date, datetime.min.time()))
+    if end_date:
+        gf_q = gf_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+        of_q = of_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+        so_q = so_q.filter(Order.created_at <= datetime.combine(end_date, datetime.max.time()))
+
+    game_fees_total = gf_q.scalar()
+    orders_fees_total = of_q.scalar()
+    standalone_orders_total = so_q.scalar()
     orders_fees_total = float(orders_fees_total or 0.0) + float(standalone_orders_total or 0.0)
     category_revenue = [
         {"category": "بازی‌های بردگیم", "revenue": float(game_fees_total)},
@@ -797,16 +801,17 @@ def get_financial_reports(
     total_revenue_all = float(game_fees_total + orders_fees_total)
     
     # Requirement 1: Average spend per customer must be calculated from total sales and count of paying players from paid invoices
-    paid_invoices = (
-        db.query(Invoice)
-        .filter(
-            Invoice.is_voided == False,
-            Invoice.is_deleted == False,
-            Invoice.status.notin_(["VOID", "CANCELLED"]),
-            Invoice.payment_status.in_(["paid", "PAID"])
-        )
-        .all()
+    fin_inv_q = db.query(Invoice).filter(
+        Invoice.is_voided == False,
+        Invoice.is_deleted == False,
+        Invoice.status.notin_(["VOID", "CANCELLED"]),
+        Invoice.payment_status.in_(["paid", "PAID"])
     )
+    if start_date:
+        fin_inv_q = fin_inv_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+    if end_date:
+        fin_inv_q = fin_inv_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+    paid_invoices = fin_inv_q.all()
 
     total_sales_paid_invoices = sum(float(inv.final_amount or 0.0) for inv in paid_invoices)
 
@@ -844,26 +849,29 @@ def get_financial_reports(
 
 @router.get("/cafe-items", response_model=PopularCafeReports)
 def get_popular_cafe_reports(
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
     """
     Extracts popular cafe items strictly from confirmed/paid invoices (excluding deleted and voided invoices),
-    similar to how popular boardgames are calculated.
+    optionally filtered by date range.
     """
-    valid_invoices = (
-        db.query(Invoice)
-        .filter(
-            Invoice.is_deleted == False,
-            Invoice.is_voided == False,
-            Invoice.status.notin_(["VOID", "CANCELLED"]),
-            or_(
-                Invoice.payment_status.in_(["paid", "PAID"]),
-                Invoice.status.in_(["paid", "PAID"])
-            )
+    cafe_inv_q = db.query(Invoice).filter(
+        Invoice.is_deleted == False,
+        Invoice.is_voided == False,
+        Invoice.status.notin_(["VOID", "CANCELLED"]),
+        or_(
+            Invoice.payment_status.in_(["paid", "PAID"]),
+            Invoice.status.in_(["paid", "PAID"])
         )
-        .all()
     )
+    if start_date:
+        cafe_inv_q = cafe_inv_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+    if end_date:
+        cafe_inv_q = cafe_inv_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+    valid_invoices = cafe_inv_q.all()
 
     all_products = {p.id: p for p in db.query(Product).all()}
     item_stats = {}
@@ -969,10 +977,12 @@ def get_popular_cafe_reports(
 
 @router.get("/cafe-items/export/excel")
 def export_popular_cafe_reports_excel(
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
-    data = get_popular_cafe_reports(db=db, manager=manager)
+    data = get_popular_cafe_reports(start_date=start_date, end_date=end_date, db=db, manager=manager)
     items_list = data["top_selling_items"]
     categories_list = data["top_categories"]
 

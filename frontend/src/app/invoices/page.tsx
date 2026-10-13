@@ -3,7 +3,8 @@
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { Invoice, CafeTable, Boardgame, Product } from '@/types';
-import { toPersianDigits, formatPrice, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay } from '@/lib/utils';
+import { toPersianDigits, formatPrice, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay, toJalaliDateString } from '@/lib/utils';
+import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 import { showToast } from '@/components/Toast';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 
@@ -67,15 +68,16 @@ export default function InvoicesPage() {
 
   // Advanced Filters (Committed)
   const [filterTableId, setFilterTableId] = useState<number | 'ALL'>('ALL');
-  const [filterBoardgameId, setFilterBoardgameId] = useState<number | 'ALL'>('ALL');
+  const [filterBoardgameIds, setFilterBoardgameIds] = useState<number[]>([]);
   const [filterProductIds, setFilterProductIds] = useState<number[]>([]);
 
   // Advanced Filter Modal State (Draft)
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [modalTableId, setModalTableId] = useState<number | 'ALL'>('ALL');
-  const [modalBoardgameId, setModalBoardgameId] = useState<number | 'ALL'>('ALL');
+  const [modalBoardgameIds, setModalBoardgameIds] = useState<number[]>([]);
   const [modalProductIds, setModalProductIds] = useState<number[]>([]);
   const [modalBoardgameSearch, setModalBoardgameSearch] = useState('');
+  const [modalBoardgameCategory, setModalBoardgameCategory] = useState('ALL');
   const [modalProductSearch, setModalProductSearch] = useState('');
   const [modalProductCategory, setModalProductCategory] = useState('ALL');
   // Excel Export State & Handlers
@@ -90,6 +92,9 @@ export default function InvoicesPage() {
       if (statusFilter && statusFilter !== 'ALL') params.status = statusFilter;
       if (paymentMethodFilter && paymentMethodFilter !== 'ALL') params.payment_method = paymentMethodFilter;
       if (search) params.search = search;
+      if (filterBoardgameIds.length > 0) {
+        params.boardgame_ids = filterBoardgameIds.join(',');
+      }
       if (selectedIds.length > 0) {
         params.invoice_ids = selectedIds.join(',');
       } else if (filteredInvoices.length !== invoices.length) {
@@ -444,9 +449,10 @@ function safeIsoString(val?: any): string {
 
   function openFilterModal() {
     setModalTableId(filterTableId);
-    setModalBoardgameId(filterBoardgameId);
+    setModalBoardgameIds([...filterBoardgameIds]);
     setModalProductIds([...filterProductIds]);
     setModalBoardgameSearch('');
+    setModalBoardgameCategory('ALL');
     setModalProductSearch('');
     setModalProductCategory('ALL');
     setShowFilterModal(true);
@@ -454,7 +460,7 @@ function safeIsoString(val?: any): string {
 
   function handleApplyFilters() {
     setFilterTableId(modalTableId);
-    setFilterBoardgameId(modalBoardgameId);
+    setFilterBoardgameIds([...modalBoardgameIds]);
     setFilterProductIds([...modalProductIds]);
     setShowFilterModal(false);
     showToast('فیلترهای انتخابی با موفقیت اعمال شدند', 'success');
@@ -462,15 +468,31 @@ function safeIsoString(val?: any): string {
 
   function handleResetModalFilters() {
     setModalTableId('ALL');
-    setModalBoardgameId('ALL');
+    setModalBoardgameIds([]);
     setModalProductIds([]);
   }
 
   function clearAllAdvancedFilters() {
     setFilterTableId('ALL');
-    setFilterBoardgameId('ALL');
+    setFilterBoardgameIds([]);
     setFilterProductIds([]);
     showToast('فیلترهای پیشرفته پاکسازی شدند', 'info');
+  }
+
+  function toggleModalBoardgameId(id: number) {
+    setModalBoardgameIds((prev) =>
+      prev.includes(id) ? prev.filter((b) => b !== id) : [...prev, id]
+    );
+  }
+
+  function selectAllCurrentCategoryBoardgames(category: string) {
+    const bgsInCat = boardgamesList.filter(
+      (b) => (category === 'ALL' || b.category === category) &&
+        (!modalBoardgameSearch.trim() ||
+          (b.persian_name || b.name || '').toLowerCase().includes(modalBoardgameSearch.toLowerCase()))
+    );
+    const newIds = Array.from(new Set([...modalBoardgameIds, ...bgsInCat.map((b) => b.id)]));
+    setModalBoardgameIds(newIds);
   }
 
   function toggleModalProductId(id: number) {
@@ -490,7 +512,7 @@ function safeIsoString(val?: any): string {
 
   const activeAdvancedFilterCount =
     (filterTableId !== 'ALL' ? 1 : 0) +
-    (filterBoardgameId !== 'ALL' ? 1 : 0) +
+    (filterBoardgameIds.length > 0 ? 1 : 0) +
     (filterProductIds.length > 0 ? 1 : 0);
 
   const isMgmt = canAccessManagement(user?.role);
@@ -525,13 +547,12 @@ function safeIsoString(val?: any): string {
       if (invTableId !== targetTableId) return false;
     }
 
-    // 1 Boardgame filter
-    if (filterBoardgameId !== 'ALL') {
-      const targetBgId = Number(filterBoardgameId);
+    // Multiple Boardgames filter
+    if (filterBoardgameIds.length > 0) {
       const matchBg =
-        inv.boardgame_id === targetBgId ||
-        (inv as any).session?.boardgame_id === targetBgId ||
-        inv.items?.some((it: any) => it.item_type === 'game_service' && it.boardgame_id === targetBgId);
+        (inv.boardgame_id && filterBoardgameIds.includes(Number(inv.boardgame_id))) ||
+        ((inv as any).session?.boardgame_id && filterBoardgameIds.includes(Number((inv as any).session.boardgame_id))) ||
+        inv.items?.some((it: any) => it.item_type === 'game_service' && it.boardgame_id && filterBoardgameIds.includes(Number(it.boardgame_id)));
       if (!matchBg) return false;
     }
 
@@ -661,120 +682,85 @@ function safeIsoString(val?: any): string {
       </div>
 
       {/* Date Range & Filter Controls */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4 print:hidden">
-        {/* Quick Date Presets & Advanced Filter Button */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold text-slate-500 ml-2">بازه زمانی سریع:</span>
-          {[
-            { id: 'ALL', label: 'همه فاکتورها' },
-            { id: 'TODAY', label: 'امروز' },
-            { id: 'YESTERDAY', label: 'دیروز' },
-            { id: 'WEEK', label: '۷ روز گذشته' },
-            { id: 'MONTH', label: '۳۰ روز گذشته' },
-          ].map((p) => (
+      <div className="space-y-4 print:hidden">
+        {/* Shamsi Date Filter Component */}
+        <ShamsiDateFilter
+          startDate={startDate}
+          endDate={endDate}
+          activePreset={datePreset}
+          onChange={(start, end, preset) => {
+            setStartDate(start);
+            setEndDate(end);
+            setDatePreset(preset as any);
+          }}
+          title="فیلتر بازه زمانی فاکتورها (شمسی):"
+        />
+
+        {/* Secondary Filter Controls Card */}
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <span className="text-xs font-bold text-slate-600">فیلترهای تکمیلی و پیشرفته:</span>
             <button
-              key={p.id}
-              onClick={() => handleDatePresetChange(p.id as any)}
-              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all ${
-                datePreset === p.id
-                  ? 'bg-amber-800 text-white shadow-xs'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              type="button"
+              onClick={openFilterModal}
+              className={`py-1.5 px-4 rounded-xl text-xs font-bold flex items-center gap-2 transition-all border ${
+                activeAdvancedFilterCount > 0
+                  ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700 shadow-xs'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 shadow-2xs'
               }`}
             >
-              {p.label}
+              <span>🎛️</span>
+              <span>فیلتر پیشرفته (میز، بردگیم و کافه)</span>
+              {activeAdvancedFilterCount > 0 && (
+                <span className="bg-white text-amber-800 text-[10px] font-black px-1.5 py-0.5 rounded-full mr-1">
+                  {toPersianDigits(activeAdvancedFilterCount)}
+                </span>
+              )}
             </button>
-          ))}
           </div>
 
-          <button
-            type="button"
-            onClick={openFilterModal}
-            className={`py-1.5 px-4 rounded-xl text-xs font-bold flex items-center gap-2 transition-all border ${
-              activeAdvancedFilterCount > 0
-                ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700 shadow-xs'
-                : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 shadow-2xs'
-            }`}
-          >
-            <span>🎛️</span>
-            <span>فیلتر پیشرفته (میز، بردگیم و کافه)</span>
-            {activeAdvancedFilterCount > 0 && (
-              <span className="bg-white text-amber-800 text-[10px] font-black px-1.5 py-0.5 rounded-full mr-1">
-                {toPersianDigits(activeAdvancedFilterCount)}
-              </span>
-            )}
-          </button>
-        </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">جستجو:</label>
+              <input
+                type="text"
+                placeholder="شماره فاکتور، مشتری، میز..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
+              />
+            </div>
 
-        {/* Custom Date Inputs & Filters Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">از تاریخ:</label>
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => {
-                setStartDate(e.target.value);
-                setDatePreset('ALL');
-              }}
-              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
-            />
-          </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">وضعیت فاکتور:</label>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
+              >
+                <option value="ALL">همه وضعیت‌ها</option>
+                <option value="PAID">پرداخت شده (PAID)</option>
+                <option value="OPEN">باز / در جریان (OPEN)</option>
+                <option value="PARTIALLY_PAID">تسویه جزئی (PARTIALLY_PAID)</option>
+                <option value="VOID">باطل شده (VOID)</option>
+                <option value="CANCELLED">لغو شده (CANCELLED)</option>
+              </select>
+            </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">تا تاریخ:</label>
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => {
-                setEndDate(e.target.value);
-                setDatePreset('ALL');
-              }}
-              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
-            />
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">روش پرداخت:</label>
+              <select
+                value={paymentMethodFilter}
+                onChange={(e) => setPaymentMethodFilter(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
+              >
+                <option value="ALL">همه روش‌ها</option>
+                <option value="card">کارت‌خوان</option>
+                <option value="cash">وجه نقد</option>
+                <option value="points">امتیاز باشگاه</option>
+              </select>
+            </div>
           </div>
-
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">جستجو:</label>
-            <input
-              type="text"
-              placeholder="شماره فاکتور، مشتری، میز..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">وضعیت فاکتور:</label>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
-            >
-              <option value="ALL">همه وضعیت‌ها</option>
-              <option value="PAID">پرداخت شده (PAID)</option>
-              <option value="OPEN">باز / در جریان (OPEN)</option>
-              <option value="PARTIALLY_PAID">تسویه جزئی (PARTIALLY_PAID)</option>
-              <option value="VOID">باطل شده (VOID)</option>
-              <option value="CANCELLED">لغو شده (CANCELLED)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">روش پرداخت:</label>
-            <select
-              value={paymentMethodFilter}
-              onChange={(e) => setPaymentMethodFilter(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
-            >
-              <option value="ALL">همه روش‌ها</option>
-              <option value="card">کارت‌خوان</option>
-              <option value="cash">وجه نقد</option>
-              <option value="points">امتیاز باشگاه</option>
-            </select>
-          </div>
-        </div>
 
         {/* Active Filters Badge Bar */}
         {activeAdvancedFilterCount > 0 && (
@@ -800,19 +786,22 @@ function safeIsoString(val?: any): string {
                 </button>
               </span>
             )}
-            {filterBoardgameId !== 'ALL' && (
+            {filterBoardgameIds.length > 0 && (
               <span className="inline-flex items-center gap-1.5 bg-white border border-amber-300 text-amber-950 px-2.5 py-1 rounded-lg text-xs font-bold shadow-2xs">
-                <span>🎲 بردگیم:</span>
-                <span className="text-amber-800">
-                  {boardgamesList.find((b) => b.id === filterBoardgameId)?.persian_name ||
-                    boardgamesList.find((b) => b.id === filterBoardgameId)?.name ||
-                    filterBoardgameId}
+                <span>🎲 بردگیم‌ها ({toPersianDigits(filterBoardgameIds.length)} بازی):</span>
+                <span className="text-amber-800 truncate max-w-[220px]">
+                  {boardgamesList
+                    .filter((b) => filterBoardgameIds.includes(b.id))
+                    .slice(0, 2)
+                    .map((b) => b.persian_name || b.name)
+                    .join('، ')}
+                  {filterBoardgameIds.length > 2 && ` و ${toPersianDigits(filterBoardgameIds.length - 2)} بازی دیگر`}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setFilterBoardgameId('ALL')}
+                  onClick={() => setFilterBoardgameIds([])}
                   className="hover:text-rose-600 mr-1 text-[12px] font-black"
-                  title="حذف فیلتر بردگیم"
+                  title="حذف فیلتر بردگیم‌ها"
                 >
                   ✕
                 </button>
@@ -1124,7 +1113,7 @@ function safeIsoString(val?: any): string {
                 </div>
                 <div className="text-left text-xs font-mono space-y-1">
                   <div>
-                    بازه زمانی: <strong>{startDate ? toPersianDigits(startDate) : 'ابتدا'}</strong> تا <strong>{endDate ? toPersianDigits(endDate) : 'اکنون'}</strong>
+                    بازه زمانی: <strong>{startDate ? toJalaliDateString(startDate) : 'ابتدا'}</strong> تا <strong>{endDate ? toJalaliDateString(endDate) : 'اکنون'}</strong>
                   </div>
                   <div className="text-[11px] text-slate-500">
                     تاریخ چاپ: {formatDateTime(new Date().toISOString())}
@@ -1889,7 +1878,7 @@ function safeIsoString(val?: any): string {
                     پنجره فیلتر پیشرفته فاکتورها
                   </h2>
                   <p className="text-slate-500 text-[11px]">
-                    امکان فیلتر همزمان بر اساس ۱ میز، ۱ نوع بردگیم و ۱ یا چند قلم از منوی کافه
+                    امکان فیلتر همزمان بر اساس ۱ میز، چند نوع بردگیم و ۱ یا چند قلم از منوی کافه
                   </p>
                 </div>
               </div>
@@ -1954,56 +1943,130 @@ function safeIsoString(val?: any): string {
               </div>
             </div>
 
-            {/* Filter 2: 1 Boardgame */}
-            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between">
+            {/* Filter 2: Multiple Boardgames */}
+            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="font-extrabold text-slate-900 flex items-center gap-1.5">
                   <span>🎲</span>
-                  <span>فیلتر بردگیم (۱ نوع بازی رومیزی):</span>
+                  <span>فیلتر بردگیم‌ها (۱ یا چند نوع بازی رومیزی):</span>
+                  {modalBoardgameIds.length > 0 && (
+                    <span className="bg-amber-800 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                      {toPersianDigits(modalBoardgameIds.length)} بازی انتخاب شده
+                    </span>
+                  )}
                 </label>
-                {modalBoardgameId !== 'ALL' && (
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setModalBoardgameId('ALL')}
+                    onClick={() => selectAllCurrentCategoryBoardgames(modalBoardgameCategory)}
                     className="text-[11px] text-amber-800 hover:underline font-bold"
                   >
-                    حذف فیلتر بردگیم
+                    انتخاب همه موارد این دسته
                   </button>
-                )}
+                  <span className="text-slate-300">|</span>
+                  <button
+                    type="button"
+                    onClick={() => setModalBoardgameIds([])}
+                    className="text-[11px] text-rose-700 hover:underline font-bold"
+                  >
+                    پاکسازی انتخاب‌های بردگیم
+                  </button>
+                </div>
               </div>
               <p className="text-[11px] text-slate-500">
-                یک بازی رومیزی مشخص را جهت مشاهده فاکتورهایی که شامل این بازی بوده‌اند انتخاب فرمایید:
+                یک یا چند بازی رومیزی را تیک بزنید تا فاکتورهای دارای حداقل یکی از این بازی‌ها نمایش داده شوند:
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                <div>
-                  <input
-                    type="text"
-                    placeholder="🔍 جستجو در نام بردگیم‌ها..."
-                    value={modalBoardgameSearch}
-                    onChange={(e) => setModalBoardgameSearch(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
-                  />
-                </div>
-                <div>
-                  <select
-                    value={modalBoardgameId}
-                    onChange={(e) => setModalBoardgameId(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+
+              {/* Boardgames Search & Category Pills */}
+              <div className="space-y-2 pt-1">
+                <input
+                  type="text"
+                  placeholder="🔍 جستجو در نام بردگیم‌ها (فارسی یا انگلیسی)..."
+                  value={modalBoardgameSearch}
+                  onChange={(e) => setModalBoardgameSearch(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                />
+
+                <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto p-1 bg-white/60 rounded-lg border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setModalBoardgameCategory('ALL')}
+                    className={`px-2 py-1 rounded text-[11px] font-bold transition-all ${
+                      modalBoardgameCategory === 'ALL'
+                        ? 'bg-amber-800 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
                   >
-                    <option value="ALL">همه بردگیم‌ها (بدون فیلتر)</option>
-                    {boardgamesList
-                      .filter((bg) => {
-                        if (!modalBoardgameSearch.trim()) return true;
-                        const s = modalBoardgameSearch.toLowerCase();
-                        return (bg.persian_name?.toLowerCase().includes(s) || bg.name?.toLowerCase().includes(s));
-                      })
-                      .map((bg) => (
-                        <option key={bg.id} value={bg.id}>
-                          {bg.persian_name || bg.name} {bg.name && bg.persian_name ? `(${bg.name})` : ''}
-                        </option>
-                      ))}
-                  </select>
+                    همه دسته‌ها
+                  </button>
+                  {Array.from(new Set(boardgamesList.map((b) => b.category).filter(Boolean))).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setModalBoardgameCategory(cat)}
+                      className={`px-2 py-1 rounded text-[11px] font-bold transition-all ${
+                        modalBoardgameCategory === cat
+                          ? 'bg-amber-800 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
                 </div>
+              </div>
+
+              {/* Boardgames Checkbox Grid */}
+              <div className="max-h-56 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 p-2 bg-white rounded-xl border border-slate-200">
+                {boardgamesList
+                  .filter((b) => {
+                    if (modalBoardgameCategory !== 'ALL' && b.category !== modalBoardgameCategory) return false;
+                    if (modalBoardgameSearch.trim()) {
+                      const s = modalBoardgameSearch.toLowerCase();
+                      const matchPersian = (b.persian_name || '').toLowerCase().includes(s);
+                      const matchEng = (b.name || '').toLowerCase().includes(s);
+                      if (!matchPersian && !matchEng) return false;
+                    }
+                    return true;
+                  })
+                  .map((b) => {
+                    const isChecked = modalBoardgameIds.includes(b.id);
+                    return (
+                      <label
+                        key={b.id}
+                        className={`flex items-start gap-2 p-2 rounded-lg border transition-all cursor-pointer select-none ${
+                          isChecked
+                            ? 'bg-amber-50/80 border-amber-300 text-amber-950 font-bold shadow-2xs'
+                            : 'bg-slate-50/50 border-slate-200/80 hover:bg-slate-100/80 text-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleModalBoardgameId(b.id)}
+                          className="mt-0.5 rounded text-amber-800 focus:ring-amber-500 w-3.5 h-3.5"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="font-extrabold truncate text-xs text-slate-900">
+                            {b.persian_name || b.name}
+                          </div>
+                          {b.name && b.persian_name && (
+                            <div className="text-[10px] text-slate-400 font-mono truncate">
+                              {b.name}
+                            </div>
+                          )}
+                          <div className="flex items-center gap-1.5 text-[10px] text-slate-500 mt-0.5">
+                            {b.category && <span className="bg-slate-200/70 px-1 py-0.2 rounded">{b.category}</span>}
+                            {(b.min_players || b.max_players) && (
+                              <span>
+                                {toPersianDigits(b.min_players || 1)}-{toPersianDigits(b.max_players || 4)} نفر
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
               </div>
             </div>
 
