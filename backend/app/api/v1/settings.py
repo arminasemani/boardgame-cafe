@@ -36,8 +36,11 @@ def get_settings(
     game_share = get_boardgame_team_game_share_rate(db)
 
     max_hours = get_max_billable_hours(db)
+    cafe_name_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
+    cafe_name = cafe_name_row.value if cafe_name_row and cafe_name_row.value else "کافه بردگیم"
 
     return SettingsOut(
+        cafe_name=cafe_name,
         game_service_hourly_price_per_person=rate,
         billing_interval_minutes=interval,
         points_award_rate=pts,
@@ -55,6 +58,19 @@ def update_settings(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_manager_or_admin)
 ):
+    # Handle cafe_name update
+    if payload.cafe_name is not None and payload.cafe_name.strip():
+        _set_setting_value(db, "cafe_name", payload.cafe_name.strip(), "نام کافه")
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="cafe_name",
+            details=f"تغییر نام کافه به «{payload.cafe_name.strip()}»",
+            user_id=current_user.id
+        )
+
     # Handle price update (accept either key name)
     new_price = payload.game_service_hourly_price_per_person
     if new_price is None:
@@ -148,8 +164,11 @@ def update_settings(
     game_share = get_boardgame_team_game_share_rate(db)
 
     max_hours = get_max_billable_hours(db)
+    cafe_name_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
+    cafe_name = cafe_name_row.value if cafe_name_row and cafe_name_row.value else "کافه بردگیم"
 
     return SettingsOut(
+        cafe_name=cafe_name,
         game_service_hourly_price_per_person=rate,
         billing_interval_minutes=interval,
         points_award_rate=pts,

@@ -359,6 +359,7 @@ export interface Invoice {
 export type Checkout = Invoice;
 
 export interface CafeSettings {
+  cafe_name?: string;
   game_service_hourly_price_per_person: number;
   billing_interval_minutes: number;
   points_award_rate: number;

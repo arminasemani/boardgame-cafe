@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { CheckoutPreview, Customer, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
-import { toPersianDigits, formatPrice, formatDateTime } from '@/lib/utils';
+import { toPersianDigits, formatPrice, formatDateTime, toJalaliDisplay } from '@/lib/utils';
 
 interface CheckoutModalProps {
   sessionId?: number;
@@ -33,6 +33,36 @@ export default function CheckoutModal({
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [settledResult, setSettledResult] = useState<any | null>(null);
+  const [cafeName, setCafeName] = useState<string>('کافه بردگیم');
+
+  // Load cafe name from localStorage and API
+  useEffect(() => {
+    try {
+      const cached = localStorage.getItem('cafe_name');
+      if (cached) setCafeName(cached);
+    } catch (_) {}
+
+    api.settings.get().then((s: any) => {
+      if (s?.cafe_name) {
+        setCafeName(s.cafe_name);
+        try { localStorage.setItem('cafe_name', s.cafe_name); } catch (_) {}
+      }
+    }).catch(() => {});
+  }, []);
+
+  // Requirement 1: Auto-trigger window.print() once checkout is complete and receipt is rendered
+  useEffect(() => {
+    if (settledResult) {
+      const printTimer = setTimeout(() => {
+        try {
+          window.print();
+        } catch (err) {
+          console.error('Error auto-triggering print:', err);
+        }
+      }, 500);
+      return () => clearTimeout(printTimer);
+    }
+  }, [settledResult]);
 
   // Requirement 1: Selection state for early / partial settlement
   const [selectedParticipantIds, setSelectedParticipantIds] = useState<number[]>([]);
@@ -314,102 +344,153 @@ export default function CheckoutModal({
   if (!isOpen) return null;
 
   if (settledResult) {
+    const customerName = preview?.customers?.map((c: any) => c.name).filter(Boolean).join('، ') || (preview as any)?.customer_name || 'مشتری آزاد / حضوری';
+    const participantsList = (settledResult.settled_participants && settledResult.settled_participants.length > 0)
+      ? settledResult.settled_participants
+      : (settledResult.preview?.participants || []);
+    const ordersList = (settledResult.settled_orders && settledResult.settled_orders.length > 0)
+      ? settledResult.settled_orders
+      : (settledResult.preview?.orders || settledResult.preview?.orders_items || []);
+    const rawGameFee = settledResult.game_fee || 0;
+    const rawOrdersFee = settledResult.orders_fee || 0;
+    const rawServicesFee = settledResult.game_services_fee || 0;
+    const calcSubtotal = rawGameFee + rawOrdersFee + rawServicesFee;
+    const discountAmount = settledResult.discount_amount || 0;
+    const paymentMethodLabel = settledResult.payment_method === 'card'
+      ? 'کارت‌خوان بانکی'
+      : settledResult.payment_method === 'cash'
+      ? 'وجه نقد'
+      : 'کسر امتیاز وفاداری';
+
+    let rowNumber = 1;
+
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-        <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-100 max-h-[92vh] overflow-y-auto">
-          {/* Printable Receipt */}
-          <div className="p-4 border-2 border-slate-300 rounded-xl bg-slate-50/50 text-xs space-y-3 font-vazir print:m-0 print:p-4 print:border-black" dir="rtl">
-            <div className="text-center border-b border-slate-200 pb-3">
-              <h3 className="font-black text-base text-slate-900">کافه بردگیم</h3>
-              <p className="text-[11px] text-slate-500">{settledResult.is_early_settlement ? "رسید الکترونیک مشتری / فاکتور تسویه زودهنگام اقلام انتخابی" : "رسید الکترونیک مشتری / فاکتور تسویه حساب کامل میز"}</p>
-              <div className="flex justify-between items-center mt-2 text-[10px] text-slate-600 font-mono">
-                <span>شماره فاکتور: <strong>{settledResult.invoice_number}</strong></span>
-                <span>تاریخ: <strong>{formatDateTime(new Date().toISOString())}</strong></span>
-                <span>میز: <strong>{toPersianDigits(preview?.table_number || "")}</strong></span>
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn print:p-0 print:bg-transparent print:static">
+        <div className="printable-modal-box bg-white rounded-2xl shadow-2xl max-w-xl w-full p-6 border border-slate-100 max-h-[92vh] overflow-y-auto print:max-w-none print:w-full print:p-0 print:border-none print:shadow-none print:m-0 print:overflow-visible">
+          
+          {/* Printable Receipt (Standard HTML Invoice Structure) */}
+          <div id="printable-receipt" className="printable-receipt-card p-5 border border-slate-300 rounded-xl bg-white text-xs space-y-3 font-vazir print:border-black print:p-2 print:rounded-none" dir="rtl">
+            
+            {/* 1. Header with Dynamic Cafe Name & Invoice Meta */}
+            <div className="text-center pb-3 border-b-2 border-slate-800 print:border-black">
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 print:text-black mb-1">
+                {cafeName}
+              </h1>
+              <div className="text-xs font-bold text-slate-600 print:text-black">
+                {settledResult.is_early_settlement ? 'رسید تسویه زودهنگام اقلام انتخابی' : 'صورت‌حساب و فاکتور فروش رسمی'}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-slate-700 print:text-black mt-3 pt-2.5 border-t border-dashed border-slate-300 print:border-black text-right font-medium">
+                <div>شماره فاکتور: <strong className="font-mono font-bold">{settledResult.invoice_number || `INV-${settledResult.id || ''}`}</strong></div>
+                <div>تاریخ: <strong>{toJalaliDisplay(settledResult.created_at || new Date().toISOString(), true)}</strong></div>
+                <div>میز: <strong>{preview?.table_number ? `میز شماره ${toPersianDigits(preview.table_number)}` : 'سفارش آزاد'}</strong></div>
+                <div>مشتری: <strong>{customerName}</strong></div>
               </div>
             </div>
 
-            {/* Participants list */}
-            {((settledResult.settled_participants && settledResult.settled_participants.length > 0)
-                ? settledResult.settled_participants
-                : (settledResult.preview?.participants || [])
-            ).length > 0 && (
-              <div className="border-b border-slate-200 pb-2">
-                <div className="text-[10px] font-bold text-slate-700 mb-1">🎮 تفکیک بازیکنان و ورودی تسویه‌شده:</div>
-                <div className="space-y-1">
-                  {((settledResult.settled_participants && settledResult.settled_participants.length > 0)
-                      ? settledResult.settled_participants
-                      : (settledResult.preview?.participants || [])
-                  ).map((p: any) => (
-                    <div key={p.id} className="flex justify-between text-[11px] text-slate-600">
-                      <span>{p.name} ({p.formatted_duration || `${toPersianDigits(p.billable_minutes || 0)} دقیقه`})</span>
-                      <span className="font-mono font-bold text-slate-800">{formatPrice(p.total_charge || p.fee || 0)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            {/* 2. Standard Items Table (جدول استاندارد اقلام فاکتور) */}
+            <div className="overflow-x-auto my-2">
+              <table className="print-table w-full text-xs border-collapse border border-slate-300 print:border-black">
+                <thead>
+                  <tr className="bg-slate-100 print:bg-slate-100 border-b border-slate-300 print:border-black text-right font-black">
+                    <th className="p-2 border-l border-slate-300 print:border-black w-8 text-center">#</th>
+                    <th className="p-2 border-l border-slate-300 print:border-black">شرح خدمات یا کالا</th>
+                    <th className="p-2 border-l border-slate-300 print:border-black text-center w-28">تعداد / مدت</th>
+                    <th className="p-2 border-l border-slate-300 print:border-black text-left w-24">قیمت واحد</th>
+                    <th className="p-2 text-left w-28">مبلغ کل (تومان)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 print:divide-black text-slate-800 print:text-black font-medium">
+                  
+                  {/* Boardgame Participants Services */}
+                  {participantsList.map((p: any) => {
+                    const rNum = rowNumber++;
+                    const durationText = p.formatted_duration || (p.billable_minutes ? `${toPersianDigits(p.billable_minutes)} دقیقه` : '۱ ساعت');
+                    const hourlyRateVal = p.applied_hourly_rate || (p.total_charge && p.billable_minutes ? Math.round(p.total_charge / (p.billable_minutes / 60)) : 80000);
+                    const fee = p.total_charge || p.fee || 0;
+                    return (
+                      <tr key={`p-${p.id || rNum}`} className="hover:bg-slate-50/50">
+                        <td className="p-2 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(rNum)}</td>
+                        <td className="p-2 border-l border-slate-300 print:border-black">
+                          خدمات بازی بردگیم ({p.name || 'بازیکن'})
+                        </td>
+                        <td className="p-2 border-l border-slate-300 print:border-black text-center">{durationText}</td>
+                        <td className="p-2 border-l border-slate-300 print:border-black text-left font-mono">{formatPrice(hourlyRateVal)}</td>
+                        <td className="p-2 text-left font-mono font-bold">{formatPrice(fee)}</td>
+                      </tr>
+                    );
+                  })}
 
-            {/* Orders list */}
-            {((settledResult.settled_orders && settledResult.settled_orders.length > 0)
-                ? settledResult.settled_orders
-                : (settledResult.preview?.orders || settledResult.preview?.orders_items || [])
-            ).length > 0 && (
-              <div className="border-b border-slate-200 pb-2">
-                <div className="text-[10px] font-bold text-slate-700 mb-1">☕ سفارشات کافه تسویه‌شده:</div>
-                <div className="space-y-1">
-                  {((settledResult.settled_orders && settledResult.settled_orders.length > 0)
-                      ? settledResult.settled_orders
-                      : (settledResult.preview?.orders || settledResult.preview?.orders_items || [])
-                  ).map((o: any) => (
-                    <div key={o.id} className="flex justify-between text-[11px] text-slate-600">
-                      <span>{o.product_name} ({toPersianDigits(o.quantity)} عدد)</span>
-                      <span className="font-mono font-bold text-slate-800">{formatPrice(o.total_price)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+                  {/* Special Game Services (Mafia, Events) */}
+                  {rawServicesFee > 0 && (() => {
+                    const rNum = rowNumber++;
+                    return (
+                      <tr key="special-services" className="hover:bg-slate-50/50">
+                        <td className="p-2 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(rNum)}</td>
+                        <td className="p-2 border-l border-slate-300 print:border-black">خدمات ویژه بازی گروهی / مافیا و رویدادها</td>
+                        <td className="p-2 border-l border-slate-300 print:border-black text-center">۱ نشست</td>
+                        <td className="p-2 border-l border-slate-300 print:border-black text-left font-mono">{formatPrice(rawServicesFee)}</td>
+                        <td className="p-2 text-left font-mono font-bold">{formatPrice(rawServicesFee)}</td>
+                      </tr>
+                    );
+                  })()}
 
-            <div className="space-y-1.5 border-b border-slate-200 pb-3 text-[11px]">
-              <div className="flex justify-between">
-                <span className="text-slate-600">هزینه ورودی ساعتی بردگیم:</span>
-                <span className="font-mono font-bold text-slate-800">{formatPrice(settledResult.hourly_game_fee ?? (settledResult.game_fee - (settledResult.game_services_fee || 0)))}</span>
+                  {/* Cafe Orders */}
+                  {ordersList.map((o: any) => {
+                    const rNum = rowNumber++;
+                    const qty = o.quantity || 1;
+                    const unitPrice = o.unit_price || (o.total_price / qty);
+                    return (
+                      <tr key={`o-${o.id || rNum}`} className="hover:bg-slate-50/50">
+                        <td className="p-2 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(rNum)}</td>
+                        <td className="p-2 border-l border-slate-300 print:border-black">
+                          سفارش کافه - {o.product_name || o.title || 'آیتم کافه'}
+                        </td>
+                        <td className="p-2 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(qty)} عدد</td>
+                        <td className="p-2 border-l border-slate-300 print:border-black text-left font-mono">{formatPrice(unitPrice)}</td>
+                        <td className="p-2 text-left font-mono font-bold">{formatPrice(o.total_price)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* 3. Summary & Totals Footer (خلاصه صورت‌حساب) */}
+            <div className="space-y-1.5 pt-2 border-t-2 border-slate-800 print:border-black text-xs">
+              <div className="flex justify-between text-slate-700 print:text-black font-medium">
+                <span>جمع کل خدمات و کالاها:</span>
+                <span className="font-mono font-bold text-slate-900 print:text-black">{formatPrice(calcSubtotal)}</span>
               </div>
-              {(settledResult.game_services_fee || 0) > 0 && (
-                <div className="flex justify-between text-purple-950 font-bold">
-                  <span>هزینه خدمات مافیا و رویدادها:</span>
-                  <span className="font-mono">{formatPrice(settledResult.game_services_fee)}</span>
+              
+              {discountAmount > 0 && (
+                <div className="flex justify-between text-emerald-800 print:text-black font-bold">
+                  <span>تخفیف (باشگاه مشتریان / تخفیف ویژه):</span>
+                  <span className="font-mono font-bold">- {formatPrice(discountAmount)}</span>
                 </div>
               )}
-              <div className="flex justify-between">
-                <span className="text-slate-600">هزینه سفارشات کافه:</span>
-                <span className="font-mono font-bold text-slate-800">{formatPrice(settledResult.orders_fee || 0)}</span>
-              </div>
-              {settledResult.discount_amount > 0 && (
-                <div className="flex justify-between text-emerald-800 font-bold">
-                  <span>تخفیف اعمال‌شده (فقط بردگیم):</span>
-                  <span className="font-mono">- {formatPrice(settledResult.discount_amount)}</span>
-                </div>
-              )}
-              <div className="flex justify-between items-center text-sm font-black text-slate-900 pt-1.5 border-t border-slate-200">
+
+              <div className="flex justify-between items-center text-sm font-black pt-2 border-t border-slate-300 print:border-black text-slate-900 print:text-black">
                 <span>مبلغ نهایی پرداخت‌شده:</span>
-                <span className="font-mono text-base text-emerald-700">{formatPrice(settledResult.final_amount)}</span>
+                <span className="font-mono text-base font-black text-emerald-700 print:text-black">{formatPrice(settledResult.final_amount)}</span>
+              </div>
+
+              <div className="flex justify-between items-center text-[11px] text-slate-600 print:text-black pt-1">
+                <span>روش پرداخت: <strong>{paymentMethodLabel}</strong></span>
+                {settledResult.points_earned > 0 && (
+                  <span className="text-amber-800 print:text-black font-bold">
+                    ⭐ امتیاز وفاداری افزوده شده: {toPersianDigits(settledResult.points_earned)}
+                  </span>
+                )}
               </div>
             </div>
 
-            <div className="flex justify-between items-center text-[10px] text-slate-500">
-              <span>روش پرداخت: <strong>{settledResult.payment_method === "card" ? "کارت‌خوان" : settledResult.payment_method === "cash" ? "نقد" : "امتیاز"}</strong></span>
-              {settledResult.points_earned > 0 && (
-                <span className="text-amber-800 font-bold">⭐ امتیاز وفاداری افزوده شده: {toPersianDigits(settledResult.points_earned)}</span>
-              )}
-            </div>
-
-            <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-slate-100">
-              فاکتور با موفقیت تسویه گردید • سامانه مدیریت کافه بردگیم
+            {/* 4. Thank You Footer */}
+            <div className="text-center text-[10px] text-slate-500 print:text-black pt-3 border-t border-dashed border-slate-300 print:border-black mt-2 font-medium">
+              با تشکر از حضور شما در {cafeName} • به امید دیدار مجدد
             </div>
           </div>
 
+          {/* Action buttons (hidden in print) */}
           <div className="flex gap-2 pt-4 print:hidden">
             <button
               type="button"
@@ -417,16 +498,16 @@ export default function CheckoutModal({
                 setSettledResult(null);
                 onClose();
               }}
-              className="flex-1 py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
+              className="flex-1 py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all"
             >
-              {settledResult.is_early_settlement ? "تکمیل و بازگشت به میز" : "بستن و اتمام میز"}
+              {settledResult.is_early_settlement ? 'تکمیل و بازگشت به میز' : 'بستن و اتمام میز'}
             </button>
             <button
               type="button"
               onClick={() => window.print()}
-              className="flex-1 py-2 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-1.5"
+              className="flex-1 py-2 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-xs flex items-center justify-center gap-1.5 transition-all"
             >
-              <span>🖨️</span> چاپ فاکتور / ذخیره فایل PDF
+              <span>🖨️</span> چاپ مجدد فاکتور / ذخیره PDF
             </button>
           </div>
         </div>
@@ -434,8 +515,7 @@ export default function CheckoutModal({
     );
   }
 
-
-  const allActivePlayers = (preview?.participants || []).filter((p: any) => !p.is_settled && p.status === 'active');
+    const allActivePlayers = (preview?.participants || []).filter((p: any) => !p.is_settled && p.status === 'active');
   const allUnpaidOrders = (preview?.orders_items || (preview as any)?.orders || []).filter((it: any) => !it.is_paid);
   const allUnpaidGameServices = (preview?.game_services_items || []).filter((gs: any) => !gs.is_paid);
 

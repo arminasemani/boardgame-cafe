@@ -183,3 +183,95 @@ body {
 .animate-pulse-subtle {
   animation: pulse-subtle 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
+
+
+/* ========================================================================= */
+/* PRINT LAYOUT OPTIMIZATIONS (@media print) */
+/* ========================================================================= */
+@media print {
+  /* Hide all website chrome: header, sidebar, mobile nav, toasts, buttons */
+  header,
+  aside,
+  nav,
+  .mobile-bottom-nav,
+  #toast-container,
+  .print\:hidden,
+  button:not(.print\:show) {
+    display: none !important;
+  }
+
+  /* Reset document body */
+  html, body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 11pt !important;
+    line-height: 1.4 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Remove all shadows, backdrop filters, animations on print */
+  * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+    backdrop-filter: none !important;
+  }
+
+  /* Page setup for invoice */
+  @page {
+    size: auto;
+    margin: 8mm 10mm;
+  }
+
+  /* Reset modal containers so receipt is full-page clean */
+  .fixed.inset-0 {
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+    display: block !important;
+    width: 100% !important;
+  }
+
+  .printable-modal-box {
+    max-width: 100% !important;
+    width: 100% !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  .printable-receipt-card {
+    border: 1px solid #111827 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    padding: 12px !important;
+    margin: 0 !important;
+  }
+
+  /* Table styling in print */
+  table.print-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    margin: 8px 0 !important;
+  }
+
+  table.print-table th,
+  table.print-table td {
+    border: 1px solid #333333 !important;
+    padding: 5px 8px !important;
+    color: #000000 !important;
+    font-size: 10pt !important;
+  }
+
+  table.print-table th {
+    background-color: #f3f4f6 !important;
+    font-weight: 800 !important;
+  }
+}

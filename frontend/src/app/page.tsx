@@ -21,6 +21,7 @@ export default function DashboardPage() {
   const router = useRouter();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [tables, setTables] = useState<TableVisual[]>([]);
+  const [cafeName, setCafeName] = useState<string>("کافه بردگیم");
   const [loading, setLoading] = useState(true);
 
   // Modals state
@@ -165,6 +166,17 @@ export default function DashboardPage() {
 
   async function loadData() {
     try {
+      const cached = localStorage.getItem('cafe_name');
+      if (cached) setCafeName(cached);
+    } catch (_) {}
+
+    api.settings.get().then((s: any) => {
+      if (s?.cafe_name) {
+        setCafeName(s.cafe_name);
+        try { localStorage.setItem('cafe_name', s.cafe_name); } catch (_) {}
+      }
+    }).catch(() => {});
+    try {
       const [statsData, tablesData] = await Promise.all([
         api.reports.getDashboard(),
         api.tables.getVisual(),
@@ -210,7 +222,7 @@ export default function DashboardPage() {
       {/* Top Welcome & Quick Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs">
         <div>
-          <h2 className="text-xl font-extrabold text-slate-800">داشبورد زنده کافه بردگیم</h2>
+          <h2 className="text-xl font-extrabold text-slate-800">داشبورد زنده {cafeName}</h2>
           <p className="text-xs text-slate-500 mt-0.5">وضعیت لحظه‌ای میزها، نشست‌های فعال و پذیرش مشتریان</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
