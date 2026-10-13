@@ -319,11 +319,25 @@ export const api = {
     delete: (id: number) => request<any>(`/customers/${id}`, { method: 'DELETE' }),
     adjustPoints: (id: number, pointsChange: number, reason: string) =>
       request<any>(`/customers/${id}/points`, { method: 'POST', body: JSON.stringify({ points_change: pointsChange, reason }) }),
-    getMembershipLevels: () => request<any[]>('/customers/membership-levels'),
+    getMembershipLevels: (params?: { active_only?: boolean; tier_type?: string }) => {
+      const q = new URLSearchParams();
+      if (params?.active_only) q.append('active_only', 'true');
+      if (params?.tier_type) q.append('tier_type', params.tier_type);
+      const qs = q.toString();
+      return request<any[]>(`/customers/membership-levels${qs ? `?${qs}` : ''}`);
+    },
+    createMembershipLevel: (data: any) =>
+      request<any>('/customers/membership-levels', { method: 'POST', body: JSON.stringify(data) }),
     updateMembershipLevel: (levelId: number, data: any) =>
       request<any>(`/customers/membership-levels/${levelId}`, { method: 'PUT', body: JSON.stringify(data) }),
-    upgradeSubscription: (id: number, levelName: string, notes?: string) =>
-      request<any>(`/customers/${id}/upgrade-subscription`, { method: 'POST', body: JSON.stringify({ level_name: levelName, notes }) }),
+    deleteMembershipLevel: (levelId: number) =>
+      request<any>(`/customers/membership-levels/${levelId}`, { method: 'DELETE' }),
+    upgradeSubscription: (id: number, levelIdentifier: string | number, notes?: string) => {
+      const body = typeof levelIdentifier === 'number'
+        ? { level_id: levelIdentifier, notes }
+        : { level_name: String(levelIdentifier), notes };
+      return request<any>(`/customers/${id}/upgrade-subscription`, { method: 'POST', body: JSON.stringify(body) });
+    },
   },
 
   products: {
@@ -771,5 +785,66 @@ export const api = {
       const qs = q.toString();
       return request<any[]>(`/inventory/transactions${qs ? `?${qs}` : ""}`);
     },
+  },
+
+  tableGroups: {
+    list: () => request<any[]>('/table-groups'),
+    create: (data: { name: string; display_order?: number }) =>
+      request<any>('/table-groups', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: { name?: string; display_order?: number }) =>
+      request<any>(`/table-groups/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: number, reassignToId?: number) => {
+      const q = reassignToId ? `?reassign_to_id=${reassignToId}` : '';
+      return request<any>(`/table-groups/${id}${q}`, { method: 'DELETE' });
+    },
+    reorder: (items: Array<{ id: number; display_order: number }>) =>
+      request<any[]>('/table-groups/reorder', { method: 'PUT', body: JSON.stringify({ items }) }),
+  },
+
+  paymentMethods: {
+    list: (params?: { active_only?: boolean }) => {
+      const q = params?.active_only ? '?active_only=true' : '';
+      return request<any[]>(`/payment-methods${q}`);
+    },
+    create: (data: { name: string; code: string; description?: string; display_order?: number; is_active?: boolean }) =>
+      request<any>('/payment-methods', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: any) =>
+      request<any>(`/payment-methods/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: number) =>
+      request<any>(`/payment-methods/${id}`, { method: 'DELETE' }),
+    reorder: (items: Array<{ id: number; display_order: number }>) =>
+      request<any[]>('/payment-methods/reorder', { method: 'PUT', body: JSON.stringify({ items }) }),
+  },
+
+  printers: {
+    list: (params?: { active_only?: boolean }) => {
+      const q = params?.active_only ? '?active_only=true' : '';
+      return request<any[]>(`/printers${q}`);
+    },
+    get: (id: number) => request<any>(`/printers/${id}`),
+    create: (data: any) =>
+      request<any>('/printers', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: any) =>
+      request<any>(`/printers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    delete: (id: number) =>
+      request<any>(`/printers/${id}`, { method: 'DELETE' }),
+    test: (id: number) =>
+      request<any>(`/printers/${id}/test`, { method: 'POST' }),
+  },
+
+  kitchenTickets: {
+    diff: (data: { invoice_id?: number; order_id?: number; table_id?: number; current_items: any[] }) =>
+      request<{ has_changes: boolean; diffs: any[]; previous_state: any; current_state: any; ticket_text: string; table_name: string }>('/kitchen-tickets/diff', { method: 'POST', body: JSON.stringify(data) }),
+    dispatch: (data: { invoice_id?: number; order_id?: number; table_id?: number; current_items: any[]; printer_ids?: number[] }) =>
+      request<any>('/kitchen-tickets/dispatch', { method: 'POST', body: JSON.stringify(data) }),
+    list: (params?: { invoice_id?: number; order_id?: number }) => {
+      const q = new URLSearchParams();
+      if (params?.invoice_id) q.append('invoice_id', String(params.invoice_id));
+      if (params?.order_id) q.append('order_id', String(params.order_id));
+      const qs = q.toString();
+      return request<any[]>(`/kitchen-tickets${qs ? `?${qs}` : ''}`);
+    },
+    retry: (ticketId: number) =>
+      request<any>(`/kitchen-tickets/${ticketId}/retry`, { method: 'POST' }),
   },
 };

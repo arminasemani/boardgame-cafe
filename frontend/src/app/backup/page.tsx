@@ -152,11 +152,12 @@ export default function BackupPage() {
     users: 'کاربران سیستم',
     employees: 'پرسنل و کارمندان',
     employee_shifts: 'شیفت‌های کاری پرسنل',
-    membership_levels: 'سطوح عضویت باشگاه',
+    membership_levels: 'سطوح و اشتراک‌های باشگاه مشتریان',
+    table_groups: 'بخش‌ها و تب‌های میزها (سالن‌ها و فضاها)',
+    cafe_tables: 'میزهای کافه و نام‌های نمایشی',
     customers: 'مشتریان و اعضا',
     customer_points_transactions: 'تراکنش‌های امتیاز وفاداری',
     customer_visits: 'سوابق مراجعه مشتریان',
-    cafe_tables: 'میزهای کافه',
     shelves: 'قفسه‌های سالن',
     shelf_positions: 'جایگاه‌های بازی‌ها',
     boardgames: 'آرشیو بردگیم‌ها',
@@ -166,12 +167,29 @@ export default function BackupPage() {
     checkouts: 'سوابق تسویه گذشته',
     reservations: 'رزرواسیون‌ها',
     products: 'منوی کافه و کالاها',
-    orders: 'سفارشات ثبت‌شده',
-    order_items: 'اقلام سفارشات',
+    inventory_items: 'اقلام انبار و مواد اولیه',
+    stock_receipts: 'رسیدهای ورود به انبار',
+    stock_receipt_lines: 'ردیف‌های ورود کالا',
+    inventory_batches: 'بچ‌ها و پارت‌های موجودی انبار',
+    recipes: 'رسپی‌ها و فرمول ساخت',
+    recipe_ingredients: 'مواد اولیه رسپی‌ها',
+    shopping_list_entries: 'لیست خرید انبار',
+    inventory_discrepancies: 'مغایرت‌ها و انبارگردانی',
+    game_service_items: 'تعرفه‌های خدمات بازی',
+    session_game_services: 'خدمات بازی نشست‌ها',
+    orders: 'سفارشات ثبت‌شده کافه',
+    order_items: 'اقلام سفارشات کافه',
     invoices: 'فاکتورهای مالی',
     invoice_items: 'اقلام فاکتورها',
+    invoice_inventory_processings: 'پردازش خروج انبار فاکتورها',
+    inventory_batch_allocations: 'تخصیص بچ‌های انبار',
     payments: 'پرداخت‌ها و تراکنش‌ها',
-    settings: 'تنظیمات پایه سیستم',
+    payment_methods: 'روش‌ها و شیوه‌های پرداخت',
+    kitchen_printers: 'چاپگرهای متصل آشپزخانه',
+    kitchen_tickets: 'فیش‌های سفارش آشپزخانه',
+    kitchen_ticket_dispatches: 'ارسال‌های فیش به چاپگرها',
+    inventory_transactions: 'تراکنش‌های کاردکس انبار',
+    settings: 'تنظیمات پایه و عمومی سامانه',
     audit_logs: 'لاگ‌های امنیتی و رویدادها',
   };
 
@@ -227,7 +245,7 @@ export default function BackupPage() {
                   روش اول: ذخیره فایل پشتیبان در مسیر دلخواه سرور
                 </h3>
                 <p className="text-xs text-slate-500">
-                  می‌توانید فایل JSON حاوی اطلاعات کامل ۲۴ جدول دیتابیس را مستقیماً در یک مسیر مشخص از سرور ذخیره نمایید.
+                  می‌توانید فایل JSON حاوی اطلاعات کامل تمامی بخش‌های دیتابیس (میزها، تب‌ها، پرینترها، شیوه‌های پرداخت، فاکتورها، سفارشات و تنظیمات) را مستقیماً در یک مسیر مشخص از سرور ذخیره نمایید.
                 </p>
               </div>
 
@@ -321,13 +339,15 @@ export default function BackupPage() {
               </p>
               <ul className="text-xs text-slate-600 space-y-1.5 list-disc list-inside">
                 <li>کاربران، پرسنل و سوابق شیفت‌ها</li>
-                <li>میزها، قفسه‌ها و جایگاه‌های بازی</li>
-                <li>۹۸ بازی بردگیم و کدهای QR</li>
-                <li>منوی کافه و دسته‌بندی اقلام</li>
-                <li>مشتریان و سطوح وفاداری باشگاه</li>
+                <li>بخش‌ها و تب‌های میزها، میزها و نام‌های نمایشی</li>
+                <li>تنظیمات چاپگرهای متصل آشپزخانه و فیش‌های ارسالی</li>
+                <li>روش‌ها و شیوه‌های پرداخت و تنظیمات مالی</li>
+                <li>قفسه‌ها، جایگاه‌ها و ۹۸ بازی بردگیم</li>
+                <li>منوی کافه، اقلام انبار، پارت‌ها/بچ‌ها و رسپی‌ها</li>
+                <li>مشتریان و سطوح وفاداری باشگاه (امتیازی/خریدنی)</li>
                 <li>نشست‌های بازی، سگمنت‌ها و بازیکنان</li>
-                <li>سفارشات، فاکتورها و پرداخت‌ها</li>
-                <li>رزرواسیون‌ها و تنظیمات نرخ و رند شدن</li>
+                <li>سفارشات کافه، فاکتورها و پرداخت‌ها</li>
+                <li>رزرواسیون‌ها و تنظیمات پایه سامانه</li>
               </ul>
             </div>
           </div>

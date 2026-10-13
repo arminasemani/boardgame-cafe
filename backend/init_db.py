@@ -62,17 +62,8 @@ def init_db():
                 db.add(AppSetting(key=k, value=v, description=d))
         db.flush()
 
-        # 4. Ensure Membership Levels if none exist
-        if db.query(MembershipLevel).count() == 0:
-            levels = [
-                MembershipLevel(name="Bronze", persian_name="برنزی", min_points=0, discount_percent=0.0, perk_description="عضویت اولیه و خوش‌آمدگویی"),
-                MembershipLevel(name="Silver", persian_name="نقره‌ای", min_points=500, discount_percent=5.0, perk_description="۵٪ تخفیف روی کل فاکتور و رزرو رایگان"),
-                MembershipLevel(name="Gold", persian_name="طلایی", min_points=0, discount_percent=10.0, perk_description="۱۰٪ تخفیف و یک نوشیدنی رایگان در ماه (اشتراک خریدنی)"),
-                MembershipLevel(name="Platinum", persian_name="پلاتینیومی", min_points=0, discount_percent=15.0, perk_description="۱۵٪ تخفیف ویژه و اولویت در رویدادها (اشتراک خریدنی)")
-            ]
-            db.add_all(levels)
-            db.flush()
-            print("⭐ سطوح عضویت پیش‌فرض باشگاه مشتریان ایجاد شدند.")
+        # 4. Note: No default membership tiers are created per requirement.
+        # Membership tiers must be fully configured by the user through Settings.
 
         # 5. Ensure Cafe Tables if none exist
         if db.query(CafeTable).count() == 0:

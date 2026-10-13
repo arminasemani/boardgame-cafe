@@ -36,9 +36,14 @@ export interface MembershipLevel {
   id: number;
   name: string;
   persian_name: string;
+  tier_type?: 'points' | 'purchase';
   min_points: number;
+  min_spend?: number;
   discount_percent: number;
+  description?: string;
+  benefits?: string;
   perk_description?: string;
+  display_order?: number;
   is_active: boolean;
   created_at: string;
 }
@@ -160,9 +165,22 @@ export interface SessionParticipant {
 
 export type SessionPlayer = SessionParticipant;
 
+export interface TableGroup {
+  id: number;
+  name: string;
+  display_order: number;
+  tables_count?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface CafeTable {
   id: number;
   table_number: number;
+  name?: string;
+  group_id?: number;
+  group_name?: string;
+  display_name?: string;
   capacity: number;
   status: 'Available' | 'Occupied' | 'Non-boardgame' | 'غیر بردگیم' | 'Reserved' | 'Cleaning' | 'Out of service';
   custom_hourly_rate?: number;
@@ -426,4 +444,76 @@ export interface SessionGameService {
   is_paid: boolean;
   notes?: string;
   created_at: string;
+}
+
+export interface PaymentMethod {
+  id: number;
+  name: string;
+  code: string;
+  description?: string;
+  display_order: number;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface KitchenPrinter {
+  id: number;
+  name: string;
+  ip_address?: string;
+  port: number;
+  connection_type: 'network' | 'browser';
+  paper_width: '80mm' | '58mm' | string;
+  is_active: boolean;
+  is_kitchen_selected: boolean;
+  notes?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface KitchenTicketItemDiff {
+  product_id?: number;
+  title: string;
+  old_quantity: number;
+  new_quantity: number;
+  delta: number;
+  change_type: 'added' | 'increased' | 'decreased' | 'cancelled';
+}
+
+export interface KitchenTicketDispatch {
+  id: number;
+  ticket_id: number;
+  printer_id?: number;
+  printer_name: string;
+  status: 'submitted' | 'acknowledged' | 'printed' | 'failed' | string;
+  error_message?: string;
+  attempt_count: number;
+  dispatched_at: string;
+}
+
+export interface KitchenTicket {
+  id: number;
+  ticket_number: string;
+  invoice_id?: number;
+  order_id?: number;
+  table_id?: number;
+  table_name?: string;
+  ticket_type: 'new' | 'change' | 'cancellation' | 'full_reprint' | string;
+  raw_content: string;
+  items_json: string;
+  status: 'pending' | 'submitted' | 'partial_failed' | 'failed' | 'printed' | string;
+  created_by_id?: number;
+  created_at: string;
+  dispatched_at?: string;
+  dispatches?: KitchenTicketDispatch[];
+}
+
+export interface KitchenDispatchResponse {
+  ticket: KitchenTicket;
+  printers_attempted: number;
+  printers_succeeded: number;
+  printers_failed: number;
+  message: string;
+  browser_print_required: boolean;
+  browser_ticket_content?: string;
 }

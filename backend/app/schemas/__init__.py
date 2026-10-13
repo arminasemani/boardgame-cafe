@@ -6,7 +6,7 @@ from app.schemas.employee import (
 from app.schemas.customer import (
     MembershipLevelBase, MembershipLevelCreate, MembershipLevelUpdate, MembershipLevelOut,
     CustomerBase, CustomerCreate, CustomerUpdate, CustomerOut, CustomerDetailOut,
-    PointsTransactionOut, CustomerVisitCreate, CustomerVisitOut
+    PointsTransactionOut, CustomerVisitCreate, CustomerVisitOut, UpgradeSubscriptionRequest
 )
 from app.schemas.shelf import (
     ShelfBase, ShelfCreate, ShelfOut,
@@ -16,7 +16,8 @@ from app.schemas.boardgame import (
     BoardgameBase, BoardgameCreate, BoardgameUpdate, BoardgameOut, BoardgameDetailOut
 )
 from app.schemas.table import (
-    TableBase, TableCreate, TableUpdate, TableOut, TableVisualOut
+    TableBase, TableCreate, TableUpdate, TableOut, TableVisualOut,
+    TableGroupBase, TableGroupCreate, TableGroupUpdate, TableGroupOut, TableGroupReorder
 )
 from app.schemas.session import (
     SessionCreate, SessionEndRequest, SessionOut,
@@ -39,3 +40,10 @@ from app.schemas.report import (
 from app.schemas.audit import AuditLogBase, AuditLogCreate, AuditLogOut
 from app.schemas.invoice import InvoiceOut, InvoiceDetailOut, InvoiceUpdate, InvoiceVoidRequest
 from app.schemas.setting import SettingsOut, SettingsUpdate
+from app.schemas.printer import (
+    KitchenPrinterBase, KitchenPrinterCreate, KitchenPrinterUpdate, KitchenPrinterOut,
+    KitchenTicketItemDiff, KitchenTicketDispatchOut, KitchenTicketOut, KitchenDispatchResponse
+)
+from app.schemas.payment_method import (
+    PaymentMethodBase, PaymentMethodCreate, PaymentMethodUpdate, PaymentMethodOut, PaymentMethodReorder
+)

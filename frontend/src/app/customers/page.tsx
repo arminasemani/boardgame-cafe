@@ -29,7 +29,8 @@ export default function CustomersPage() {
 
   // Upgrade Customer Subscription State
   const [upgradeCust, setUpgradeCust] = useState<Customer | CustomerDetailOut | null>(null);
-  const [targetSubscriptionLevel, setTargetSubscriptionLevel] = useState<'Gold' | 'Platinum'>('Gold');
+  const [purchaseTiers, setPurchaseTiers] = useState<MembershipLevel[]>([]);
+  const [selectedTierId, setSelectedTierId] = useState<number | null>(null);
   const [submittingUpgradeCust, setSubmittingUpgradeCust] = useState(false);
 
   // Adjust Points State
@@ -105,19 +106,33 @@ export default function CustomersPage() {
   }
 
 
-  function openUpgradeCustomer(c: Customer | CustomerDetailOut, defaultLevel: 'Gold' | 'Platinum' = 'Gold') {
+  async function openUpgradeCustomer(c: Customer | CustomerDetailOut) {
     setUpgradeCust(c);
-    setTargetSubscriptionLevel(defaultLevel);
+    try {
+      const allLevels: MembershipLevel[] = await api.customers.getMembershipLevels({ active_only: true });
+      const pTiers = allLevels.filter((lvl) => (lvl.tier_type === 'purchase') || (lvl.name.toLowerCase() in { gold: 1, platinum: 1 }));
+      setPurchaseTiers(pTiers);
+      if (pTiers.length > 0) {
+        const currentMatch = pTiers.find((t) => t.id === c.membership_level_id);
+        setSelectedTierId(currentMatch ? currentMatch.id : pTiers[0].id);
+      } else {
+        setSelectedTierId(null);
+      }
+    } catch {
+      setPurchaseTiers([]);
+      setSelectedTierId(null);
+    }
   }
 
   async function handleConfirmUpgradeCustomer(e: React.FormEvent) {
     e.preventDefault();
-    if (!upgradeCust) return;
+    if (!upgradeCust || !selectedTierId) return;
 
     setSubmittingUpgradeCust(true);
     try {
-      await api.customers.upgradeSubscription(upgradeCust.id, targetSubscriptionLevel);
-      const lvlPersian = targetSubscriptionLevel === 'Gold' ? 'طلایی' : 'پلاتینیومی';
+      const targetTier = purchaseTiers.find((t) => t.id === selectedTierId);
+      await api.customers.upgradeSubscription(upgradeCust.id, selectedTierId);
+      const lvlPersian = targetTier?.persian_name || 'اشتراک';
       showToast(`اشتراک مشتری "${upgradeCust.name}" با موفقیت به سطح ${lvlPersian} ارتقا یافت`, 'success');
       setUpgradeCust(null);
       await loadCustomers();
@@ -520,7 +535,7 @@ export default function CustomersPage() {
       {/* Upgrade Customer Subscription Modal */}
       {upgradeCust && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 border border-slate-100 text-xs space-y-3.5">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-100 text-xs space-y-3.5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-1.5">
                 <span>👑</span> ارتقای اشتراک مشتری: {upgradeCust.name}
@@ -536,66 +551,92 @@ export default function CustomersPage() {
 
             <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-2.5 text-slate-700 space-y-1">
               <div className="text-[11px] text-slate-600">
-                سطح فعلی: <strong className="text-amber-950">{upgradeCust.membership_level?.persian_name || 'برنزی'}</strong>
+                سطح فعلی: <strong className="text-amber-950">{upgradeCust.membership_level?.persian_name || 'بدون سطح (عضو عادی)'}</strong>
               </div>
               <div className="text-[10px] text-slate-500">
-                سطوح طلایی و پلاتینیومی اشتراک خریدنی هستند و با امتیاز جابجا نمی‌شوند.
+                سطوح اشتراک خریدنی بر اساس خرید یا تمدید اشتراک اختصاص می‌یابند و با امتیاز تغییر نمی‌کنند.
               </div>
             </div>
 
-            <form onSubmit={handleConfirmUpgradeCustomer} className="space-y-3">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1.5">انتخاب سطح اشتراک:</label>
-                <div className="grid grid-cols-2 gap-2">
+            {purchaseTiers.length === 0 ? (
+              <div className="p-4 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-center space-y-1.5">
+                <span className="text-xl">⚠️</span>
+                <div className="font-bold text-slate-700 text-xs">هیچ سطح اشتراک خریدنی فعالی تعریف نشده است</div>
+                <p className="text-[11px] text-slate-400">
+                  جهت تعریف اشتراک‌های خریدنی یا VIP، به بخش «تنظیمات &gt; سطوح باشگاه مشتریان» مراجعه فرمایید.
+                </p>
+                <div className="pt-2">
                   <button
                     type="button"
-                    onClick={() => setTargetSubscriptionLevel('Gold')}
-                    className={`p-2.5 rounded-xl border text-right transition-all ${
-                      targetSubscriptionLevel === 'Gold'
-                        ? 'bg-amber-50 border-amber-400 text-amber-950 ring-2 ring-amber-400/30 font-black shadow-2xs'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                    }`}
+                    onClick={() => setUpgradeCust(null)}
+                    className="py-1.5 px-4 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-extrabold">👑 طلایی (Gold)</span>
-                    </div>
-                    <div className="text-[10px] text-amber-800 font-bold mt-1">۱۰٪ تخفیف ورودی</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setTargetSubscriptionLevel('Platinum')}
-                    className={`p-2.5 rounded-xl border text-right transition-all ${
-                      targetSubscriptionLevel === 'Platinum'
-                        ? 'bg-purple-50 border-purple-400 text-purple-950 ring-2 ring-purple-400/30 font-black shadow-2xs'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-extrabold">💎 پلاتینیومی</span>
-                    </div>
-                    <div className="text-[10px] text-purple-800 font-bold mt-1">۱۵٪ تخفیف ورودی</div>
+                    بستن
                   </button>
                 </div>
               </div>
+            ) : (
+              <form onSubmit={handleConfirmUpgradeCustomer} className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1.5">انتخاب سطح اشتراک خریدنی:</label>
+                  <div className="space-y-2 max-h-56 overflow-y-auto p-1">
+                    {purchaseTiers.map((tier) => {
+                      const isSelected = selectedTierId === tier.id;
+                      return (
+                        <div
+                          key={tier.id}
+                          onClick={() => setSelectedTierId(tier.id)}
+                          className={`p-3 rounded-xl border text-right cursor-pointer transition-all space-y-1 ${
+                            isSelected
+                              ? 'bg-purple-50/90 border-purple-400 text-purple-950 ring-2 ring-purple-400/30 shadow-2xs font-bold'
+                              : 'bg-slate-50/60 border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-black text-xs flex items-center gap-1.5">
+                              <span>👑</span> {tier.persian_name}
+                              <span className="text-[10px] text-slate-400 font-mono font-normal">({tier.name})</span>
+                            </span>
+                            <span className="text-[11px] text-purple-800 font-bold bg-white px-2 py-0.5 rounded border border-purple-200">
+                              {toPersianDigits(tier.discount_percent)}٪ تخفیف ورودی
+                            </span>
+                          </div>
 
-              <div className="flex gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setUpgradeCust(null)}
-                  className="flex-1 py-2 font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-                >
-                  انصراف
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingUpgradeCust}
-                  className="flex-1 py-2 font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-2xs transition-all disabled:opacity-50"
-                >
-                  {submittingUpgradeCust ? 'در حال ثبت...' : `تایید ارتقا به ${targetSubscriptionLevel === 'Gold' ? 'طلایی' : 'پلاتینیومی'}`}
-                </button>
-              </div>
-            </form>
+                          {tier.min_spend && tier.min_spend > 0 ? (
+                            <div className="text-[10px] text-slate-500 font-mono">
+                              هزینه اشتراک / خرید: {formatPrice(tier.min_spend)}
+                            </div>
+                          ) : null}
+
+                          {(tier.description || tier.benefits || tier.perk_description) && (
+                            <div className="text-[10px] text-slate-600 line-clamp-2 leading-relaxed">
+                              {tier.benefits || tier.description || tier.perk_description}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setUpgradeCust(null)}
+                    className="flex-1 py-2 font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  >
+                    انصراف
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingUpgradeCust || !selectedTierId}
+                    className="flex-1 py-2 font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl shadow-2xs transition-all disabled:opacity-50"
+                  >
+                    {submittingUpgradeCust ? 'در حال ثبت...' : 'تایید ارتقای اشتراک'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

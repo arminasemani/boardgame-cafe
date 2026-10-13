@@ -7,6 +7,7 @@ from sqlalchemy import desc
 from app.api.deps import get_db, get_current_user, require_staff_or_above
 from app.models.user import User
 from app.models.order import Order, OrderItem, Product
+from app.models.table import CafeTable
 from app.schemas.order import OrderOut, OrderCreate, OrderItemCreate, OrderItemUpdate, OrderItemOut
 from app.services.audit_service import log_action
 
@@ -53,6 +54,16 @@ def create_order(
 ):
     if not order_in.items:
         raise HTTPException(status_code=400, detail="حداقل یک قلم کالا در سفارش الزامی است")
+
+    if not order_in.table_id:
+        raise HTTPException(
+            status_code=400,
+            detail="انتخاب میز جهت ثبت سفارش الزامی است. امکان ثبت سفارش بیرون‌بر وجود ندارد."
+        )
+
+    tbl = db.query(CafeTable).filter(CafeTable.id == order_in.table_id).first()
+    if not tbl:
+        raise HTTPException(status_code=404, detail="میز انتخاب‌شده یافت نشد")
 
     order = Order(
         table_id=order_in.table_id,

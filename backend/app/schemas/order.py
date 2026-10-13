@@ -57,7 +57,7 @@ class OrderItemOut(BaseModel):
         from_attributes = True
 
 class OrderCreate(BaseModel):
-    table_id: Optional[int] = None
+    table_id: int = Field(..., description="شناسه میز اجباری است")
     session_id: Optional[int] = None
     customer_id: Optional[int] = None
     items: List[OrderItemCreate]

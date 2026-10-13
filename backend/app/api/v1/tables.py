@@ -102,6 +102,10 @@ def get_visual_tables(
         card = TableVisualOut(
             id=t.id,
             table_number=t.table_number,
+            name=getattr(t, 'name', None),
+            group_id=getattr(t, 'group_id', None),
+            group_name=t.group.name if getattr(t, 'group', None) else None,
+            display_name=t.display_name,
             capacity=t.capacity,
             status=table_status,
             custom_hourly_rate=getattr(t, 'custom_hourly_rate', None),
@@ -445,6 +449,8 @@ def create_table(
         raise HTTPException(status_code=400, detail="میز با این شماره قبلاً ثبت شده است")
     t = CafeTable(
         table_number=table_in.table_number,
+        name=table_in.name.strip() if table_in.name else None,
+        group_id=table_in.group_id,
         capacity=table_in.capacity,
         status=table_in.status,
         custom_hourly_rate=table_in.custom_hourly_rate,

@@ -29,6 +29,12 @@ export default function TableCafeOrdersModal({
   const [quantity, setQuantity] = useState<number>(1);
   const [selectedParticipantId, setSelectedParticipantId] = useState<number | ''>('');
   const [addingItem, setAddingItem] = useState(false);
+  const [hasMadeEdits, setHasMadeEdits] = useState(false);
+  const [kitchenConfirmModal, setKitchenConfirmModal] = useState<{
+    isOpen: boolean;
+    diffs: any[];
+    dispatching: boolean;
+  }>({ isOpen: false, diffs: [], dispatching: false });
 
   useEffect(() => {
     if (isOpen) {
@@ -114,6 +120,7 @@ export default function TableCafeOrdersModal({
         });
       }
 
+      setHasMadeEdits(true);
       showToast('قلم کالا با موفقیت به سفارش میز افزوده شد', 'success');
       setQuantity(1);
       setSelectedProductId('');
@@ -132,9 +139,11 @@ export default function TableCafeOrdersModal({
       if (newQty <= 0) {
         if (!confirm('آیا از حذف این قلم سفارش اطمینان دارید؟')) return;
         await api.orders.deleteItem(orderId, itemId);
+        setHasMadeEdits(true);
         showToast('آیتم از سفارش حذف شد', 'success');
       } else {
         await api.orders.updateItem(orderId, itemId, { quantity: newQty });
+        setHasMadeEdits(true);
         showToast('تعداد سفارش بروزرسانی شد', 'success');
       }
       await loadData();
@@ -148,11 +157,99 @@ export default function TableCafeOrdersModal({
     if (!confirm('آیا از حذف این قلم سفارش اطمینان دارید؟')) return;
     try {
       await api.orders.deleteItem(orderId, itemId);
+      setHasMadeEdits(true);
       showToast('آیتم با موفقیت حذف شد', 'success');
       await loadData();
       onSuccess();
     } catch (err: any) {
       showToast(err.message || 'خطا در حذف آیتم', 'error');
+    }
+  }
+
+  function computeOrderKitchenDiffs() {
+    let lastDispatched: Record<string, number> = {};
+    if (primaryUnpaidOrder && (primaryUnpaidOrder as any).last_dispatched_kitchen_items) {
+      try {
+        lastDispatched = JSON.parse((primaryUnpaidOrder as any).last_dispatched_kitchen_items);
+      } catch {
+        lastDispatched = {};
+      }
+    }
+
+    const currentDict: Record<string, number> = {};
+    (unpaidOrders || []).forEach((o) => {
+      (o.items || []).forEach((it) => {
+        const t = it.product?.persian_name || it.title || `کالا #${it.product_id}`;
+        currentDict[t] = (currentDict[t] || 0) + Number(it.quantity || 1);
+      });
+    });
+
+    const allKeys = Array.from(new Set([...Object.keys(lastDispatched), ...Object.keys(currentDict)]));
+    const diffs: any[] = [];
+    for (const k of allKeys) {
+      const oldQ = Number(lastDispatched[k] || 0);
+      const newQ = Number(currentDict[k] || 0);
+      const delta = Math.round((newQ - oldQ) * 100) / 100;
+      if (delta !== 0) {
+        let cType = 'added';
+        if (oldQ === 0 && newQ > 0) cType = 'added';
+        else if (oldQ > 0 && newQ > oldQ) cType = 'increased';
+        else if (newQ === 0 && oldQ > 0) cType = 'cancelled';
+        else cType = 'decreased';
+
+        diffs.push({
+          title: k,
+          old_quantity: oldQ,
+          new_quantity: newQ,
+          delta,
+          change_type: cType,
+        });
+      }
+    }
+    return diffs;
+  }
+
+  function handleRequestClose() {
+    if (hasMadeEdits) {
+      const diffs = computeOrderKitchenDiffs();
+      if (diffs.length > 0) {
+        setKitchenConfirmModal({ isOpen: true, diffs, dispatching: false });
+        return;
+      }
+    }
+    onClose();
+  }
+
+  async function executeKitchenChoice(dispatchToKitchen: boolean) {
+    if (dispatchToKitchen && primaryUnpaidOrder) {
+      setKitchenConfirmModal((prev) => ({ ...prev, dispatching: true }));
+      try {
+        const currentItems: any[] = [];
+        (unpaidOrders || []).forEach((o) => {
+          (o.items || []).forEach((it) => {
+            currentItems.push({
+              title: it.product?.persian_name || it.title || `کالا #${it.product_id}`,
+              quantity: Number(it.quantity || 1),
+              product_id: it.product_id,
+            });
+          });
+        });
+        const res = await api.kitchenTickets.dispatch({
+          table_id: table.id,
+          order_id: primaryUnpaidOrder.id,
+          current_items: currentItems,
+        });
+        showToast(`فیش تغییرات به آشپزخانه ارسال شد: ${res.message}`, 'success');
+      } catch (err: any) {
+        showToast(err.message || 'خطا در ارسال به چاپگر آشپزخانه', 'error');
+      } finally {
+        setKitchenConfirmModal({ isOpen: false, diffs: [], dispatching: false });
+        onClose();
+      }
+    } else {
+      showToast('سفارشات بدون ارسال به آشپزخانه ذخیره شد', 'info');
+      setKitchenConfirmModal({ isOpen: false, diffs: [], dispatching: false });
+      onClose();
     }
   }
 
@@ -177,7 +274,7 @@ export default function TableCafeOrdersModal({
             <span className="text-2xl">☕</span>
             <div>
               <h2 className="font-extrabold text-base text-slate-900">
-                مدیریت اقلام سفارش کافه — میز شماره {toPersianDigits(table.table_number)}
+                مدیریت اقلام سفارش کافه — {table.name ? `${table.name} (میز ${toPersianDigits(table.table_number)})` : `میز شماره ${toPersianDigits(table.table_number)}`}
               </h2>
               <p className="text-[11px] text-slate-500">
                 مشاهده، تغییر تعداد (+ و -)، حذف یا ثبت اقلام جدید بوفه و کافه برای این نشست
@@ -186,7 +283,7 @@ export default function TableCafeOrdersModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg text-sm"
           >
             ✕
@@ -392,13 +489,96 @@ export default function TableCafeOrdersModal({
         <div className="pt-2 border-t border-slate-100 flex justify-end">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             className="py-2 px-5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs"
           >
             بستن پنجره
           </button>
         </div>
       </div>
+
+      {/* Kitchen Order Confirmation Modal (Option 1 vs Option 2) */}
+      {kitchenConfirmModal.isOpen && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-100 text-xs space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
+                <span>🍳</span>
+                <span>ارسال تغییرات اقلام کافه به آشپزخانه</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setKitchenConfirmModal({ isOpen: false, diffs: [], dispatching: false })}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-slate-600 leading-relaxed text-[11px]">
+              تغییراتی در اقلام سفارش این میز ثبت شده است. لطفاً تعیین فرمایید آیا این تغییرات برای آماده‌سازی به آشپزخانه ارسال شوند یا خیر:
+            </p>
+
+            {/* Diff list breakdown */}
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/90 space-y-2 max-h-52 overflow-y-auto">
+              <div className="text-[10px] font-extrabold text-slate-500">خلاصه تغییرات نسبت به آخرین ارسال:</div>
+              <div className="space-y-1.5">
+                {kitchenConfirmModal.diffs.map((d, idx) => (
+                  <div key={idx} className="flex items-center justify-between bg-white p-2 rounded-lg border border-slate-100 font-medium">
+                    <span className="font-bold text-slate-900">{d.title}</span>
+                    <span className={`text-[11px] font-black px-2 py-0.5 rounded font-mono ${
+                      d.change_type === 'added'
+                        ? 'bg-emerald-100 text-emerald-900'
+                        : d.change_type === 'increased'
+                        ? 'bg-emerald-50 text-emerald-800'
+                        : d.change_type === 'cancelled'
+                        ? 'bg-rose-100 text-rose-900'
+                        : 'bg-amber-50 text-amber-900'
+                    }`}>
+                      {d.change_type === 'added' && `+${toPersianDigits(d.delta)} (جدید)`}
+                      {d.change_type === 'increased' && `+${toPersianDigits(d.delta)} (افزایش از ${toPersianDigits(d.old_quantity)} به ${toPersianDigits(d.new_quantity)})`}
+                      {d.change_type === 'cancelled' && `لغو کامل (${toPersianDigits(d.old_quantity)} عدد)`}
+                      {d.change_type === 'decreased' && `${toPersianDigits(d.delta)} (کاهش از ${toPersianDigits(d.old_quantity)} به ${toPersianDigits(d.new_quantity)})`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Explicit Two Options */}
+            <div className="space-y-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={kitchenConfirmModal.dispatching}
+                onClick={() => executeKitchenChoice(true)}
+                className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-xs transition-all disabled:opacity-50 text-xs"
+              >
+                <span>🖨️</span>
+                <span>ارسال به آشپزخانه (چاپ فیش تغییرات و بستن)</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={kitchenConfirmModal.dispatching}
+                onClick={() => executeKitchenChoice(false)}
+                className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl font-bold flex items-center justify-center gap-2 transition-all disabled:opacity-50 text-xs border border-slate-200"
+              >
+                <span>💾</span>
+                <span>ویرایش بدون ارسال به آشپزخانه (فقط ذخیره تغییرات)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setKitchenConfirmModal({ isOpen: false, diffs: [], dispatching: false })}
+                className="w-full py-1.5 text-center text-slate-400 hover:text-slate-600 text-[11px] font-medium"
+              >
+                ادامه ویرایش اقلام
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

@@ -6,6 +6,10 @@ from typing import Optional
 def is_subscription_membership_level(lvl: Optional[MembershipLevel]) -> bool:
     if not lvl:
         return False
+    # Configurable tier_type: "purchase"
+    if getattr(lvl, "tier_type", None) == "purchase":
+        return True
+    # Backward compatibility with legacy tier names
     name_l = (lvl.name or "").strip().lower()
     pname = (lvl.persian_name or "").strip()
     return name_l in ["gold", "platinum"] or pname in ["طلایی", "پلاتینیومی"]
@@ -13,27 +17,32 @@ def is_subscription_membership_level(lvl: Optional[MembershipLevel]) -> bool:
 def recalculate_customer_membership(db: Session, customer: Customer) -> Optional[MembershipLevel]:
     """
     Dynamically determines and assigns membership tier based on customer's total points.
-    Gold and Platinum tiers are subscription-based (purchased) and NOT accessible via points.
-    If a customer currently holds Gold or Platinum, their tier is protected and not demoted by points.
-    Points can only promote customers through free/points-based tiers (Bronze, Silver).
+    Purchase-based tiers (tier_type == 'purchase') are subscription-based and NOT accessible via points.
+    If a customer currently holds a purchase-based tier, their tier is protected and not demoted by points.
+    Points can only promote customers through active points-based tiers (tier_type == 'points').
+    If zero points-based tiers exist, customer membership is not altered.
     """
     if not customer.is_club_member:
         customer.membership_level_id = None
         return None
 
-    # Protect existing subscription-based levels (Gold & Platinum)
+    # Protect existing subscription/purchase-based levels
     if customer.membership_level_id:
         current_lvl = db.query(MembershipLevel).filter(MembershipLevel.id == customer.membership_level_id).first()
-        if is_subscription_membership_level(current_lvl):
+        if current_lvl and is_subscription_membership_level(current_lvl):
             return current_lvl
 
-    # Points-based tiers only (exclude Gold and Platinum)
+    # Points-based tiers only
     levels = (
         db.query(MembershipLevel)
         .filter(MembershipLevel.is_active == True)
         .all()
     )
     points_levels = [lvl for lvl in levels if not is_subscription_membership_level(lvl)]
+    if not points_levels:
+        # Zero points-based tiers configured: do nothing
+        return None
+
     points_levels.sort(key=lambda x: x.min_points, reverse=True)
 
     target_level = None

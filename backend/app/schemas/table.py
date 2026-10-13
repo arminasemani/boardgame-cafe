@@ -4,8 +4,37 @@ from pydantic import BaseModel, Field
 
 TableStatusLiteral = Literal["Available", "Occupied", "Non-boardgame", "غیر بردگیم", "Reserved", "Cleaning", "Out of service"]
 
+class TableGroupBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    display_order: int = Field(default=0)
+
+class TableGroupCreate(TableGroupBase):
+    pass
+
+class TableGroupUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=100)
+    display_order: Optional[int] = None
+
+class TableGroupOut(TableGroupBase):
+    id: int
+    tables_count: int = 0
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+class TableGroupReorderItem(BaseModel):
+    id: int
+    display_order: int
+
+class TableGroupReorder(BaseModel):
+    items: List[TableGroupReorderItem]
+
 class TableBase(BaseModel):
     table_number: int = Field(..., ge=1)
+    name: Optional[str] = Field(None, max_length=100)  # نام نمایشی میز
+    group_id: Optional[int] = None                     # گروه / تب میز
     capacity: int = Field(default=4, ge=1, le=20)
     status: TableStatusLiteral = "Available"
     custom_hourly_rate: Optional[float] = Field(None, ge=0)
@@ -16,6 +45,8 @@ class TableCreate(TableBase):
 
 class TableUpdate(BaseModel):
     table_number: Optional[int] = Field(None, ge=1)
+    name: Optional[str] = Field(None, max_length=100)
+    group_id: Optional[int] = None
     capacity: Optional[int] = Field(None, ge=1, le=20)
     status: Optional[TableStatusLiteral] = None
     custom_hourly_rate: Optional[float] = Field(None, ge=0)
@@ -24,6 +55,8 @@ class TableUpdate(BaseModel):
 class TableOut(TableBase):
     id: int
     current_session_id: Optional[int] = None
+    group_name: Optional[str] = None
+    display_name: Optional[str] = None
     created_at: datetime
 
     class Config:
@@ -78,11 +111,9 @@ class TableVisualOut(TableOut):
     class Config:
         from_attributes = True
 
-
 class TableTransferRequest(BaseModel):
     target_table_id: int
     notes: Optional[str] = None
-
 
 class TableHourlyRateUpdate(BaseModel):
     custom_hourly_rate: Optional[float] = Field(None, ge=0)
