@@ -184,12 +184,11 @@ body {
   animation: pulse-subtle 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
-
 /* ========================================================================= */
 /* PRINT LAYOUT OPTIMIZATIONS (@media print) */
 /* ========================================================================= */
 @media print {
-  /* Hide all website chrome: header, sidebar, mobile nav, toasts, buttons */
+  /* 1. Hide all non-printable website chrome: header, sidebar, bottom nav, toasts, buttons */
   header,
   aside,
   nav,
@@ -198,76 +197,150 @@ body {
   .print\:hidden,
   button:not(.print\:show) {
     display: none !important;
+    visibility: hidden !important;
   }
 
-  /* Reset document body */
-  html, body {
-    background: #ffffff !important;
-    color: #000000 !important;
-    font-size: 11pt !important;
-    line-height: 1.4 !important;
+  /* 2. CRITICAL FOR MULTI-PAGE PRINTING & PAGINATION (Issue 1):
+     Reset html, body, and all layout/modal ancestors to prevent scroll clipping */
+  html,
+  body,
+  body > div,
+  main,
+  .fixed.inset-0,
+  .printable-modal-box,
+  #receipts-print-container,
+  div[class*="overflow-y-auto"],
+  div[class*="overflow-x-auto"],
+  div[class*="overflow-hidden"],
+  div[class*="max-h-"],
+  div[class*="flex-1"] {
+    position: static !important;
+    display: block !important;
+    float: none !important;
+    overflow: visible !important;
+    overflow-x: visible !important;
+    overflow-y: visible !important;
+    max-height: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
-    width: 100% !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    backdrop-filter: none !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
-  /* Remove all shadows, backdrop filters, animations on print */
+  /* 3. Base typography & shadows reset */
+  html, body {
+    font-size: 10pt !important;
+    line-height: 1.35 !important;
+  }
+
   * {
     box-shadow: none !important;
     text-shadow: none !important;
-    backdrop-filter: none !important;
+    -webkit-box-shadow: none !important;
   }
 
-  /* Page setup for invoice */
+  /* 4. Page margins */
   @page {
     size: auto;
     margin: 8mm 10mm;
   }
 
-  /* Reset modal containers so receipt is full-page clean */
-  .fixed.inset-0 {
-    position: static !important;
-    background: transparent !important;
-    padding: 0 !important;
+  /* 5. Receipts Multi-page Page Breaks (Issue 1) */
+  .print-receipt-item {
     display: block !important;
+    position: relative !important;
     width: 100% !important;
-  }
-
-  .printable-modal-box {
-    max-width: 100% !important;
-    width: 100% !important;
-    box-shadow: none !important;
-    border: none !important;
-    padding: 0 !important;
+    max-width: none !important;
     margin: 0 !important;
-    overflow: visible !important;
-    background: #ffffff !important;
-  }
-
-  .printable-receipt-card {
-    border: 1px solid #111827 !important;
+    padding: 6mm 8mm !important;
+    border: 1px solid #000000 !important;
     background: #ffffff !important;
     color: #000000 !important;
-    box-shadow: none !important;
-    padding: 12px !important;
-    margin: 0 !important;
+    box-sizing: border-box !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
   }
 
-  /* Table styling in print */
+  .print-receipt-item:not(:last-child) {
+    page-break-after: always !important;
+    break-after: page !important;
+    margin-bottom: 0 !important;
+  }
+
+  .print-receipt-item:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  /* Single receipt printable card */
+  .printable-receipt-card {
+    border: 1px solid #000000 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 6mm 8mm !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  /* 6. Invoices Table Report Sizing & Column Visibility (Issue 2) */
+  .table-report-print-wrapper {
+    display: block !important;
+    width: 100% !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  table.invoices-report-table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    margin: 6px 0 !important;
+  }
+
+  table.invoices-report-table th,
+  table.invoices-report-table td {
+    padding: 3px 4px !important;
+    border: 1px solid #000000 !important;
+    font-size: 7.5pt !important;
+    line-height: 1.25 !important;
+    color: #000000 !important;
+    word-break: break-word !important;
+    overflow-wrap: break-word !important;
+  }
+
+  table.invoices-report-table th {
+    background-color: #f1f5f9 !important;
+    font-weight: 800 !important;
+  }
+
+  table.invoices-report-table tfoot td {
+    font-weight: 800 !important;
+    background-color: #f8fafc !important;
+  }
+
+  /* Standard print-table */
   table.print-table {
     width: 100% !important;
     border-collapse: collapse !important;
-    margin: 8px 0 !important;
+    margin: 6px 0 !important;
   }
 
   table.print-table th,
   table.print-table td {
-    border: 1px solid #333333 !important;
-    padding: 5px 8px !important;
+    border: 1px solid #000000 !important;
+    padding: 4px 6px !important;
     color: #000000 !important;
-    font-size: 10pt !important;
+    font-size: 9pt !important;
   }
 
   table.print-table th {
