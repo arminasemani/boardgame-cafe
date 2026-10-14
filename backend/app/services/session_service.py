@@ -1078,6 +1078,7 @@ def update_participant_times(
             participant.phone = c_obj.phone
 
     interval_minutes = get_billing_interval_minutes(db)
+    grace_minutes = get_billing_grace_period_minutes(db)
     ref_end = leave_time or datetime.utcnow()
     act_dur = max(0.0, (to_utc_naive(ref_end) - to_utc_naive(join_time)).total_seconds() / 60.0)
     max_hours = get_max_billable_hours(db)

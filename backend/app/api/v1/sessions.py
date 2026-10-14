@@ -651,7 +651,16 @@ def update_session_participant_details(
         raise HTTPException(status_code=404, detail="شرکت‌کننده یافت نشد")
 
     new_join = player_in.join_time or player_in.joined_at or participant.join_time
-    new_leave = player_in.leave_time if player_in.leave_time is not None else player_in.left_at
+    fields_set = getattr(player_in, "__fields_set__", None) or getattr(player_in, "model_fields_set", set())
+
+    if player_in.is_active is True:
+        new_leave = None
+    elif "leave_time" in fields_set:
+        new_leave = player_in.leave_time
+    elif "left_at" in fields_set:
+        new_leave = player_in.left_at
+    else:
+        new_leave = participant.leave_time
 
     updated = update_participant_times(
         db=db,
