@@ -34,22 +34,29 @@ export default function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 left-6 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+    <div
+      id="toast-container"
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-20 md:bottom-6 left-6 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none"
+    >
       {toasts.map((t) => (
         <div
           key={t.id}
-          className={`pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-sm font-medium transition-all transform animate-bounce-short flex items-center justify-between ${
+          className={`pointer-events-auto px-4 py-3 rounded-2xl shadow-elevated backdrop-blur-md border text-xs sm:text-sm font-bold transition-all transform animate-bounce-short flex items-center justify-between gap-3 ${
             t.type === 'success'
-              ? 'bg-emerald-900/90 text-white border-emerald-700'
+              ? 'bg-emerald-900/95 text-emerald-50 border-emerald-700/80'
               : t.type === 'error'
-              ? 'bg-rose-900/90 text-white border-rose-700'
-              : 'bg-slate-900/90 text-white border-slate-700'
+              ? 'bg-rose-900/95 text-rose-50 border-rose-700/80'
+              : 'bg-slate-900/95 text-slate-50 border-slate-700/80'
           }`}
         >
-          <span>{t.message}</span>
+          <span className="leading-snug">{t.message}</span>
           <button
+            type="button"
             onClick={() => setToasts((prev) => prev.filter((item) => item.id !== t.id))}
-            className="mr-3 text-white/70 hover:text-white"
+            className="p-1 rounded-lg text-white/75 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+            aria-label="بستن اعلان"
           >
             ✕
           </button>

@@ -5,6 +5,7 @@ module.exports = {
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/app/**/*.{js,ts,jsx,tsx,mdx}",
+    "./src/lib/**/*.{js,ts,jsx,tsx}",
   ],
   theme: {
     extend: {
@@ -23,12 +24,21 @@ module.exports = {
           950: '#2b1b15',
         },
         brand: {
-          primary: '#e07a5f',
-          secondary: '#3d405b',
-          accent: '#81b29a',
-          yellow: '#f2cc8f',
-          dark: '#1e2029',
+          primary: '#d97706',
+          secondary: '#334155',
+          accent: '#10b981',
+          yellow: '#f59e0b',
+          dark: '#0f172a',
         }
+      },
+      boxShadow: {
+        '2xs': '0 1px 2px 0 rgba(15, 23, 42, 0.04)',
+        'xs': '0 1px 3px 0 rgba(15, 23, 42, 0.06), 0 1px 2px -1px rgba(15, 23, 42, 0.04)',
+        'soft': '0 4px 20px -2px rgba(15, 23, 42, 0.06), 0 2px 6px -1px rgba(15, 23, 42, 0.04)',
+        'elevated': '0 12px 32px -4px rgba(15, 23, 42, 0.10), 0 4px 12px -2px rgba(15, 23, 42, 0.05)',
+      },
+      backdropBlur: {
+        'xs': '2px',
       },
       zIndex: {
         '60': '60',
@@ -39,6 +49,16 @@ module.exports = {
       },
       fontFamily: {
         vazir: ['Vazirmatn', 'Tahoma', 'sans-serif'],
+        mono: ['Vazirmatn', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+      },
+      keyframes: {
+        'bounce-short': {
+          '0%, 100%': { transform: 'translateY(0)' },
+          '50%': { transform: 'translateY(-3px)' },
+        },
+      },
+      animation: {
+        'bounce-short': 'bounce-short 0.4s ease-in-out 1',
       },
     },
   },
