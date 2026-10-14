@@ -1,224 +1,159 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import {
-  JALALI_MONTH_NAMES,
-  toJalaliParts,
-  fromJalaliParts,
-  getDaysInJalaliMonth,
-  toJalaliDateString,
-  toPersianDigits,
-  jalaliToGregorian,
-  gregorianToJalali,
-} from '@/lib/utils';
+import { toPersianDigits, toJalaliDateString } from '@/lib/utils';
+import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 
 export interface ShamsiDateFilterProps {
-  startDate?: string; // YYYY-MM-DD (Gregorian)
-  endDate?: string;   // YYYY-MM-DD (Gregorian)
-  onChange: (start: string, end: string, preset: string) => void;
+  startDate?: string;
+  endDate?: string;
   activePreset?: string;
-  className?: string;
+  onChange?: (start: string, end: string, preset: string) => void;
   title?: string;
+  className?: string;
 }
 
-const PRESETS = [
-  { id: 'ALL', label: 'همه' },
-  { id: 'TODAY', label: 'امروز' },
-  { id: 'YESTERDAY', label: 'دیروز' },
-  { id: 'WEEK', label: '۷ روز گذشته' },
-  { id: 'MONTH', label: 'ماه گذشته' },
-];
-
-function pad(n: number) {
-  return String(n).padStart(2, '0');
+function formatDateISOString(d: Date): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 export default function ShamsiDateFilter({
   startDate = '',
   endDate = '',
-  onChange,
   activePreset = 'ALL',
+  onChange,
+  title = 'فیلتر بازه زمانی (شمسی):',
   className = '',
-  title = '',
 }: ShamsiDateFilterProps) {
-  // Current Jalali Year for baseline
-  const now = new Date();
-  const currentJalaliParts = toJalaliParts(now);
-  const currentJy = currentJalaliParts.jy || 1405;
+  const [preset, setPreset] = useState<string>(activePreset || 'ALL');
+  const [localStart, setLocalStart] = useState<string>(startDate || '');
+  const [localEnd, setLocalEnd] = useState<string>(endDate || '');
+  const [showCustomRange, setShowCustomRange] = useState<boolean>(activePreset === 'CUSTOM');
 
-  // Years options (e.g. 1400 to currentJy + 2)
-  const years: number[] = [];
-  for (let y = currentJy - 4; y <= currentJy + 1; y++) {
-    years.push(y);
-  }
-
-  // Parse current startDate into Jalali parts
-  const startParts = startDate ? toJalaliParts(startDate) : null;
-  const [startYear, setStartYear] = useState<number>(startParts?.jy || currentJy);
-  const [startMonth, setStartMonth] = useState<number>(startParts?.jm || 1);
-  const [startDay, setStartDay] = useState<number>(startParts?.jd || 1);
-  const [startActive, setStartActive] = useState<boolean>(!!startDate);
-
-  // Parse current endDate into Jalali parts
-  const endParts = endDate ? toJalaliParts(endDate) : null;
-  const [endYear, setEndYear] = useState<number>(endParts?.jy || currentJy);
-  const [endMonth, setEndMonth] = useState<number>(endParts?.jm || currentJalaliParts.jm || 1);
-  const [endDay, setEndDay] = useState<number>(endParts?.jd || currentJalaliParts.jd || 1);
-  const [endActive, setEndActive] = useState<boolean>(!!endDate);
-
-  // Sync when props change externally
   useEffect(() => {
-    if (startDate) {
-      const p = toJalaliParts(startDate);
-      setStartYear(p.jy);
-      setStartMonth(p.jm);
-      setStartDay(p.jd);
-      setStartActive(true);
-    } else {
-      setStartActive(false);
+    if (activePreset) {
+      setPreset(activePreset);
+      setShowCustomRange(activePreset === 'CUSTOM');
     }
+  }, [activePreset]);
 
-    if (endDate) {
-      const p = toJalaliParts(endDate);
-      setEndYear(p.jy);
-      setEndMonth(p.jm);
-      setEndDay(p.jd);
-      setEndActive(true);
-    } else {
-      setEndActive(false);
-    }
+  useEffect(() => {
+    setLocalStart(startDate || '');
+    setLocalEnd(endDate || '');
   }, [startDate, endDate]);
 
-  function convertJalaliToIsoDate(jy: number, jm: number, jd: number): string {
-    try {
-      const maxD = Math.max(1, Math.min(31, getDaysInJalaliMonth(jy, jm) || 30));
-      const validD = Math.max(1, Math.min(maxD, jd));
-      const [gy, gm, gd] = jalaliToGregorian(jy, jm, validD);
-      return `${gy}-${pad(gm)}-${pad(gd)}`;
-    } catch {
-      return '';
-    }
-  }
+  function handleSelectPreset(key: string) {
+    setPreset(key);
+    const now = new Date();
 
-  function handlePresetClick(presetId: string) {
-    if (presetId === 'ALL') {
-      setStartActive(false);
-      setEndActive(false);
-      onChange('', '', 'ALL');
+    if (key === 'ALL') {
+      setShowCustomRange(false);
+      setLocalStart('');
+      setLocalEnd('');
+      if (onChange) onChange('', '', 'ALL');
       return;
     }
 
-    const today = new Date();
-    const todayIso = today.toISOString().slice(0, 10);
+    if (key === 'TODAY') {
+      setShowCustomRange(false);
+      const str = formatDateISOString(now);
+      setLocalStart(str);
+      setLocalEnd(str);
+      if (onChange) onChange(str, str, 'TODAY');
+      return;
+    }
 
-    if (presetId === 'TODAY') {
-      setStartActive(true);
-      setEndActive(true);
-      const p = toJalaliParts(today);
-      setStartYear(p.jy); setStartMonth(p.jm); setStartDay(p.jd);
-      setEndYear(p.jy); setEndMonth(p.jm); setEndDay(p.jd);
-      onChange(todayIso, todayIso, 'TODAY');
-    } else if (presetId === 'YESTERDAY') {
-      const y = new Date(today);
-      y.setDate(y.getDate() - 1);
-      const yIso = y.toISOString().slice(0, 10);
-      setStartActive(true);
-      setEndActive(true);
-      const p = toJalaliParts(y);
-      setStartYear(p.jy); setStartMonth(p.jm); setStartDay(p.jd);
-      setEndYear(p.jy); setEndMonth(p.jm); setEndDay(p.jd);
-      onChange(yIso, yIso, 'YESTERDAY');
-    } else if (presetId === 'WEEK') {
-      const w = new Date(today);
-      w.setDate(w.getDate() - 6);
-      const wIso = w.toISOString().slice(0, 10);
-      setStartActive(true);
-      setEndActive(true);
-      const pStart = toJalaliParts(w);
-      const pEnd = toJalaliParts(today);
-      setStartYear(pStart.jy); setStartMonth(pStart.jm); setStartDay(pStart.jd);
-      setEndYear(pEnd.jy); setEndMonth(pEnd.jm); setEndDay(pEnd.jd);
-      onChange(wIso, todayIso, 'WEEK');
-    } else if (presetId === 'MONTH') {
-      const m = new Date(today);
-      m.setDate(m.getDate() - 29);
-      const mIso = m.toISOString().slice(0, 10);
-      setStartActive(true);
-      setEndActive(true);
-      const pStart = toJalaliParts(m);
-      const pEnd = toJalaliParts(today);
-      setStartYear(pStart.jy); setStartMonth(pStart.jm); setStartDay(pStart.jd);
-      setEndYear(pEnd.jy); setEndMonth(pEnd.jm); setEndDay(pEnd.jd);
-      onChange(mIso, todayIso, 'MONTH');
+    if (key === 'YESTERDAY') {
+      setShowCustomRange(false);
+      const yDate = new Date();
+      yDate.setDate(yDate.getDate() - 1);
+      const str = formatDateISOString(yDate);
+      setLocalStart(str);
+      setLocalEnd(str);
+      if (onChange) onChange(str, str, 'YESTERDAY');
+      return;
+    }
+
+    if (key === 'WEEK') {
+      setShowCustomRange(false);
+      const wDate = new Date();
+      wDate.setDate(wDate.getDate() - 7);
+      const s = formatDateISOString(wDate);
+      const e = formatDateISOString(now);
+      setLocalStart(s);
+      setLocalEnd(e);
+      if (onChange) onChange(s, e, 'WEEK');
+      return;
+    }
+
+    if (key === 'MONTH') {
+      setShowCustomRange(false);
+      const mDate = new Date();
+      mDate.setDate(mDate.getDate() - 30);
+      const s = formatDateISOString(mDate);
+      const e = formatDateISOString(now);
+      setLocalStart(s);
+      setLocalEnd(e);
+      if (onChange) onChange(s, e, 'MONTH');
+      return;
+    }
+
+    if (key === 'CUSTOM') {
+      setShowCustomRange(true);
+      if (onChange) onChange(localStart, localEnd, 'CUSTOM');
+      return;
     }
   }
 
-  function handleStartChange(newY: number, newM: number, newD: number) {
-    setStartActive(true);
-    setStartYear(newY);
-    setStartMonth(newM);
-    setStartDay(newD);
-    const newStartIso = convertJalaliToIsoDate(newY, newM, newD);
-    const currentEndIso = endActive ? convertJalaliToIsoDate(endYear, endMonth, endDay) : '';
-    onChange(newStartIso, currentEndIso, 'CUSTOM');
+  function handleCustomStartChange(iso: string) {
+    const dateOnly = iso ? iso.slice(0, 10) : '';
+    setLocalStart(dateOnly);
+    setPreset('CUSTOM');
+    if (onChange) onChange(dateOnly, localEnd, 'CUSTOM');
   }
 
-  function handleEndChange(newY: number, newM: number, newD: number) {
-    setEndActive(true);
-    setEndYear(newY);
-    setEndMonth(newM);
-    setEndDay(newD);
-    const currentStartIso = startActive ? convertJalaliToIsoDate(startYear, startMonth, startDay) : '';
-    const newEndIso = convertJalaliToIsoDate(newY, newM, newD);
-    onChange(currentStartIso, newEndIso, 'CUSTOM');
+  function handleCustomEndChange(iso: string) {
+    const dateOnly = iso ? iso.slice(0, 10) : '';
+    setLocalEnd(dateOnly);
+    setPreset('CUSTOM');
+    if (onChange) onChange(localStart, dateOnly, 'CUSTOM');
   }
 
-  function clearStartDate() {
-    setStartActive(false);
-    const currentEndIso = endActive ? convertJalaliToIsoDate(endYear, endMonth, endDay) : '';
-    onChange('', currentEndIso, currentEndIso ? 'CUSTOM' : 'ALL');
-  }
-
-  function clearEndDate() {
-    setEndActive(false);
-    const currentStartIso = startActive ? convertJalaliToIsoDate(startYear, startMonth, startDay) : '';
-    onChange(currentStartIso, '', currentStartIso ? 'CUSTOM' : 'ALL');
-  }
-
-  const startDaysCount = Math.max(1, Math.min(31, getDaysInJalaliMonth(startYear, startMonth) || 30));
-  const endDaysCount = Math.max(1, Math.min(31, getDaysInJalaliMonth(endYear, endMonth) || 30));
+  const presets = [
+    { key: 'ALL', label: 'کل دوره‌ها' },
+    { key: 'TODAY', label: 'امروز' },
+    { key: 'YESTERDAY', label: 'دیروز' },
+    { key: 'WEEK', label: '۷ روز اخیر' },
+    { key: 'MONTH', label: '۳۰ روز اخیر' },
+    { key: 'CUSTOM', label: 'بازه دلخواه 📅' },
+  ];
 
   return (
-    <div className={`p-3 bg-white border border-slate-200/90 rounded-2xl shadow-xs space-y-3 ${className}`}>
-      {/* Top Header & Presets */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+    <div
+      className={`bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3 ${className}`}
+      dir="rtl"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
         <div className="flex items-center gap-2">
           <span className="text-base">📅</span>
-          <span className="font-extrabold text-xs text-slate-800">
-            {title || 'فیلتر زمانی (تقویم شمسی):'}
-          </span>
-          {(startActive || endActive) && (
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
-              {startActive ? `${startYear}/${pad(startMonth)}/${pad(Math.min(startDay, startDaysCount))}` : 'ابتدا'}
-              {' تا '}
-              {endActive ? `${endYear}/${pad(endMonth)}/${pad(Math.min(endDay, endDaysCount))}` : 'اکنون'}
-            </span>
-          )}
+          <span className="text-xs font-bold text-slate-700 dark:text-slate-300">{title}</span>
         </div>
 
-        {/* Preset Buttons */}
-        <div className="flex flex-wrap items-center gap-1">
-          {PRESETS.map((p) => {
-            const isSelected = activePreset === p.id;
+        <div className="flex flex-wrap items-center gap-1.5">
+          {presets.map((p) => {
+            const isSelected = preset === p.key;
             return (
               <button
-                key={p.id}
+                key={p.key}
                 type="button"
-                onClick={() => handlePresetClick(p.id)}
-                className={`py-1 px-2.5 rounded-lg text-xs font-bold transition-all ${
+                onClick={() => handleSelectPreset(p.key)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
                   isSelected
-                    ? 'bg-amber-800 text-white shadow-xs'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    ? 'bg-amber-600 text-white shadow-2xs ring-2 ring-amber-400/40'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                 }`}
               >
                 {p.label}
@@ -228,148 +163,50 @@ export default function ShamsiDateFilter({
         </div>
       </div>
 
-      {/* Date Pickers: Start Date & End Date (Shamsi Dropdowns) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-slate-100">
-        {/* 1. From Date (از تاریخ) */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
-            <span className="flex items-center gap-1">
-              <span>از تاریخ:</span>
-              {startActive && (
-                <span className="font-mono text-amber-900 font-bold">
-                  ({toPersianDigits(startYear)}/{toPersianDigits(pad(startMonth))}/{toPersianDigits(pad(Math.min(startDay, startDaysCount)))})
-                </span>
-              )}
-            </span>
-            {startActive && (
-              <button
-                type="button"
-                onClick={clearStartDate}
-                className="text-[10px] text-rose-600 hover:underline font-bold"
-              >
-                ✕ بدون تاریخ شروع
-              </button>
-            )}
+      {showCustomRange && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 bg-amber-50/50 dark:bg-amber-950/20 p-3 rounded-xl border border-amber-200/60 dark:border-amber-900/40">
+          <div>
+            <ShamsiDateTimePicker
+              label="از تاریخ (شروع):"
+              includeTime={false}
+              value={localStart ? new Date(localStart) : null}
+              onChange={handleCustomStartChange}
+            />
           </div>
-
-          <div className="grid grid-cols-3 gap-1 text-xs">
-            {/* Day */}
-            <select
-              value={Math.min(startDay, startDaysCount)}
-              onChange={(e) => handleStartChange(startYear, startMonth, Number(e.target.value))}
-              className={`w-full px-2 py-1.5 rounded-lg border text-center font-bold font-mono text-xs ${
-                startActive ? 'bg-amber-50/50 border-amber-300 text-amber-950 font-bold' : 'bg-slate-50 border-slate-200 text-slate-700'
-              }`}
-            >
-              {Array.from({ length: startDaysCount }, (_, i) => i + 1).map((d) => (
-                <option key={d} value={d}>
-                  {toPersianDigits(d)}
-                </option>
-              ))}
-            </select>
-
-            {/* Month */}
-            <select
-              value={startMonth}
-              onChange={(e) => handleStartChange(startYear, Number(e.target.value), startDay)}
-              className={`w-full px-1.5 py-1.5 rounded-lg border text-center font-bold text-xs ${
-                startActive ? 'bg-amber-50/50 border-amber-300 text-amber-950 font-bold' : 'bg-slate-50 border-slate-200 text-slate-700'
-              }`}
-            >
-              {JALALI_MONTH_NAMES.map((mName, idx) => (
-                <option key={idx + 1} value={idx + 1}>
-                  {mName}
-                </option>
-              ))}
-            </select>
-
-            {/* Year */}
-            <select
-              value={startYear}
-              onChange={(e) => handleStartChange(Number(e.target.value), startMonth, startDay)}
-              className={`w-full px-1.5 py-1.5 rounded-lg border text-center font-bold font-mono text-xs ${
-                startActive ? 'bg-amber-50/50 border-amber-300 text-amber-950 font-bold' : 'bg-slate-50 border-slate-200 text-slate-700'
-              }`}
-            >
-              {years.map((y) => (
-                <option key={y} value={y}>
-                  {toPersianDigits(y)}
-                </option>
-              ))}
-            </select>
+          <div>
+            <ShamsiDateTimePicker
+              label="تا تاریخ (پایان):"
+              includeTime={false}
+              value={localEnd ? new Date(localEnd) : null}
+              onChange={handleCustomEndChange}
+            />
           </div>
         </div>
+      )}
 
-        {/* 2. To Date (تا تاریخ) */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
-            <span className="flex items-center gap-1">
-              <span>تا تاریخ:</span>
-              {endActive && (
-                <span className="font-mono text-amber-900 font-bold">
-                  ({toPersianDigits(endYear)}/{toPersianDigits(pad(endMonth))}/{toPersianDigits(pad(Math.min(endDay, endDaysCount)))})
-                </span>
-              )}
-            </span>
-            {endActive && (
-              <button
-                type="button"
-                onClick={clearEndDate}
-                className="text-[10px] text-rose-600 hover:underline font-bold"
-              >
-                ✕ بدون تاریخ پایان
-              </button>
-            )}
+      {(localStart || localEnd) && (
+        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 px-3 py-1.5 rounded-lg border border-slate-200/70 dark:border-slate-800">
+          <div className="flex items-center gap-1">
+            <span>دامنه فعال:</span>
+            <strong className="text-slate-800 dark:text-slate-200">
+              {localStart ? toJalaliDateString(localStart) : 'ابتدا'}
+            </strong>
+            <span>تا</span>
+            <strong className="text-slate-800 dark:text-slate-200">
+              {localEnd ? toJalaliDateString(localEnd) : 'اکنون'}
+            </strong>
           </div>
-
-          <div className="grid grid-cols-3 gap-1 text-xs">
-            {/* Day */}
-            <select
-              value={Math.min(endDay, endDaysCount)}
-              onChange={(e) => handleEndChange(endYear, endMonth, Number(e.target.value))}
-              className={`w-full px-2 py-1.5 rounded-lg border text-center font-bold font-mono text-xs ${
-                endActive ? 'bg-amber-50/50 border-amber-300 text-amber-950 font-bold' : 'bg-slate-50 border-slate-200 text-slate-700'
-              }`}
+          {preset !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => handleSelectPreset('ALL')}
+              className="text-rose-600 dark:text-rose-400 font-bold hover:underline"
             >
-              {Array.from({ length: endDaysCount }, (_, i) => i + 1).map((d) => (
-                <option key={d} value={d}>
-                  {toPersianDigits(d)}
-                </option>
-              ))}
-            </select>
-
-            {/* Month */}
-            <select
-              value={endMonth}
-              onChange={(e) => handleEndChange(endYear, Number(e.target.value), endDay)}
-              className={`w-full px-1.5 py-1.5 rounded-lg border text-center font-bold text-xs ${
-                endActive ? 'bg-amber-50/50 border-amber-300 text-amber-950 font-bold' : 'bg-slate-50 border-slate-200 text-slate-700'
-              }`}
-            >
-              {JALALI_MONTH_NAMES.map((mName, idx) => (
-                <option key={idx + 1} value={idx + 1}>
-                  {mName}
-                </option>
-              ))}
-            </select>
-
-            {/* Year */}
-            <select
-              value={endYear}
-              onChange={(e) => handleEndChange(Number(e.target.value), endMonth, endDay)}
-              className={`w-full px-1.5 py-1.5 rounded-lg border text-center font-bold font-mono text-xs ${
-                endActive ? 'bg-amber-50/50 border-amber-300 text-amber-950 font-bold' : 'bg-slate-50 border-slate-200 text-slate-700'
-              }`}
-            >
-              {years.map((y) => (
-                <option key={y} value={y}>
-                  {toPersianDigits(y)}
-                </option>
-              ))}
-            </select>
-          </div>
+              حذف فیلتر
+            </button>
+          )}
         </div>
-      </div>
+      )}
     </div>
   );
 }

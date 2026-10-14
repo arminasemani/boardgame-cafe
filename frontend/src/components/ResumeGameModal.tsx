@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { Boardgame, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
 import { toPersianDigits } from '@/lib/utils';
+import QrScannerModal from '@/components/QrScannerModal';
 
 interface ResumeGameModalProps {
   table: TableVisual;
@@ -34,20 +35,28 @@ export default function ResumeGameModal({
 }: ResumeGameModalProps) {
   const [boardgames, setBoardgames] = useState<Boardgame[]>([]);
   const [loadingGames, setLoadingGames] = useState(false);
+  const [resumeMode, setResumeMode] = useState<'current' | 'change'>('current');
+  const [selectedGameId, setSelectedGameId] = useState<number | ''>('');
   const [selectedGame, setSelectedGame] = useState<Boardgame | null>(null);
-  const [searchGame, setSearchGame] = useState('');
+  const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [search, setSearch] = useState('');
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
 
-  const prevGameName =
+  const currentGameName =
     table.current_boardgame_name ||
-    (table as any)?.active_session?.boardgame_name ||
-    'بردگیم قبلی';
+    (table as any)?.boardgame?.persian_name ||
+    'بازی قبلی';
 
   useEffect(() => {
     if (isOpen) {
       loadBoardgames();
+      setResumeMode('current');
+      setSelectedGameId('');
       setSelectedGame(null);
-      setSearchGame('');
+      setNotes('');
+      setSearch('');
+      setQrScannerOpen(false);
     }
   }, [isOpen]);
 
@@ -57,44 +66,71 @@ export default function ResumeGameModal({
       const data = await api.boardgames.list({ limit: 1000 });
       setBoardgames(Array.isArray(data) ? data : []);
     } catch (err: any) {
-      showToast(err.message || 'خطا در دریافت لیست بردگیم‌ها', 'error');
+      showToast(err.message || 'خطا در دریافت لیست بازی‌ها', 'error');
     } finally {
       setLoadingGames(false);
     }
   }
 
-  async function handleResumeSameGame() {
-    setSubmitting(true);
-    try {
-      if (table.current_session_id) {
-        await api.sessions.resumeGame(table.current_session_id);
-      } else {
-        await api.tables.resumeGame(table.id);
-      }
-      showToast(`بازی میز شماره ${table.table_number} با موفقیت ادامه یافت`, 'success');
-      onSuccess();
-      onClose();
-    } catch (err: any) {
-      showToast(err.message || 'خطا در ادامه بازی', 'error');
-    } finally {
-      setSubmitting(false);
+  function handleSelectGame(game: Boardgame) {
+    setSelectedGameId(game.id);
+    setSelectedGame(game);
+  }
+
+  function handleScanSuccess(code: string) {
+    const cleanCode = code.trim();
+    const found = boardgames.find(
+      (bg) =>
+        bg.barcode === cleanCode ||
+        bg.qr_code === cleanCode ||
+        String(bg.id) === cleanCode ||
+        normalizeSearch(bg.persian_name) === normalizeSearch(cleanCode) ||
+        normalizeSearch(bg.name) === normalizeSearch(cleanCode)
+    );
+
+    if (found) {
+      handleSelectGame(found);
+      setResumeMode('change');
+      showToast(`بازی «${found.persian_name}» با موفقیت شناسایی و انتخاب شد`, 'success');
+      setQrScannerOpen(false);
+    } else {
+      showToast(`بردگیمی با بارکد/کد «${cleanCode}» یافت نشد`, 'error');
     }
   }
 
-  async function handleResumeWithSelectedGame() {
-    if (!selectedGame) {
-      showToast('لطفاً یک بردگیم برای ادامه بازی انتخاب کنید', 'error');
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+
+    if (resumeMode === 'change' && !selectedGameId) {
+      showToast('لطفاً بازی جدید مورد نظر را انتخاب نمایید', 'error');
       return;
     }
+
     setSubmitting(true);
     try {
-      const payload = { boardgame_id: selectedGame.id };
+      const payload: { boardgame_id?: number; notes?: string } = {};
+      if (resumeMode === 'change' && selectedGameId) {
+        payload.boardgame_id = Number(selectedGameId);
+      }
+      if (notes.trim()) {
+        payload.notes = notes.trim();
+      }
+
       if (table.current_session_id) {
         await api.sessions.resumeGame(table.current_session_id, payload);
       } else {
         await api.tables.resumeGame(table.id, payload);
       }
-      showToast(`بازی «${selectedGame.persian_name || selectedGame.name}» روی میز شماره ${table.table_number} فعال و ادامه یافت`, 'success');
+
+      const activeGameTitle =
+        resumeMode === 'change' && selectedGame
+          ? selectedGame.persian_name
+          : currentGameName;
+
+      showToast(
+        `بازی «${activeGameTitle}» روی میز شماره ${toPersianDigits(table.table_number)} با موفقیت ادامه یافت`,
+        'success'
+      );
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -106,176 +142,203 @@ export default function ResumeGameModal({
 
   if (!isOpen) return null;
 
-  const normSearch = normalizeSearch(searchGame);
-  const filteredGames = boardgames.filter((g) => {
-    if (!normSearch) return true;
-    const pName = normalizeSearch(g.persian_name);
-    const name = normalizeSearch(g.name);
-    const engName = normalizeSearch(g.english_name);
-    const cat = normalizeSearch(g.category);
-    const qr = normalizeSearch(g.qr_code_identifier);
-    const shelf = normalizeSearch(g.shelf_position?.label);
-
+  const filteredGames = boardgames.filter((bg) => {
+    if (!search.trim()) return true;
+    const term = normalizeSearch(search);
     return (
-      pName.includes(normSearch) ||
-      name.includes(normSearch) ||
-      engName.includes(normSearch) ||
-      cat.includes(normSearch) ||
-      qr.includes(normSearch) ||
-      shelf.includes(normSearch)
+      normalizeSearch(bg.name).includes(term) ||
+      normalizeSearch(bg.persian_name).includes(term) ||
+      normalizeSearch(bg.barcode).includes(term) ||
+      normalizeSearch(bg.category).includes(term)
     );
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-100 max-h-[92vh] overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200"
+      dir="rtl"
+    >
+      <div className="relative w-full max-w-xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-800 bg-amber-50/60 dark:bg-amber-950/30">
+          <div className="flex items-center gap-3">
             <span className="text-2xl">▶️</span>
             <div>
-              <h2 className="font-extrabold text-base text-slate-900">
+              <h3 className="font-black text-lg text-slate-900 dark:text-slate-100">
                 ادامه بازی روی میز شماره {toPersianDigits(table.table_number)}
-              </h2>
-              <p className="text-xs text-slate-500">
-                لطفاً بردگیمی که برای ادامه بازی در نظر گرفته شده است را مشخص نمایید:
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                تایمر بازی برای بازیکنان مجدداً فعال خواهد شد.
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-all"
+          >
             ✕
           </button>
         </div>
 
-        {/* Option 1: Continue with same previous game */}
-        <div className="mb-5 p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-xl space-y-2">
-          <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
-            <span>🎲</span> گزینه ۱: ادامه با همان بازی قبلی
-          </div>
-          <p className="text-[11px] text-emerald-800 leading-relaxed">
-            اگر بازیکنان قصد دارند همان بازی قبل از توقف را ادامه دهند، روی دکمه زیر کلیک کنید:
-          </p>
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={handleResumeSameGame}
-            className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-extrabold shadow-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-          >
-            <span>▶️</span> ادامه با «{prevGameName}»
-          </button>
-        </div>
-
-        {/* Option 2: Select another game */}
-        <div className="space-y-3">
-          <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-            <span>🔄</span> گزینه ۲: انتخاب یا تعویض به یک بردگیم دیگر برای ادامه
-          </div>
-
-          {/* Selected Game Card */}
-          {selectedGame && (
-            <div className="p-3 bg-gradient-to-l from-amber-500 to-amber-600 text-white rounded-xl flex items-center justify-between shadow-xs animate-fadeIn">
-              <div>
-                <div className="font-extrabold text-xs">{selectedGame.persian_name || selectedGame.name}</div>
-                <div className="text-[10px] text-white/90 font-mono mt-0.5">
-                  {selectedGame.qr_code_identifier} • {selectedGame.category}
-                  {selectedGame.english_name && ` • ${selectedGame.english_name}`}
-                </div>
-              </div>
+        {/* Form Body */}
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-5">
+          {/* Mode Switcher */}
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+              نحوه ادامه بازی:
+            </label>
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setSelectedGame(null)}
-                className="w-5 h-5 rounded-full bg-black/20 hover:bg-black/40 flex items-center justify-center text-white text-[10px]"
-                title="حذف انتخاب"
+                onClick={() => setResumeMode('current')}
+                className={`p-3 rounded-2xl border text-right transition-all flex flex-col justify-between ${
+                  resumeMode === 'current'
+                    ? 'bg-amber-500/10 border-amber-500 ring-2 ring-amber-500/30 text-amber-900 dark:text-amber-200'
+                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                }`}
               >
-                ✕
+                <div className="font-bold text-xs">ادامه با همان بازی قبلی</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-medium truncate">
+                  «{currentGameName}»
+                </div>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setResumeMode('change')}
+                className={`p-3 rounded-2xl border text-right transition-all flex flex-col justify-between ${
+                  resumeMode === 'change'
+                    ? 'bg-amber-500/10 border-amber-500 ring-2 ring-amber-500/30 text-amber-900 dark:text-amber-200'
+                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                }`}
+              >
+                <div className="font-bold text-xs">انتخاب بازی جدید برای ادامه</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-medium">
+                  تغییر بردگیم از قفسه
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* New Game Picker if change mode */}
+          {resumeMode === 'change' && (
+            <div className="space-y-3 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-700">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  جستجو یا اسکن بارکد بردگیم:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setQrScannerOpen(true)}
+                  className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs"
+                >
+                  <span>📷</span> اسکن QR/بارکد
+                </button>
+              </div>
+
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="نام بردگیم یا دسته‌بندی..."
+                className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100"
+              />
+
+              <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
+                {loadingGames ? (
+                  <div className="py-6 text-center text-xs text-slate-400">در حال لود بردگیم‌ها...</div>
+                ) : filteredGames.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-slate-400">بردگیمی یافت نشد.</div>
+                ) : (
+                  filteredGames.map((bg) => {
+                    const isSelected = selectedGameId === bg.id;
+                    const isAvailable = bg.status === 'Available' || bg.status === 'موجود';
+                    return (
+                      <div
+                        key={bg.id}
+                        onClick={() => handleSelectGame(bg)}
+                        className={`p-2.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between text-xs ${
+                          isSelected
+                            ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        <div className="font-bold">{bg.persian_name || bg.name}</div>
+                        <div className="flex items-center gap-2 text-[10px]">
+                          <span className={isSelected ? 'text-amber-100' : 'text-slate-400'}>
+                            {bg.category || 'عمومی'}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md font-bold ${
+                              isSelected
+                                ? 'bg-white/20 text-white'
+                                : isAvailable
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400'
+                                : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
+                            }`}
+                          >
+                            {bg.status || 'موجود'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {selectedGame && (
+                <div className="text-xs text-amber-800 dark:text-amber-300 font-bold bg-amber-50 dark:bg-amber-950/40 p-2.5 rounded-xl border border-amber-200 dark:border-amber-900 flex items-center justify-between">
+                  <span>بازی انتخاب‌شده:</span>
+                  <span>«{selectedGame.persian_name}»</span>
+                </div>
+              )}
             </div>
           )}
 
-          <div className="relative">
+          {/* Notes field */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+              یادداشت (اختیاری):
+            </label>
             <input
               type="text"
-              placeholder="جستجوی نام یا کد QR بردگیم جدید..."
-              value={searchGame}
-              onChange={(e) => setSearchGame(e.target.value)}
-              className="w-full px-3 py-2 pl-7 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-medium"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="مثال: از سرگیری بازی پس از تایم استراحت"
+              className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100"
             />
-            {searchGame && (
-              <button
-                type="button"
-                onClick={() => setSearchGame('')}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
-              >
-                ✕
-              </button>
-            )}
           </div>
 
-          <div className="max-h-48 overflow-y-auto space-y-1 border border-slate-100 rounded-xl p-1.5 bg-slate-50/50">
-            {loadingGames ? (
-              <div className="text-xs text-slate-400 py-4 text-center flex items-center justify-center gap-2">
-                <span className="animate-spin text-base">⏳</span>
-                <span>در حال دریافت لیست بازی‌ها...</span>
-              </div>
-            ) : filteredGames.length === 0 ? (
-              <div className="text-xs text-slate-400 py-4 text-center">بازی با این مشخصات یافت نشد</div>
-            ) : (
-              filteredGames.map((game) => {
-                const isSelected = selectedGame?.id === game.id;
-                return (
-                  <div
-                    key={game.id}
-                    onClick={() => setSelectedGame(game)}
-                    className={`p-2 rounded-lg cursor-pointer text-xs flex items-center justify-between transition-all ${
-                      isSelected
-                        ? 'bg-amber-600 text-white font-bold'
-                        : 'bg-white hover:bg-amber-50 text-slate-800 border border-slate-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span>🎲</span>
-                      <div>
-                        <span className="font-bold">{game.persian_name || game.name}</span>
-                        {game.english_name && (
-                          <span className={`text-[10px] mr-1 ${isSelected ? 'text-white/80' : 'text-slate-400'}`}>
-                            ({game.english_name})
-                          </span>
-                        )}
-                        <span className={`text-[10px] font-mono mr-1.5 px-1 py-0.2 rounded ${isSelected ? 'bg-white/20' : 'bg-slate-100 text-slate-500'}`}>
-                          {game.qr_code_identifier}
-                        </span>
-                      </div>
-                    </div>
-                    {game.shelf_position && (
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded ${isSelected ? 'bg-amber-800 text-white' : 'bg-slate-100 text-slate-600'}`}>
-                        {game.shelf_position.label}
-                      </span>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          <div className="pt-3 border-t border-slate-100 flex gap-2">
+          {/* Action Buttons */}
+          <div className="flex items-center gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold"
+              className="flex-1 py-2.5 px-4 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all"
             >
               انصراف
             </button>
             <button
-              type="button"
-              disabled={submitting || !selectedGame}
-              onClick={handleResumeWithSelectedGame}
-              className="flex-1 py-2.5 px-3 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-xs disabled:opacity-50 flex items-center justify-center gap-1.5"
+              type="submit"
+              disabled={submitting}
+              className="flex-1 py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-md disabled:opacity-50"
             >
-              {submitting ? 'در حال ثبت...' : 'تایید و ادامه بازی با بردگیم انتخابی'}
+              <span>▶️</span>
+              <span>{submitting ? 'در حال ثبت...' : 'ادامه بازی و فعال‌سازی تایمر'}</span>
             </button>
           </div>
-        </div>
+        </form>
       </div>
+
+      {/* QR Scanner Modal */}
+      {qrScannerOpen && (
+        <QrScannerModal
+          isOpen={qrScannerOpen}
+          onClose={() => setQrScannerOpen(false)}
+          onScanSuccess={handleScanSuccess}
+        />
+      )}
     </div>
   );
 }
