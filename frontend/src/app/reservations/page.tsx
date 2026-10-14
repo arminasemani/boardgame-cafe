@@ -3,10 +3,9 @@
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { Reservation, CafeTable, Boardgame } from '@/types';
-import { toPersianDigits, reservationStatusLabels } from '@/lib/utils';
+import { toPersianDigits, reservationStatusLabels, toJalaliDisplay } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
-import { toJalaliDisplay } from '@/lib/jalali';
 
 const TIME_OPTIONS = [
   '10:00', '10:30', '11:00', '11:30',

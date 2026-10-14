@@ -28,7 +28,7 @@ class SessionPlayerUpdate(BaseModel):
     notes: Optional[str] = None
 
 class SessionPlayerSettle(BaseModel):
-    payment_method: Literal["card", "cash", "points"] = "card"
+    payment_method: str = "card"
     custom_fee: Optional[float] = None
     leave_time: Optional[datetime] = None
     notes: Optional[str] = None
@@ -155,7 +155,7 @@ class SessionOut(BaseModel):
         from_attributes = True
 
 class CheckoutCreate(BaseModel):
-    payment_method: Literal["card", "cash", "points"] = "card"
+    payment_method: str = "card"
     custom_discount_amount: float = Field(default=0.0, ge=0)
     customer_id: Optional[int] = None
     customer_ids: Optional[List[int]] = None

@@ -2,15 +2,15 @@
 
 import { useState, useEffect } from 'react';
 import {
-  JALALI_MONTH_NAMES,
   toJalaliParts,
   fromJalaliParts,
   getDaysInJalaliMonth,
+  JALALI_MONTH_NAMES,
+  toPersianDigits,
   toJalaliDisplay,
-} from '@/lib/jalali';
-import { toPersianDigits } from '@/lib/utils';
+} from '@/lib/utils';
 
-interface ShamsiDateTimePickerProps {
+export interface ShamsiDateTimePickerProps {
   value?: string | Date | null;
   onChange: (isoString: string) => void;
   label?: string;
@@ -88,7 +88,6 @@ export default function ShamsiDateTimePicker({
     }
   }
 
-  // Generate Year options around current Jalali year and selected year
   let currentJy = 1405;
   try {
     currentJy = toJalaliParts(new Date()).jy;
@@ -112,7 +111,7 @@ export default function ShamsiDateTimePicker({
   }
 
   return (
-    <div className={"space-y-1.5 text-xs " + className}>
+    <div className={'space-y-1.5 text-xs ' + className} dir="rtl">
       {label && (
         <div className="flex items-center justify-between">
           <label className="block font-bold text-slate-700 dark:text-slate-300">
@@ -128,9 +127,7 @@ export default function ShamsiDateTimePicker({
         </div>
       )}
 
-      {/* Date Pickers (Jalali: Day / Month / Year) */}
       <div className="grid grid-cols-3 gap-1.5">
-        {/* Day */}
         <div>
           <select
             value={effectiveDay}
@@ -149,7 +146,6 @@ export default function ShamsiDateTimePicker({
           </select>
         </div>
 
-        {/* Month */}
         <div>
           <select
             value={safeMonth}
@@ -168,7 +164,6 @@ export default function ShamsiDateTimePicker({
           </select>
         </div>
 
-        {/* Year */}
         <div>
           <select
             value={safeYear}
@@ -188,7 +183,6 @@ export default function ShamsiDateTimePicker({
         </div>
       </div>
 
-      {/* Time Pickers (Hour : Minute) */}
       {includeTime && (
         <div className="flex items-center gap-1.5 pt-0.5">
           <span className="text-[11px] text-slate-500 font-medium">ساعت:</span>
@@ -228,7 +222,6 @@ export default function ShamsiDateTimePicker({
         </div>
       )}
 
-      {/* Live Shamsi Preview Badge */}
       {displayString && (
         <div className="text-[10px] text-slate-500 dark:text-slate-400 bg-amber-50/60 dark:bg-amber-950/30 px-2 py-1 rounded-md border border-amber-200/60 flex items-center justify-between">
           <span>📅 شمسی:</span>
