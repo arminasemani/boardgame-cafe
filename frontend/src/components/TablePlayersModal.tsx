@@ -63,6 +63,14 @@ export default function TablePlayersModal({
   const [settleNotes, setSettleNotes] = useState('');
   const [submittingSettle, setSubmittingSettle] = useState(false);
   const [settledPlayerResult, setSettledPlayerResult] = useState<any | null>(null);
+  const [cafeName, setCafeName] = useState<string>('کافه بردگیم');
+
+  useEffect(() => {
+    try {
+      const cached = localStorage.getItem('cafe_name');
+      if (cached) setCafeName(cached);
+    } catch (_) {}
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -377,7 +385,13 @@ export default function TablePlayersModal({
         include_game_services: true,
       });
       showToast(res.message || `خروج و تسویه حساب بازیکن '${settlingParticipant.name}' ثبت شد`, 'success');
-      setSettledPlayerResult({ ...res, participant: settlingParticipant, method: settleMethod });
+      const latestPart = participants.find((x) => x.id === settlingParticipant.id) || settlingParticipant;
+      setSettledPlayerResult({
+        ...res,
+        participant: latestPart,
+        method: settleMethod,
+        notes: settleNotes.trim() || res?.notes || undefined,
+      });
       setSettlingParticipant(null);
       setSettleNotes('');
       await loadParticipants();
@@ -398,9 +412,9 @@ export default function TablePlayersModal({
   const activeCount = activeParticipants.filter((p) => p.status === 'active' && !p.leave_time).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-6 border border-slate-100 max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+    <div className={`${settledPlayerResult ? 'print-modal-root' : 'print:hidden'} fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn print:p-0 print:bg-transparent print:static`}>
+      <div className="printable-modal-box bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-6 border border-slate-100 max-h-[92vh] overflow-y-auto print:max-w-none print:w-full print:p-0 print:border-none print:shadow-none print:m-0 print:overflow-visible">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4 print:hidden">
           <div className="flex items-center gap-2">
             <span className="text-2xl">👥</span>
             <div>
@@ -418,7 +432,7 @@ export default function TablePlayersModal({
         </div>
 
         {/* Action Header */}
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between mb-3 print:hidden">
           <div className="text-xs font-bold text-slate-700 flex items-center gap-2">
             <span>لیست بازیکنان ({toPersianDigits(participants.length)} نفر کل):</span>
             <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
@@ -436,7 +450,7 @@ export default function TablePlayersModal({
 
         {/* Add Player Box */}
         {showAddPlayer && (
-          <form onSubmit={handleAddPlayer} className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl mb-4 text-xs space-y-3 animate-fadeIn">
+          <form onSubmit={handleAddPlayer} className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl mb-4 text-xs space-y-3 animate-fadeIn print:hidden">
             <div className="font-bold text-amber-950 flex items-center gap-1">
               <span>➕</span> ورود بازیکن جدید به میز فعال
             </div>
@@ -964,82 +978,162 @@ export default function TablePlayersModal({
         )}
 
         {/* Settled Player Printable Receipt Modal */}
-        {settledPlayerResult && (
-          <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-            <div className="bg-white rounded-2xl p-6 max-w-md w-full border border-slate-100 shadow-2xl text-xs space-y-4">
-              <div className="p-4 border-2 border-slate-300 rounded-xl bg-slate-50/50 space-y-3 font-vazir print:m-0 print:p-4 print:border-black" dir="rtl">
-                <div className="text-center border-b border-slate-200 pb-3">
-                  <h3 className="font-black text-base text-slate-900">کافه بردگیم</h3>
-                  <p className="text-[11px] text-slate-500">رسید تسویه اختصاصی بازیکن / صورت‌حساب</p>
-                  <div className="flex justify-between items-center mt-2 text-[10px] text-slate-600 font-mono">
-                    <span>شماره فاکتور: <strong>{settledPlayerResult.invoice_number}</strong></span>
-                    <span>تاریخ: <strong>{formatDateTime(new Date().toISOString())}</strong></span>
-                    <span>میز: <strong>{toPersianDigits(table.table_number)}</strong></span>
-                  </div>
-                </div>
+        {settledPlayerResult && (() => {
+          const pObj = settledPlayerResult.participant || {};
+          const hourlyFee = settledPlayerResult.hourly_game_fee ?? settledPlayerResult.game_service_charge ?? 0;
+          const bMins = settledPlayerResult.billable_minutes || pObj.billable_minutes || 0;
+          const hourlyRateEst = bMins > 0 && hourlyFee > 0 ? Math.round(hourlyFee / (bMins / 60)) : 80000;
+          const allocServices = pObj.allocated_game_services || [];
+          const allocOrders = pObj.allocated_order_items || [];
+          const matchedPm = paymentMethods.find((m) => m.code === settledPlayerResult.method);
+          const pmLabel = matchedPm ? matchedPm.name : (settledPlayerResult.method === 'card' ? 'کارت‌خوان بانکی' : settledPlayerResult.method === 'cash' ? 'وجه نقد' : settledPlayerResult.method === 'points' ? 'امتیاز باشگاه' : settledPlayerResult.method);
+          let rIdx = 1;
 
-                <div className="space-y-1.5 border-b border-slate-200 pb-3 text-[11px]">
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">نام بازیکن:</span>
-                    <strong className="text-slate-900">{settledPlayerResult.participant?.name || settledPlayerResult.name}</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">مدت حضور مشمول:</span>
-                    <span className="font-mono">{toPersianDigits(settledPlayerResult.billable_minutes || 0)} دقیقه</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">هزینه ورودی ساعتی بازی:</span>
-                    <span className="font-mono font-bold text-slate-800">{formatPrice(settledPlayerResult.hourly_game_fee || settledPlayerResult.game_service_charge || 0)}</span>
-                  </div>
-                  {(settledPlayerResult.extra_game_services_fee || 0) > 0 && (
-                    <div className="flex justify-between text-purple-950 font-bold">
-                      <span>خدمات مافیا و رویدادها:</span>
-                      <span className="font-mono font-bold">{formatPrice(settledPlayerResult.extra_game_services_fee)}</span>
+          return (
+            <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn print:p-0 print:bg-transparent print:static">
+              <style media="print">{`
+                @page {
+                  size: 80mm auto;
+                  margin: 1.5mm 2mm;
+                }
+                html, body {
+                  width: 80mm !important;
+                  max-width: 100% !important;
+                  margin: 0 auto !important;
+                  padding: 0 !important;
+                }
+              `}</style>
+              <div className="printable-modal-box bg-white rounded-2xl p-5 max-w-md w-full border border-slate-100 shadow-2xl text-xs space-y-4 print:max-w-none print:w-full print:p-0 print:border-none print:shadow-none">
+                <div id="printable-player-receipt" className="printable-receipt-card max-w-[310px] mx-auto p-3.5 border border-slate-300 rounded-xl bg-white space-y-2.5 font-vazir print:m-0 print:border-black print:rounded-none" dir="rtl">
+                  <div className="text-center border-b-2 border-slate-800 print:border-black pb-2">
+                    <h3 className="font-black text-base text-slate-900 print:text-black">{cafeName}</h3>
+                    <p className="text-[10px] font-bold text-slate-600 print:text-black mt-0.5">فیش تسویه اختصاصی بازیکن (POS)</p>
+                    <div className="mt-2 pt-1.5 border-t border-dashed border-slate-400 print:border-black text-[10px] text-slate-800 print:text-black space-y-0.5 text-right">
+                      <div className="flex justify-between items-center">
+                        <span>فاکتور: <strong className="font-mono">{settledPlayerResult.invoice_number}</strong></span>
+                        <span>میز: <strong>{table.name ? `${table.name} (${toPersianDigits(table.table_number)})` : `میز ${toPersianDigits(table.table_number)}`}</strong></span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span>بازیکن: <strong>{pObj.name || settledPlayerResult.name || 'بازیکن'}</strong></span>
+                        <span>تاریخ: <strong className="font-mono">{formatDateTime(new Date().toISOString())}</strong></span>
+                      </div>
                     </div>
-                  )}
-                  {settledPlayerResult.orders_charge > 0 && (
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">هزینه سفارشات اختصاصی:</span>
-                      <span className="font-mono font-bold text-slate-800">{formatPrice(settledPlayerResult.orders_charge)}</span>
+                  </div>
+
+                  {/* Compact 4-Column POS Itemized Table */}
+                  <table className="pos-receipt-table w-full text-right text-[10px] border-collapse border border-slate-400 print:border-black" style={{ tableLayout: 'fixed', width: '100%' }}>
+                    <colgroup>
+                      <col style={{ width: '44%' }} />
+                      <col style={{ width: '16%' }} />
+                      <col style={{ width: '18%' }} />
+                      <col style={{ width: '22%' }} />
+                    </colgroup>
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-400 print:border-black font-extrabold text-slate-900 print:text-black">
+                        <th className="p-1 border-l border-slate-300 print:border-black">شرح کالا/خدمات</th>
+                        <th className="p-1 border-l border-slate-300 print:border-black text-center">تعداد/مدت</th>
+                        <th className="p-1 border-l border-slate-300 print:border-black text-left">فی</th>
+                        <th className="p-1 text-left">جمع (تومان)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 print:divide-black">
+                      <tr>
+                        <td className="p-1 border-l border-slate-300 print:border-black break-words">ورودی بازی ({pObj.name || settledPlayerResult.name})</td>
+                        <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(bMins)}د</td>
+                        <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(hourlyRateEst || 0).toLocaleString('fa-IR')}</td>
+                        <td className="p-1 text-left font-mono font-bold">{Math.round(hourlyFee || 0).toLocaleString('fa-IR')}</td>
+                      </tr>
+
+                      {allocServices.length > 0 ? (
+                        allocServices.map((svc: any) => (
+                          <tr key={`svc-${svc.id}`}>
+                            <td className="p-1 border-l border-slate-300 print:border-black break-words">{svc.name}</td>
+                            <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(svc.quantity || 1)}</td>
+                            <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(svc.unit_price || ((svc.total_price || 0) / (svc.quantity || 1))).toLocaleString('fa-IR')}</td>
+                            <td className="p-1 text-left font-mono font-bold">{Math.round(svc.total_price || 0).toLocaleString('fa-IR')}</td>
+                          </tr>
+                        ))
+                      ) : (settledPlayerResult.extra_game_services_fee || 0) > 0 ? (
+                        <tr>
+                          <td className="p-1 border-l border-slate-300 print:border-black">خدمات مافیا و رویدادها</td>
+                          <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">۱</td>
+                          <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(settledPlayerResult.extra_game_services_fee || 0).toLocaleString('fa-IR')}</td>
+                          <td className="p-1 text-left font-mono font-bold">{Math.round(settledPlayerResult.extra_game_services_fee || 0).toLocaleString('fa-IR')}</td>
+                        </tr>
+                      ) : null}
+
+                      {allocOrders.length > 0 ? (
+                        allocOrders.map((ord: any) => (
+                          <tr key={`ord-${ord.id}`}>
+                            <td className="p-1 border-l border-slate-300 print:border-black break-words">{ord.product_name || ord.title}</td>
+                            <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(ord.quantity || 1)}</td>
+                            <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(ord.unit_price || ((ord.total_price || 0) / (ord.quantity || 1))).toLocaleString('fa-IR')}</td>
+                            <td className="p-1 text-left font-mono font-bold">{Math.round(ord.total_price || 0).toLocaleString('fa-IR')}</td>
+                          </tr>
+                        ))
+                      ) : (settledPlayerResult.orders_charge || 0) > 0 ? (
+                        <tr>
+                          <td className="p-1 border-l border-slate-300 print:border-black">سفارشات اختصاصی کافه</td>
+                          <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">۱</td>
+                          <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(settledPlayerResult.orders_charge || 0).toLocaleString('fa-IR')}</td>
+                          <td className="p-1 text-left font-mono font-bold">{Math.round(settledPlayerResult.orders_charge || 0).toLocaleString('fa-IR')}</td>
+                        </tr>
+                      ) : null}
+                    </tbody>
+                  </table>
+
+                  {/* Totals Summary */}
+                  <div className="space-y-1.5 border-t-2 border-slate-800 print:border-black pt-2 text-[11px]">
+                    {(settledPlayerResult.discount_amount || 0) > 0 && (
+                      <div className="flex justify-between text-emerald-800 print:text-black font-bold">
+                        <span>تخفیف باشگاه مشتریان:</span>
+                        <span className="font-mono">- {formatPrice(settledPlayerResult.discount_amount)}</span>
+                      </div>
+                    )}
+                    {(settledPlayerResult.tax_amount || 0) > 0 && (
+                      <div className="flex justify-between text-amber-800 print:text-black font-medium">
+                        <span>مالیات ارزش افزوده:</span>
+                        <span className="font-mono">+ {formatPrice(settledPlayerResult.tax_amount)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between items-center text-sm font-black text-slate-900 print:text-black pt-1 border-t border-slate-200 print:border-black">
+                      <span>مبلغ نهایی تسویه‌شده:</span>
+                      <span className="font-mono text-base text-emerald-700 print:text-black">{formatPrice(settledPlayerResult.total_charge || settledPlayerResult.settled_fee)}</span>
                     </div>
-                  )}
-                  <div className="flex justify-between items-center text-sm font-black text-slate-900 pt-1.5 border-t border-slate-200">
-                    <span>مبلغ نهایی تسویه‌شده:</span>
-                    <span className="font-mono text-base text-emerald-700">{formatPrice(settledPlayerResult.total_charge || settledPlayerResult.settled_fee)}</span>
+                  </div>
+
+                  <div className="flex justify-between items-center text-[10px] text-slate-600 print:text-black pt-1">
+                    <span>روش پرداخت: <strong>{pmLabel}</strong></span>
+                    {settledPlayerResult.points_earned > 0 && (
+                      <span className="text-amber-800 print:text-black font-bold">⭐ امتیاز افزوده: {toPersianDigits(settledPlayerResult.points_earned)}</span>
+                    )}
+                  </div>
+
+                  <div className="text-center text-[10px] text-slate-500 print:text-black pt-2 border-t border-dashed border-slate-300 print:border-black">
+                    تسویه اختصاصی با موفقیت ثبت شد • با تشکر از حضور شما در {cafeName}
                   </div>
                 </div>
 
-                <div className="flex justify-between items-center text-[10px] text-slate-500">
-                  <span>روش پرداخت: <strong>{settledPlayerResult.method === "card" ? "کارت‌خوان" : settledPlayerResult.method === "cash" ? "نقد" : "امتیاز"}</strong></span>
-                  {settledPlayerResult.points_earned > 0 && (
-                    <span className="text-amber-800 font-bold">⭐ امتیاز افزوده: {toPersianDigits(settledPlayerResult.points_earned)}</span>
-                  )}
+                <div className="flex gap-2 pt-2 border-t border-slate-100 print:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setSettledPlayerResult(null)}
+                    className="flex-1 py-2 font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  >
+                    بستن
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="flex-1 py-2 font-bold text-white bg-amber-800 hover:bg-amber-900 rounded-xl shadow-xs flex items-center justify-center gap-1.5"
+                  >
+                    <span>🖨️</span> چاپ فاکتور / PDF
+                  </button>
                 </div>
-
-                <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-slate-100">
-                  تسویه اختصاصی با موفقیت ثبت شد • سامانه مدیریت کافه بردگیم
-                </div>
-              </div>
-
-              <div className="flex gap-2 pt-2 border-t border-slate-100 print:hidden">
-                <button
-                  type="button"
-                  onClick={() => setSettledPlayerResult(null)}
-                  className="flex-1 py-2 font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-                >
-                  بستن
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="flex-1 py-2 font-bold text-white bg-amber-800 hover:bg-amber-900 rounded-xl shadow-xs flex items-center justify-center gap-1.5"
-                >
-                  <span>🖨️</span> چاپ فاکتور / PDF
-                </button>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Early Settle Modal Sub-dialog */}
         {settlingParticipant && (() => {
@@ -1178,7 +1272,7 @@ export default function TablePlayersModal({
           );
         })()}
 
-        <div className="mt-4 pt-3 border-t border-slate-100 flex justify-end">
+        <div className="mt-4 pt-3 border-t border-slate-100 flex justify-end print:hidden">
           <button
             type="button"
             onClick={onClose}

@@ -1,31 +1,80 @@
 import { User, UserRole } from '@/types';
 
+// In-memory fallback for mobile browsers in Private/Incognito or restricted WebViews
+// where localStorage.setItem may throw QuotaExceededError or SecurityError
+let memoryToken: string | null = null;
+let memoryUser: User | null = null;
+
 export function getStoredUser(): User | null {
   if (typeof window === 'undefined') return null;
-  const userJson = localStorage.getItem('user');
-  if (!userJson) return null;
   try {
-    return JSON.parse(userJson) as User;
+    const userJson = localStorage.getItem('user') || sessionStorage.getItem('user');
+    if (userJson) {
+      return JSON.parse(userJson) as User;
+    }
   } catch {
-    return null;
+    // Fallback to memory store if storage access is restricted
   }
+  return memoryUser;
 }
 
 export function getStoredToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem('token');
+  try {
+    const tok = localStorage.getItem('token') || sessionStorage.getItem('token');
+    if (tok) return tok;
+  } catch {
+    // Fallback to memory store
+  }
+  return memoryToken;
 }
 
 export const getToken = getStoredToken;
 
 export function setAuth(token: string, user: User) {
-  localStorage.setItem('token', token);
-  localStorage.setItem('user', JSON.stringify(user));
+  memoryToken = token;
+  memoryUser = user;
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('token', token);
+    localStorage.setItem('user', JSON.stringify(user));
+  } catch {
+    // Fallback to sessionStorage if localStorage is blocked (e.g. mobile Safari private mode)
+  }
+  try {
+    sessionStorage.setItem('token', token);
+    sessionStorage.setItem('user', JSON.stringify(user));
+  } catch {
+    // Ignored
+  }
+  try {
+    window.dispatchEvent(new Event('auth_updated'));
+  } catch {
+    // Ignored
+  }
 }
 
 export function clearAuth() {
-  localStorage.removeItem('token');
-  localStorage.removeItem('user');
+  memoryToken = null;
+  memoryUser = null;
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+  } catch {
+    // Ignored
+  }
+  try {
+    sessionStorage.removeItem('token');
+    sessionStorage.removeItem('user');
+  } catch {
+    // Ignored
+  }
+  try {
+    window.dispatchEvent(new Event('auth_updated'));
+  } catch {
+    // Ignored
+  }
 }
 
 export function hasRole(requiredRoles: UserRole[], userRole?: UserRole): boolean {

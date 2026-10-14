@@ -1,6 +1,8 @@
 from datetime import timedelta
+import re
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.api.deps import get_db, get_current_user
 from app.core.security import verify_password, create_access_token
@@ -12,6 +14,16 @@ from app.services.audit_service import log_action
 
 router = APIRouter()
 
+_DIGIT_TRANS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+def _normalize_mobile_str(val: str) -> str:
+    if not val:
+        return ""
+    # Strip invisible zero-width characters inserted by mobile keyboards (iOS / Gboard / Samsung)
+    cleaned = re.sub(r"[\u200b-\u200f\ufeff]", "", val)
+    # Normalize Persian and Arabic-Indic numerals to ASCII 0-9
+    return cleaned.translate(_DIGIT_TRANS)
+
 @router.post("/login", response_model=Token)
 def login(login_data: LoginRequest, db: Session = Depends(get_db)):
     if db.query(User).count() == 0:
@@ -20,8 +32,30 @@ def login(login_data: LoginRequest, db: Session = Depends(get_db)):
             init_db()
         except Exception:
             db.rollback()
-    user = db.query(User).filter(User.username == login_data.username).first()
-    if not user or not verify_password(login_data.password, user.hashed_password):
+
+    raw_username = login_data.username or ""
+    norm_username = _normalize_mobile_str(raw_username).strip()
+
+    # 1. Try exact match first, then case-insensitive match (handles mobile auto-capitalization e.g. 'Admin' -> 'admin')
+    user = db.query(User).filter(User.username == raw_username).first()
+    if not user and norm_username:
+        user = db.query(User).filter(User.username == norm_username).first()
+    if not user and norm_username:
+        user = db.query(User).filter(func.lower(User.username) == norm_username.lower()).first()
+
+    raw_password = login_data.password or ""
+    norm_password = _normalize_mobile_str(raw_password)
+
+    password_valid = False
+    if user:
+        if verify_password(raw_password, user.hashed_password):
+            password_valid = True
+        elif norm_password != raw_password and verify_password(norm_password, user.hashed_password):
+            password_valid = True
+        elif norm_password.strip() != raw_password and verify_password(norm_password.strip(), user.hashed_password):
+            password_valid = True
+
+    if not user or not password_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="نام کاربری یا رمز عبور اشتباه است",

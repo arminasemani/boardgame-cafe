@@ -243,6 +243,22 @@ export default function InventoryReportsPage() {
         </div>
       </div>
 
+      {/* Formal Print Document Header (Visible only in Print / PDF) */}
+      <div className="hidden print:flex items-center justify-between border-b-2 border-black pb-3 mb-4 text-black">
+        <div>
+          <div className="text-xs font-bold">سامانه مدیریت انبار و کاردکس کالا — کافه بردگیم</div>
+          <h1 className="text-lg font-black mt-0.5">
+            {reportTabs.find((t) => t.id === activeTab)?.label || 'گزارش انبارداری'}
+          </h1>
+        </div>
+        <div className="text-left text-xs font-mono space-y-0.5">
+          <div>تاریخ چاپ: {formatDate(new Date().toISOString())}</div>
+          {(dateFrom || dateTo) && (
+            <div>بازه گزارش: {dateFrom ? formatDate(dateFrom) : 'ابتدا'} تا {dateTo ? formatDate(dateTo) : 'اکنون'}</div>
+          )}
+        </div>
+      </div>
+
       {/* TAB 1: ITEM MOVEMENT / CARDEX RECONCILIATION */}
       {activeTab === 'movement' && (
         <div className="space-y-5">
@@ -406,7 +422,7 @@ export default function InventoryReportsPage() {
                     </h4>
 
                     <div className="overflow-x-auto">
-                      <table className="w-full text-right text-xs">
+                      <table className="print-table w-full text-right text-xs border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
                         <thead>
                           <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-400 font-bold">
                             <th className="pb-2.5">شماره تراکنش</th>
@@ -472,7 +488,7 @@ export default function InventoryReportsPage() {
             </h3>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs">
+            <table className="print-table w-full text-right text-xs border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
               <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold">
                 <tr>
                   <th className="py-3 px-4">کد / SKU</th>
@@ -515,6 +531,17 @@ export default function InventoryReportsPage() {
                   </tr>
                 ))}
               </tbody>
+              <tfoot>
+                <tr className="bg-slate-100 dark:bg-slate-800 border-t-2 border-slate-400 print:border-black font-black text-slate-900 dark:text-slate-100">
+                  <td colSpan={5} className="py-3 px-4 text-right">
+                    جمع کل ارزش موجودی انبار ({toPersianDigits(stockItems.length)} قلم کالا):
+                  </td>
+                  <td className="py-3 px-4 font-mono text-emerald-800 dark:text-emerald-300">
+                    {formatPrice(stockItems.reduce((acc, it) => acc + (Number(it.total_inventory_value) || 0), 0))} تومان
+                  </td>
+                  <td colSpan={2} className="py-3 px-4"></td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         </div>
@@ -529,7 +556,7 @@ export default function InventoryReportsPage() {
             </h3>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs">
+            <table className="print-table w-full text-right text-xs border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
               <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold">
                 <tr>
                   <th className="py-3 px-4">شماره رسید</th>
@@ -558,6 +585,17 @@ export default function InventoryReportsPage() {
                   </tr>
                 ))}
               </tbody>
+              <tfoot>
+                <tr className="bg-slate-100 dark:bg-slate-800 border-t-2 border-slate-400 print:border-black font-black text-slate-900 dark:text-slate-100">
+                  <td colSpan={3} className="py-3 px-4 text-right">
+                    جمع کل فاکتورهای خرید ({toPersianDigits(purchaseReceipts.length)} فاکتور):
+                  </td>
+                  <td className="py-3 px-4 font-mono text-emerald-800 dark:text-emerald-300">
+                    {formatPrice(purchaseReceipts.reduce((acc, r) => acc + (Number(r.total_cost) || 0), 0))} تومان
+                  </td>
+                  <td colSpan={2} className="py-3 px-4"></td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         </div>
@@ -572,7 +610,7 @@ export default function InventoryReportsPage() {
             </h3>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs">
+            <table className="print-table w-full text-right text-xs border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
               <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold">
                 <tr>
                   <th className="py-3 px-4">کد تراکنش</th>
@@ -605,6 +643,17 @@ export default function InventoryReportsPage() {
                   </tr>
                 ))}
               </tbody>
+              <tfoot>
+                <tr className="bg-slate-100 dark:bg-slate-800 border-t-2 border-slate-400 print:border-black font-black text-slate-900 dark:text-slate-100">
+                  <td colSpan={6} className="py-3 px-4 text-right">
+                    جمع کل ارزش ریالی مصارف دوره ({toPersianDigits(consumptionTxs.length)} تراکنش):
+                  </td>
+                  <td className="py-3 px-4 font-mono text-slate-900 dark:text-slate-100">
+                    {formatPrice(consumptionTxs.reduce((acc, c) => acc + (Number(c.total_value_snapshot) || 0), 0))} تومان
+                  </td>
+                  <td className="py-3 px-4"></td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         </div>
@@ -619,7 +668,7 @@ export default function InventoryReportsPage() {
             </h3>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs">
+            <table className="print-table w-full text-right text-xs border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
               <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold">
                 <tr>
                   <th className="py-3 px-4">کد تراکنش</th>
@@ -670,6 +719,12 @@ export default function InventoryReportsPage() {
           </div>
         </div>
       )}
+
+      {/* Formal Print Signature Footer */}
+      <div className="hidden print:flex items-center justify-between border-t border-black pt-6 mt-8 text-xs text-black">
+        <div>امضای مسئول انبار و کنترل موجودی: .......................................</div>
+        <div>تأیید مدیریت مالی کافه: .......................................</div>
+      </div>
     </div>
   );
 }

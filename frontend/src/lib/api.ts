@@ -1,8 +1,25 @@
 import { getToken, clearAuth } from './auth';
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL 
-  ? `${process.env.NEXT_PUBLIC_API_URL}/api/v1` 
-  : '/api/v1';
+function getBaseUrl(): string {
+  const envUrl = (process.env.NEXT_PUBLIC_API_URL || '').trim().replace(/\/+$/, '');
+  if (!envUrl) {
+    return '/api/v1';
+  }
+  // If NEXT_PUBLIC_API_URL is set to localhost / 127.0.0.1, a PC browser on the host machine works,
+  // but a mobile phone on LAN (e.g. 192.168.x.x) or Cloudflare tunnel would fail trying to reach
+  // its own phone localhost! Automatically route mobile/remote clients through '/api/v1'.
+  if (typeof window !== 'undefined') {
+    const isEnvLocal = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(envUrl);
+    const currentHost = window.location.hostname;
+    const isClientLocal = currentHost === 'localhost' || currentHost === '127.0.0.1';
+    if (isEnvLocal && !isClientLocal) {
+      return '/api/v1';
+    }
+  }
+  return envUrl.endsWith('/api/v1') ? envUrl : `${envUrl}/api/v1`;
+}
+
+const BASE_URL = getBaseUrl();
 
 interface RequestOptions extends RequestInit {
   requiresAuth?: boolean;
@@ -21,11 +38,44 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     reqHeaders['Authorization'] = `Bearer ${token}`;
   }
 
-  const url = `${BASE_URL}${endpoint}`;
-  const response = await fetch(url, {
-    headers: reqHeaders,
-    ...rest,
-  });
+  const resolvedBase = getBaseUrl();
+  const url = `${resolvedBase}${endpoint}`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: reqHeaders,
+      ...rest,
+    });
+    // If Next.js proxy returns 502/504 on HTTP LAN when accessed from mobile phone, try direct LAN port 8000
+    if (
+      (response.status === 502 || response.status === 504) &&
+      typeof window !== 'undefined' &&
+      resolvedBase === '/api/v1' &&
+      window.location.protocol === 'http:' &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1'
+    ) {
+      response = await fetch(`http://${window.location.hostname}:8000/api/v1${endpoint}`, {
+        headers: reqHeaders,
+        ...rest,
+      });
+    }
+  } catch (networkErr) {
+    // Fallback for mobile phones on Wi-Fi LAN if relative proxy or localhost failed
+    if (
+      typeof window !== 'undefined' &&
+      window.location.protocol === 'http:' &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1'
+    ) {
+      response = await fetch(`http://${window.location.hostname}:8000/api/v1${endpoint}`, {
+        headers: reqHeaders,
+        ...rest,
+      });
+    } else {
+      throw new Error('عدم برقراری ارتباط با سرور. لطفاً اتصال شبکه موبایل یا وای‌فای خود را بررسی نمایید.');
+    }
+  }
 
   if (response.status === 401) {
     if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
@@ -267,7 +317,7 @@ export const api = {
         headers["Authorization"] = `Bearer ${token}`;
       }
       const qs = q.toString();
-      const url = `${BASE_URL}/invoices/export/excel${qs ? `?${qs}` : ""}`;
+      const url = `${getBaseUrl()}/invoices/export/excel${qs ? `?${qs}` : ""}`;
       const response = await fetch(url, { headers });
       if (!response.ok) {
         throw new Error("خطا در دریافت فایل اکسل فاکتورها");
@@ -465,7 +515,7 @@ export const api = {
         });
       }
       const qs = q.toString();
-      const url = `${BASE_URL}/reports/boardgames/export/excel${qs ? `?${qs}` : ''}`;
+      const url = `${getBaseUrl()}/reports/boardgames/export/excel${qs ? `?${qs}` : ''}`;
       const response = await fetch(url, { headers });
       if (!response.ok) throw new Error("خطا در دریافت فایل اکسل گزارش بردگیم‌ها");
       const blob = await response.blob();
@@ -490,7 +540,7 @@ export const api = {
         });
       }
       const qs = q.toString();
-      const url = `${BASE_URL}/reports/cafe-items/export/excel${qs ? `?${qs}` : ''}`;
+      const url = `${getBaseUrl()}/reports/cafe-items/export/excel${qs ? `?${qs}` : ''}`;
       const response = await fetch(url, { headers });
       if (!response.ok) throw new Error("خطا در دریافت فایل اکسل گزارش اقلام کافه");
       const blob = await response.blob();
@@ -515,7 +565,7 @@ export const api = {
         });
       }
       const qs = q.toString();
-      const url = `${BASE_URL}/reports/tables/export/excel${qs ? `?${qs}` : ''}`;
+      const url = `${getBaseUrl()}/reports/tables/export/excel${qs ? `?${qs}` : ''}`;
       const response = await fetch(url, { headers });
       if (!response.ok) throw new Error("خطا در دریافت فایل اکسل گزارش کارکرد میزها");
       const blob = await response.blob();
@@ -560,7 +610,7 @@ export const api = {
       const token = getToken();
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
-      const url = `${BASE_URL}/audit/export${q.toString() ? `?${q.toString()}` : ''}`;
+      const url = `${getBaseUrl()}/audit/export${q.toString() ? `?${q.toString()}` : ''}`;
       const res = await fetch(url, { headers });
       if (!res.ok) throw new Error('خطا در دانلود لاگ‌ها');
       const blob = await res.blob();
@@ -585,7 +635,7 @@ export const api = {
       }),
     downloadUrl: () => {
       const token = getToken();
-      return `${BASE_URL}/backup/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+      return `${getBaseUrl()}/backup/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
     },
     downloadBlob: async () => {
       const token = getToken();
@@ -593,7 +643,7 @@ export const api = {
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
       }
-      const url = `${BASE_URL}/backup/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+      const url = `${getBaseUrl()}/backup/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
       const res = await fetch(url, {
         method: 'GET',
         headers,
@@ -619,7 +669,7 @@ export const api = {
       const token = getToken();
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(`${BASE_URL}/backup/upload?wipe_existing=${wipeExisting}`, {
+      const res = await fetch(`${getBaseUrl()}/backup/upload?wipe_existing=${wipeExisting}`, {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: formData,
@@ -763,7 +813,7 @@ export const api = {
       const token = getToken();
       const headers: Record<string, string> = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
-      const url = `${BASE_URL}/inventory/reports/movement/export/csv?item_id=${itemId}&date_from=${encodeURIComponent(dateFrom)}&date_to=${encodeURIComponent(dateTo)}`;
+      const url = `${getBaseUrl()}/inventory/reports/movement/export/csv?item_id=${itemId}&date_from=${encodeURIComponent(dateFrom)}&date_to=${encodeURIComponent(dateTo)}`;
       const res = await fetch(url, { headers });
       if (!res.ok) throw new Error("خطا در دریافت خروجی CSV");
       const blob = await res.blob();

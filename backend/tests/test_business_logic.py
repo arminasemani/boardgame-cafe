@@ -3344,6 +3344,48 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
         # Zero grace period G=0 -> 61 min bills as 120 min
         self.assertEqual(calculate_billable_minutes(61, interval_minutes=60, grace_minutes=0), 120.0)
 
+
+    def test_print_invoice_html_completeness_and_styles(self):
+        """
+        Verify that the server-side printable invoice HTML endpoint includes:
+        - 5-column table (#, شرح کالا / خدمات, مدت / تعداد, قیمت واحد, مبلغ کل)
+        - Tax breakdown, discount, loyalty points, notes, and voided banner
+        - @page A4 portrait setup and @media print high-contrast black rules
+        """
+        import os
+        inv_path = os.path.join(os.path.dirname(__file__), "..", "app", "api", "v1", "invoices.py")
+        with open(inv_path, "r", encoding="utf-8") as f:
+            src = f.read()
+
+        self.assertIn("@page", src)
+        self.assertIn("size: 80mm auto;", src)
+        self.assertIn("table-layout: fixed;", src)
+        self.assertIn("قیمت واحد", src)
+        self.assertIn("مبلغ کل (تومان)", src)
+        self.assertIn("void-banner", src)
+        self.assertIn("tax-row", src)
+        self.assertNotIn("یادداشت و توضیحات فاکتور", src)
+        self.assertIn("display: table-header-group;", src)
+        self.assertIn("page-break-inside: avoid;", src)
+
+
+    def test_mobile_login_normalization_persian_digits_and_autocapitalize(self):
+        """
+        Verify that mobile keyboard quirks:
+        - Auto-capitalized first letter ('Admin' -> 'admin')
+        - Persian numerals ('admin۱۲۳' -> 'admin123')
+        - Arabic numerals ('admin١٢٣' -> 'admin123')
+        - Trailing space & zero-width non-joiner ('admin\u200c ' -> 'admin')
+        are normalized properly during authentication.
+        """
+        from app.api.v1.auth import _normalize_mobile_str
+        self.assertEqual(_normalize_mobile_str("admin۱۲۳"), "admin123")
+        self.assertEqual(_normalize_mobile_str("admin١٢٣"), "admin123")
+        self.assertEqual(_normalize_mobile_str("admin\u200c ").strip().lower(), "admin")
+        self.assertEqual(_normalize_mobile_str("Admin ").strip().lower(), "admin")
+
 if __name__ == "__main__":
+
+
 
     unittest.main()

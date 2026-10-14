@@ -222,15 +222,39 @@ export default function ReportsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs print:hidden">
         <div>
           <h2 className="text-xl font-extrabold text-slate-800">گزارش‌های تحلیلی و آماری کافه</h2>
           <p className="text-xs text-slate-500 mt-1">بررسی شاخص‌های کلیدی مالی، محبوبیت بازی‌ها، اشغال میزها و رفتار مشتریان</p>
         </div>
+        <button
+          type="button"
+          onClick={() => window.print()}
+          className="py-2.5 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all self-start sm:self-auto"
+        >
+          <span>🖨️</span> چاپ گزارش تحلیلی (PDF / A4)
+        </button>
+      </div>
+
+      {/* Formal Print Header for Analytical Reports */}
+      <div className="hidden print:flex items-center justify-between border-b-2 border-black pb-3 mb-4 text-black">
+        <div>
+          <div className="text-xs font-bold">سامانه مدیریت هوشمند کافه بردگیم — گزارش تحلیلی</div>
+          <h1 className="text-lg font-black mt-0.5">
+            {activeTab === 'financial' && 'گزارش درآمد و شاخص‌های مالی'}
+            {activeTab === 'cafe_items' && 'گزارش رتبه‌بندی و فروش اقلام کافه'}
+            {activeTab === 'boardgames' && 'گزارش محبوبیت و ساعات بازی بردگیم‌ها'}
+            {activeTab === 'tables' && 'گزارش بهره‌وری و کارکرد میزهای سالن'}
+            {activeTab === 'customers' && 'گزارش باشگاه مشتریان و سطوح عضویت'}
+          </h1>
+        </div>
+        <div className="text-left text-xs font-mono space-y-0.5">
+          <div>تاریخ چاپ: {formatDateTime(new Date().toISOString())}</div>
+        </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 print:hidden">
         {[
           { id: 'financial', label: 'درآمد و گزارش مالی', icon: '💰' },
           { id: 'cafe_items', label: 'محبوبیت آیتم‌های کافه', icon: '☕' },
@@ -417,7 +441,7 @@ export default function ReportsPage() {
                   </button>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-right text-xs">
+                  <table className="print-table w-full text-right text-xs border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
                     <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
                       <tr>
                         <th className="py-3 px-4 text-center">رتبه</th>
@@ -546,7 +570,7 @@ export default function ReportsPage() {
                   </div>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-right text-xs">
+                  <table className="print-table w-full text-right text-xs border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
                     <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
                       <tr>
                         <th className="py-3 px-4">رتبه</th>
@@ -621,7 +645,7 @@ export default function ReportsPage() {
                   </button>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-right text-xs">
+                  <table className="print-table w-full text-right text-xs border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
                     <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
                       <tr>
                         <th className="py-3 px-4">شماره میز</th>
@@ -695,8 +719,8 @@ export default function ReportsPage() {
 
       {/* Completed Sessions Modal */}
       {showCompletedSessionsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full p-6 border border-slate-100 flex flex-col max-h-[85vh]">
+        <div className="print-modal-root fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn print:p-0 print:bg-transparent print:static">
+          <div className="printable-modal-box bg-white rounded-2xl shadow-2xl max-w-4xl w-full p-6 border border-slate-100 flex flex-col max-h-[85vh] print:max-w-none print:w-full print:p-0 print:border-none print:shadow-none">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
               <div>
                 <h3 className="font-extrabold text-base text-slate-900 flex items-center gap-2">
@@ -733,7 +757,7 @@ export default function ReportsPage() {
               ) : completedSessions.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-400">هیچ نشست تکمیل‌شده‌ای یافت نشد</div>
               ) : (
-                <table className="w-full text-right text-xs">
+                <table className="print-table w-full text-right text-xs border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
                   <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 sticky top-0">
                     <tr>
                       <th className="py-2.5 px-3">کد نشست</th>
@@ -743,7 +767,7 @@ export default function ReportsPage() {
                       <th className="py-2.5 px-3">شروع و پایان</th>
                       <th className="py-2.5 px-3">مدت زمان</th>
                       <th className="py-2.5 px-3">یادداشت / انتقال</th>
-                      <th className="py-2.5 px-3 text-center">عملیات</th>
+                      <th className="py-2.5 px-3 text-center print:hidden">عملیات</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -769,7 +793,7 @@ export default function ReportsPage() {
                         <td className="py-2.5 px-3 text-slate-500 max-w-xs truncate text-[11px]">
                           {s.notes || "—"}
                         </td>
-                        <td className="py-2.5 px-3 text-center">
+                        <td className="py-2.5 px-3 text-center print:hidden">
                           <button
                             type="button"
                             disabled={deletingSessionId === s.id}
@@ -787,19 +811,34 @@ export default function ReportsPage() {
               )}
             </div>
 
-            <div className="pt-3 border-t border-slate-100 flex justify-between items-center text-xs text-slate-500 shrink-0">
+            <div className="pt-3 border-t border-slate-100 flex justify-between items-center text-xs text-slate-500 shrink-0 print:hidden">
               <span>مجموع نشست‌های بازیابی‌شده: {toPersianDigits(completedSessions.length)}</span>
-              <button
-                type="button"
-                onClick={() => setShowCompletedSessionsModal(false)}
-                className="py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl"
-              >
-                بستن
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="py-2 px-4 bg-amber-800 hover:bg-amber-900 text-white font-bold rounded-xl flex items-center gap-1.5"
+                >
+                  <span>🖨️</span> چاپ فهرست نشست‌ها
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCompletedSessionsModal(false)}
+                  className="py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl"
+                >
+                  بستن
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* Formal Print Signature Footer */}
+      <div className="hidden print:flex items-center justify-between border-t border-black pt-6 mt-8 text-xs text-black">
+        <div>تهیه‌کننده گزارش: .......................................</div>
+        <div>تأیید مدیریت کافه: .......................................</div>
+      </div>
     </div>
   );
 }

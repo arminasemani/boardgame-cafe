@@ -442,10 +442,61 @@ table td {
 }
 
 /* ========================================================================= */
-/* PRINT LAYOUT OPTIMIZATIONS (@media print) */
+/* PRINT & POS THERMAL LAYOUT OPTIMIZATIONS (@media print)                   */
 /* ========================================================================= */
 @media print {
-  /* 1. Hide all non-printable website chrome */
+  /* 1. Default Page Setup for Reports & Tables (overridden dynamically to 80mm auto when POS Receipt Modal is active) */
+  @page {
+    size: auto;
+    margin: 5mm 6mm;
+  }
+
+  /* 2. Force Light/Print-Safe Tokens & Neutralize Dark Mode (.dark) Bleed */
+  :root,
+  html,
+  html.dark,
+  body,
+  .dark body {
+    --bg-canvas: #ffffff !important;
+    --bg-surface: #ffffff !important;
+    --bg-elevated: #ffffff !important;
+    --bg-subtle: #f8fafc !important;
+    --bg-muted: #f1f5f9 !important;
+    --text-primary: #000000 !important;
+    --text-secondary: #000000 !important;
+    --text-tertiary: #000000 !important;
+    --text-muted: #000000 !important;
+    --border-subtle: #000000 !important;
+    --border-default: #000000 !important;
+    --border-strong: #000000 !important;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    font-family: 'Vazirmatn', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+    font-size: 9.5pt !important;
+    line-height: 1.35 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html.dark *,
+  .dark * {
+    color: #000000 !important;
+    border-color: #000000 !important;
+    background-image: none !important;
+  }
+
+  html.dark .bg-white,
+  html.dark .bg-slate-50,
+  html.dark .bg-slate-100,
+  html.dark .bg-slate-800,
+  html.dark .bg-slate-900,
+  html.dark [class*="bg-"] {
+    background-color: transparent !important;
+    color: #000000 !important;
+  }
+
+  /* 3. Hide all non-printable website chrome, interactive controls, and decorative overlays */
   header,
   aside,
   nav,
@@ -457,14 +508,27 @@ table td {
     visibility: hidden !important;
   }
 
-  /* 2. Reset html, body, and all layout/modal ancestors to prevent scroll clipping & enable multi-page pagination */
+  /* 4. Modal Isolation: When any printable modal (.print-modal-root) is open,
+     hide all underlying page content so ONLY the active modal prints cleanly */
+  body:has(.print-modal-root) main > div > *:not(.print-modal-root):not(:has(.print-modal-root)) {
+    display: none !important;
+  }
+
+  body:has(.print-modal-root) .print-hide-when-modal {
+    display: none !important;
+  }
+
+  /* 5. Reset html, body, main, and all layout/modal ancestors to prevent scroll/flex clipping & enable full multi-page pagination */
   html,
   body,
   body > div,
   main,
+  main > div,
   .fixed.inset-0,
+  .print-modal-root,
   .printable-modal-box,
   #receipts-print-container,
+  .table-report-print-wrapper,
   div[class*="overflow-y-auto"],
   div[class*="overflow-x-auto"],
   div[class*="overflow-hidden"],
@@ -480,7 +544,7 @@ table td {
     height: auto !important;
     min-height: 0 !important;
     width: 100% !important;
-    max-width: none !important;
+    max-width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
     box-shadow: none !important;
@@ -488,93 +552,160 @@ table td {
     background: #ffffff !important;
     color: #000000 !important;
     backdrop-filter: none !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
+    transform: none !important;
+    animation: none !important;
+    box-sizing: border-box !important;
   }
 
-  /* 3. Base typography & shadows reset */
-  html, body {
-    font-size: 10pt !important;
-    line-height: 1.35 !important;
-  }
-
+  /* 6. High-Contrast Typography, Shadows Reset & Anti-Truncation */
   * {
     box-shadow: none !important;
     text-shadow: none !important;
     -webkit-box-shadow: none !important;
+    outline: none !important;
   }
 
-  /* 4. Page margins */
-  @page {
-    size: auto;
-    margin: 8mm 10mm;
+  h1,
+  h2,
+  h3,
+  h4 {
+    color: #000000 !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
   }
 
-  /* 5. Invoices Table Report (Natural Flow & Anti-Overflow) */
-  .table-report-print-wrapper {
-    display: block !important;
-    width: 100% !important;
+  [class*="text-slate-"],
+  [class*="text-gray-"],
+  [class*="text-amber-"],
+  [class*="text-emerald-"],
+  [class*="text-rose-"],
+  [class*="text-purple-"],
+  [class*="text-blue-"],
+  [class*="text-teal-"],
+  [class*="text-orange-"] {
+    color: #000000 !important;
+  }
+
+  .truncate,
+  .line-clamp-1,
+  .line-clamp-2,
+  .max-w-xs {
+    white-space: normal !important;
     overflow: visible !important;
-    margin: 0 !important;
-    padding: 0 !important;
+    text-overflow: clip !important;
+    max-width: none !important;
+    -webkit-line-clamp: unset !important;
   }
 
-  table.invoices-report-table {
+  .font-mono,
+  table td,
+  table th {
+    font-variant-numeric: tabular-nums !important;
+  }
+
+  /* ======================================================================= */
+  /* 7. FULL-WIDTH TABLE FIT & MULTI-PAGE PAGINATION (چاپ جدول فاکتورها & Reports) */
+  /* Guarantees 100% of columns fit inside the page width and all rows print */
+  /* ======================================================================= */
+  table,
+  table.invoices-report-table,
+  table.print-table {
     width: 100% !important;
-    table-layout: auto !important; /* Natural content-based sizing prevents text overflow */
+    max-width: 100% !important;
+    table-layout: fixed !important; /* Strictly constrains all columns within 100% of page width */
     border-collapse: collapse !important;
-    margin: 6px 0 !important;
+    margin: 4px 0 !important;
     page-break-inside: auto !important;
+    break-inside: auto !important;
+    border: 1.5px solid #000000 !important;
+    box-sizing: border-box !important;
   }
 
-  /* Crucial: Prevent table rows and cells from splitting across 2 pages */
-  table.invoices-report-table tr,
-  table.print-table tr,
-  tr.table-row-avoid-break {
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
-  }
-
-  table.invoices-report-table td,
-  table.invoices-report-table th,
-  td, th {
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
-  }
-
-  table.invoices-report-table thead {
+  thead,
+  table.invoices-report-table thead,
+  table.print-table thead {
     display: table-header-group !important;
   }
 
-  table.invoices-report-table tfoot {
-    display: table-footer-group !important;
+  tbody,
+  table.invoices-report-table tbody,
+  table.print-table tbody {
+    display: table-row-group !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+  }
+
+  /* Use table-row-group for tfoot so summary totals print once at the end of the table
+     without consuming vertical space on intermediate pages */
+  tfoot,
+  table.invoices-report-table tfoot,
+  table.print-table tfoot {
+    display: table-row-group !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
 
-  table.invoices-report-table th,
-  table.invoices-report-table td {
-    padding: 4px 5px !important;
+  tr,
+  table.invoices-report-table tr,
+  table.print-table tr,
+  tr.table-row-avoid-break,
+  .print-keep-together {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  td,
+  th,
+  table.print-table td,
+  table.print-table th {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    padding: 3.5px 4px !important;
     border: 1px solid #000000 !important;
     font-size: 8pt !important;
     line-height: 1.3 !important;
     color: #000000 !important;
-    white-space: normal !important; /* Allow normal readable flow without overflowing cells */
-    word-break: normal !important;
-    overflow-wrap: normal !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+    box-sizing: border-box !important;
   }
 
-  table.invoices-report-table th {
+  /* 11-Column Invoices Table Report (چاپ جدول فاکتورها):
+     Compact sizing & proportional widths so all 11 columns always fit on the page */
+  table.invoices-report-table th,
+  table.invoices-report-table td {
+    padding: 3px 3px !important;
+    border: 1px solid #000000 !important;
+    font-size: 7.5pt !important;
+    line-height: 1.25 !important;
+    color: #000000 !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+    box-sizing: border-box !important;
+  }
+
+  th,
+  table.invoices-report-table th,
+  table.print-table th {
     background-color: #f1f5f9 !important;
     font-weight: 800 !important;
+    border-bottom: 1.5px solid #000000 !important;
   }
 
-  table.invoices-report-table tfoot td {
+  tfoot td,
+  table.invoices-report-table tfoot td,
+  table.print-table tfoot td {
     font-weight: 800 !important;
     background-color: #f8fafc !important;
+    border-top: 1.5px solid #000000 !important;
+    font-size: 8pt !important;
   }
 
-  /* 6. QR Code Label Sheets (Exact pagination per sheet, no splitting) */
+  /* 8. QR Code Label Sheets (Exact pagination per sheet, no splitting) */
   .qr-print-sheet {
     display: block !important;
     width: 100% !important;
@@ -601,24 +732,34 @@ table td {
     break-inside: avoid !important;
     display: flex !important;
     box-sizing: border-box !important;
+    border: 1.5px dashed #000000 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
   }
 
-  /* 7. Receipts Multi-page Page Breaks */
-  .print-receipt-item {
+  /* ======================================================================= */
+  /* 9. STANDARD POS THERMAL PAPER RECEIPTS (80mm / 58mm Roll - Single & Batch) */
+  /* ======================================================================= */
+  .print-receipt-item,
+  .printable-receipt-card {
     display: block !important;
     position: relative !important;
-    width: 100% !important;
-    max-width: none !important;
-    margin: 0 !important;
-    padding: 6mm 8mm !important;
+    width: 74mm !important; /* Fits standard 80mm POS thermal roll (~74-76mm printable width) */
+    max-width: 100% !important; /* Scales down automatically on 58mm POS terminals */
+    margin: 0 auto !important;
+    padding: 2mm 1.5mm !important;
     border: 1px solid #000000 !important;
+    border-radius: 0 !important;
     background: #ffffff !important;
     color: #000000 !important;
     box-sizing: border-box !important;
+    font-size: 8.5pt !important;
+    line-height: 1.3 !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
 
+  /* Batch POS Printing: Trigger POS auto-cutter after each receipt slip */
   .print-receipt-item:not(:last-child) {
     page-break-after: always !important;
     break-after: page !important;
@@ -630,33 +771,28 @@ table td {
     break-after: auto !important;
   }
 
-  /* Single receipt printable card */
-  .printable-receipt-card {
-    border: 1px solid #000000 !important;
-    background: #ffffff !important;
-    color: #000000 !important;
-    padding: 6mm 8mm !important;
-    margin: 0 !important;
+  table.pos-receipt-table {
     width: 100% !important;
-  }
-
-  /* Standard print-table */
-  table.print-table {
-    width: 100% !important;
+    max-width: 100% !important;
+    table-layout: fixed !important;
     border-collapse: collapse !important;
-    margin: 6px 0 !important;
-  }
-
-  table.print-table th,
-  table.print-table td {
+    margin: 3px 0 !important;
     border: 1px solid #000000 !important;
-    padding: 4px 6px !important;
-    color: #000000 !important;
-    font-size: 9pt !important;
   }
 
-  table.print-table th {
-    background-color: #f3f4f6 !important;
+  table.pos-receipt-table th,
+  table.pos-receipt-table td {
+    padding: 2.5px 3px !important;
+    border: 1px solid #000000 !important;
+    font-size: 8pt !important;
+    line-height: 1.25 !important;
+    color: #000000 !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+  }
+
+  table.pos-receipt-table th {
+    background-color: #f1f5f9 !important;
     font-weight: 800 !important;
   }
 }

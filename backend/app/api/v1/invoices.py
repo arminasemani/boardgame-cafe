@@ -1044,6 +1044,17 @@ def restore_invoice(
     )
     return invoice
 
+def _to_persian_digits_str(val) -> str:
+    trans = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+    return str(val).translate(trans)
+
+def _fmt_price_persian(amount) -> str:
+    try:
+        formatted = f"{int(round(float(amount or 0))):,}"
+    except Exception:
+        formatted = "0"
+    return _to_persian_digits_str(formatted)
+
 @router.get("/{invoice_id}/print", response_class=HTMLResponse)
 @router.get("/{invoice_id}/pdf", response_class=HTMLResponse)
 def print_invoice_html(
@@ -1054,6 +1065,10 @@ def print_invoice_html(
     invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if not invoice:
         raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
+
+    from app.models.setting import Setting
+    cafe_name_row = db.query(Setting).filter(Setting.key == "cafe_name").first()
+    cafe_name = html.escape(cafe_name_row.value.strip()) if (cafe_name_row and cafe_name_row.value and cafe_name_row.value.strip()) else "کافه بردگیم"
 
     from app.models.payment_method import PaymentMethod
     pm_obj = db.query(PaymentMethod).filter(
@@ -1068,69 +1083,244 @@ def print_invoice_html(
     ))
 
     customer_name = html.escape(invoice.customer.name if invoice.customer else "مشتری مهمان")
-    customer_phone = html.escape(invoice.customer.phone if invoice.customer and invoice.customer.phone else "")
-    table_str = html.escape(f"میز {invoice.table.table_number}" if invoice.table else "سفارش خارج از میز")
+    customer_phone = html.escape(_to_persian_digits_str(invoice.customer.phone) if invoice.customer and invoice.customer.phone else "")
+    table_str = html.escape(
+        f"{invoice.table.name} (میز {_to_persian_digits_str(invoice.table.table_number)})"
+        if (invoice.table and getattr(invoice.table, "name", None))
+        else (f"میز {_to_persian_digits_str(invoice.table.table_number)}" if invoice.table else "سفارش خارج از میز")
+    )
     safe_inv_num = html.escape(str(invoice.invoice_number or ""))
-    
+
     items_html = ""
     if invoice.items:
-        for it in invoice.items:
-            duration_str = f"{int(it.billable_minutes)} دقیقه" if (it.item_type == "game_service" and it.billable_minutes) else f"{int(it.quantity)} عدد"
+        for idx, it in enumerate(invoice.items, start=1):
+            duration_str = f"{_to_persian_digits_str(int(it.billable_minutes))} دقیقه" if (it.item_type == "game_service" and it.billable_minutes) else f"{_to_persian_digits_str(int(it.quantity or 1))} عدد"
+            unit_p = it.unit_price if (it.unit_price and float(it.unit_price) > 0) else (float(it.total_price or 0) / max(1.0, float(it.quantity or 1)))
             safe_title = html.escape(str(it.title or ""))
             items_html += f"""
             <tr>
-                <td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">{safe_title}</td>
-                <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: center;">{duration_str}</td>
-                <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: left; font-family: monospace;">{int(it.total_price):,} تومان</td>
+                <td class="col-idx">{_to_persian_digits_str(idx)}</td>
+                <td class="col-title">{safe_title}</td>
+                <td class="col-qty">{duration_str}</td>
+                <td class="col-num">{_fmt_price_persian(unit_p)}</td>
+                <td class="col-num col-total">{_fmt_price_persian(it.total_price)}</td>
             </tr>
             """
     else:
         items_html = f"""
         <tr>
-            <td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">خدمات بازی بردگیم</td>
-            <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: center;">—</td>
-            <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: left; font-family: monospace;">{int(invoice.game_service_fee):,} تومان</td>
+            <td class="col-idx">۱</td>
+            <td class="col-title">خدمات بازی بردگیم</td>
+            <td class="col-qty">۱ نشست</td>
+            <td class="col-num">{_fmt_price_persian(invoice.game_service_fee)}</td>
+            <td class="col-num col-total">{_fmt_price_persian(invoice.game_service_fee)}</td>
         </tr>
         """
 
-    discount_row = ""
-    if invoice.discount_amount > 0:
-        discount_row = f"""
-        <div style="display: flex; justify-content: space-between; color: #047857; font-weight: bold; margin-bottom: 4px;">
-            <span>تخفیف باشگاه مشتریان (روی بردگیم):</span>
-            <span style="font-family: monospace;">- {int(invoice.discount_amount):,} تومان</span>
+    void_banner = ""
+    if invoice.is_voided or invoice.status in ["VOID", "CANCELLED"]:
+        safe_reason = html.escape(str(invoice.void_reason or "ثبت نشده"))
+        void_banner = f"""
+        <div class="void-banner">
+            <div>🚫 وضعیت فاکتور: باطل / لغو شده (فاقد اعتبار مالی)</div>
+            <div style="font-weight: normal; margin-top: 2px;">علت ابطال: {safe_reason}</div>
         </div>
         """
 
-    created_at_str = html.escape(format_datetime_shamsi(invoice.created_at) if invoice.created_at else "")
-    phone_html = f"<div style=\"font-family: monospace; color: #475569;\">{customer_phone}</div>" if customer_phone else ""
+    discount_row = ""
+    if (invoice.discount_amount or 0) > 0:
+        discount_row = f"""
+        <div class="summary-row discount-row">
+            <span>تخفیف باشگاه مشتریان / تخفیف ویژه:</span>
+            <span class="num">- {_fmt_price_persian(invoice.discount_amount)} تومان</span>
+        </div>
+        """
+
+    tax_row = ""
+    if getattr(invoice, "tax_enabled", False) and float(getattr(invoice, "tax_amount", 0.0) or 0.0) > 0:
+        safe_tax_label = html.escape(str(getattr(invoice, "tax_label", None) or "مالیات ارزش افزوده"))
+        tax_rate_str = _to_persian_digits_str(getattr(invoice, "tax_rate", 0))
+        tax_row = f"""
+        <div class="summary-row tax-row">
+            <span>{safe_tax_label} ({tax_rate_str}٪):</span>
+            <span class="num">+ {_fmt_price_persian(invoice.tax_amount)} تومان</span>
+        </div>
+        """
+
+    points_row = ""
+    if int(invoice.points_earned or 0) > 0:
+        points_row = f"""
+        <div class="summary-row" style="font-size: 9.5pt; padding-top: 4px;">
+            <span>امتیاز وفاداری کسب‌شده:</span>
+            <span class="num" style="font-weight: 700;">⭐ {_to_persian_digits_str(int(invoice.points_earned))} امتیاز</span>
+        </div>
+        """
+
+
+    created_at_str = html.escape(_to_persian_digits_str(format_datetime_shamsi(invoice.created_at)) if invoice.created_at else "")
+    phone_html = f"<div class=\"num\">شماره تماس: <strong>{customer_phone}</strong></div>" if customer_phone else ""
 
     html_doc = f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
     <meta charset="UTF-8">
-    <title>فاکتور شماره {safe_inv_num}</title>
+    <title>فاکتور شماره {safe_inv_num} — {cafe_name}</title>
     <style>
+        @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;800;900&display=swap');
+        @page {{{{
+            size: 80mm auto;
+            margin: 1.5mm 2mm;
+        }}}}
+        * {{{{
+            box-sizing: border-box;
+        }}}}
         body {{{{
-            font-family: system-ui, -apple-system, sans-serif;
+            font-family: 'Vazirmatn', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
             background: #f8fafc;
             color: #0f172a;
             margin: 0;
             padding: 20px;
+            font-size: 10.5pt;
+            line-height: 1.5;
+            direction: rtl;
         }}}}
         .receipt-card {{{{
-            max-width: 480px;
+            max-width: 310px;
+            width: 100%;
             margin: 0 auto;
             background: #ffffff;
-            border: 2px solid #cbd5e1;
-            border-radius: 16px;
-            padding: 24px;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+            border: 2px solid #0f172a;
+            border-radius: 12px;
+            padding: 14px 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.06);
         }}}}
-        @media print {{{{
-            body {{{{ background: transparent; padding: 0; }}}}
-            .receipt-card {{{{ border: 1px solid #000; box-shadow: none; border-radius: 0; width: 100%; max-width: 100%; }}}}
-            .no-print {{{{ display: none !important; }}}}
+        .header-box {{{{
+            text-align: center;
+            border-bottom: 2px solid #0f172a;
+            padding-bottom: 12px;
+            margin-bottom: 14px;
+        }}}}
+        .header-box h1 {{{{
+            margin: 0;
+            font-size: 16pt;
+            font-weight: 900;
+            color: #000000;
+        }}}}
+        .header-box p {{{{
+            margin: 4px 0 0 0;
+            font-size: 10pt;
+            font-weight: 700;
+            color: #1e293b;
+        }}}}
+        .meta-strip {{{{
+            display: flex;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 10px;
+            padding-top: 8px;
+            border-top: 1px dashed #334155;
+            font-size: 9.5pt;
+            color: #000000;
+        }}}}
+        .void-banner {{{{
+            border: 2px solid #be123c;
+            background: #fff1f2;
+            color: #881337;
+            padding: 8px 12px;
+            border-radius: 8px;
+            margin-bottom: 12px;
+            font-size: 10pt;
+            font-weight: 800;
+        }}}}
+        .customer-box {{{{
+            background: #f8fafc;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 8px 12px;
+            margin-bottom: 14px;
+            font-size: 10pt;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }}}}
+        table.items-table {{{{
+            width: 100%;
+            max-width: 100%;
+            table-layout: fixed;
+            border-collapse: collapse;
+            font-size: 8.5pt;
+            margin-bottom: 10px;
+            border: 1.5px solid #000000;
+        }}}}
+        table.items-table thead {{{{
+            display: table-header-group;
+            background: #f1f5f9;
+        }}}}
+        table.items-table tr {{{{
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }}}}
+        table.items-table th,
+        table.items-table td {{{{
+            border: 1px solid #000000;
+            padding: 3px 4px;
+            color: #000000;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+        }}}}
+        table.items-table th {{{{
+            font-weight: 800;
+            border-bottom: 1.5px solid #000000;
+        }}}}
+        .col-idx {{{{ width: 9%; text-align: center; font-variant-numeric: tabular-nums; }}}}
+        .col-title {{{{ width: 37%; text-align: right; font-weight: 500; }}}}
+        .col-qty {{{{ width: 16%; text-align: center; font-variant-numeric: tabular-nums; }}}}
+        .col-num {{{{ width: 19%; text-align: left; font-variant-numeric: tabular-nums; }}}}
+        .col-total {{{{ font-weight: 800; }}}}
+        .num {{{{ font-variant-numeric: tabular-nums; }}}}
+        .totals-box {{{{
+            border-top: 2px solid #000000;
+            padding-top: 10px;
+            font-size: 10pt;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }}}}
+        .summary-row {{{{
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 4px;
+            color: #000000;
+        }}}}
+        .discount-row {{{{ font-weight: 700; }}}}
+        .tax-row {{{{ font-weight: 600; }}}}
+        .final-row {{{{
+            display: flex;
+            justify-content: space-between;
+            margin-top: 8px;
+            padding-top: 8px;
+            border-top: 1.5px solid #000000;
+            font-size: 12pt;
+            font-weight: 900;
+            color: #000000;
+        }}}}
+        .notes-box {{{{
+            margin-top: 10px;
+            padding-top: 8px;
+            border-top: 1px dashed #334155;
+            font-size: 9.5pt;
+            color: #000000;
+            white-space: pre-wrap;
+        }}}}
+        .footer-box {{{{
+            text-align: center;
+            font-size: 9pt;
+            color: #1e293b;
+            margin-top: 16px;
+            border-top: 1px dashed #334155;
+            padding-top: 8px;
         }}}}
         .btn {{{{
             background: #92400e;
@@ -1141,38 +1331,78 @@ def print_invoice_html(
             font-weight: bold;
             cursor: pointer;
             font-size: 13px;
+            font-family: inherit;
         }}}}
         .btn:hover {{{{ background: #78350f; }}}}
+        @media print {{{{
+            body {{{{
+                background: #ffffff !important;
+                color: #000000 !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }}}}
+            html, body {{{{
+                width: 80mm !important;
+                max-width: 100% !important;
+                margin: 0 auto !important;
+                padding: 0 !important;
+            }}}}
+            .receipt-card {{{{
+                border: 1px solid #000000 !important;
+                box-shadow: none !important;
+                border-radius: 0 !important;
+                width: 74mm !important;
+                max-width: 100% !important;
+                margin: 0 auto !important;
+                padding: 2mm 1.5mm !important;
+            }}}}
+            .void-banner {{{{
+                border: 2px solid #000000 !important;
+                background: #f8fafc !important;
+                color: #000000 !important;
+            }}}}
+            .customer-box {{{{
+                background: transparent !important;
+                border: 1px solid #000000 !important;
+            }}}}
+            .no-print {{{{ display: none !important; }}}}
+        }}}}
     </style>
 </head>
 <body>
-    <div class="no-print" style="max-width: 480px; margin: 0 auto 16px auto; display: flex; justify-content: space-between; align-items: center;">
-        <span style="font-size: 13px; color: #64748b;">پیش‌نمایش چاپ فاکتور (PDF)</span>
+    <div class="no-print" style="max-width: 560px; margin: 0 auto 16px auto; display: flex; justify-content: space-between; align-items: center;">
+        <span style="font-size: 13px; color: #334155; font-weight: 700;">پیش‌نمایش چاپ فاکتور رسمی (A4 / PDF)</span>
         <button class="btn" onclick="window.print()">🖨️ چاپ فاکتور / ذخیره PDF</button>
     </div>
     <div class="receipt-card">
-        <div style="text-align: center; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 16px;">
-            <h2 style="margin: 0; font-size: 18px; color: #0f172a;">کافه بردگیم</h2>
-            <p style="margin: 4px 0 0 0; font-size: 12px; color: #64748b;">صورت‌حساب رسمی و رسید مشتری</p>
-            <div style="display: flex; justify-content: space-between; margin-top: 12px; font-size: 11px; color: #475569; font-family: monospace;">
+        <div class="header-box">
+            <h1>{cafe_name}</h1>
+            <p>صورت‌حساب رسمی و رسید تسویه مشتری</p>
+            <div class="meta-strip num">
                 <span>شماره فاکتور: <strong>{safe_inv_num}</strong></span>
                 <span>تاریخ: <strong>{created_at_str}</strong></span>
                 <span>موقعیت: <strong>{table_str}</strong></span>
             </div>
         </div>
 
-        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; margin-bottom: 16px; font-size: 12px; display: flex; justify-content: space-between;">
-            <div><span style="color: #64748b;">طرف حساب: </span><strong>{customer_name}</strong></div>
+        {void_banner}
+
+        <div class="customer-box">
+            <div><span>طرف حساب: </span><strong>{customer_name}</strong></div>
             {phone_html}
-            <div><span style="color: #64748b;">پرداخت: </span><strong>{pm_display}</strong></div>
+            <div><span>روش پرداخت: </span><strong>{pm_display}</strong></div>
         </div>
 
-        <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 16px;">
+        <table class="items-table">
             <thead>
-                <tr style="border-bottom: 2px solid #cbd5e1; color: #475569;">
-                    <th style="padding: 6px 8px; text-align: right;">شرح کالا / خدمات</th>
-                    <th style="padding: 6px 8px; text-align: center;">مدت / تعداد</th>
-                    <th style="padding: 6px 8px; text-align: left;">مبلغ</th>
+                <tr>
+                    <th class="col-idx">#</th>
+                    <th class="col-title">شرح کالا / خدمات</th>
+                    <th class="col-qty">مدت / تعداد</th>
+                    <th class="col-num">قیمت واحد</th>
+                    <th class="col-num">مبلغ کل (تومان)</th>
                 </tr>
             </thead>
             <tbody>
@@ -1180,24 +1410,26 @@ def print_invoice_html(
             </tbody>
         </table>
 
-        <div style="border-top: 2px solid #cbd5e1; padding-top: 12px; font-size: 12px;">
-            <div style="display: flex; justify-content: space-between; margin-bottom: 4px; color: #475569;">
+        <div class="totals-box">
+            <div class="summary-row">
                 <span>جمع خدمات بردگیم:</span>
-                <span style="font-family: monospace;">{int(invoice.game_service_fee):,} تومان</span>
+                <span class="num">{_fmt_price_persian(invoice.game_service_fee)} تومان</span>
             </div>
-            <div style="display: flex; justify-content: space-between; margin-bottom: 4px; color: #475569;">
+            <div class="summary-row">
                 <span>جمع سفارشات بوفه/کافه:</span>
-                <span style="font-family: monospace;">{int(invoice.orders_fee):,} تومان</span>
+                <span class="num">{_fmt_price_persian(invoice.orders_fee)} تومان</span>
             </div>
             {discount_row}
-            <div style="display: flex; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e2e8f0; font-size: 15px; font-weight: bold; color: #0f172a;">
+            {tax_row}
+            <div class="final-row">
                 <span>مبلغ نهایی پرداخت‌شده:</span>
-                <span style="font-family: monospace; color: #047857;">{int(invoice.final_amount):,} تومان</span>
+                <span class="num">{_fmt_price_persian(invoice.final_amount)} تومان</span>
             </div>
+            {points_row}
         </div>
 
-        <div style="text-align: center; font-size: 10px; color: #94a3b8; margin-top: 20px; border-top: 1px solid #f1f5f9; padding-top: 8px;">
-            با تشکر از حضور شما • سامانه مدیریت هوشمند کافه بردگیم
+        <div class="footer-box">
+            با تشکر از حضور و انتخاب شما • {cafe_name}
         </div>
     </div>
     <script>

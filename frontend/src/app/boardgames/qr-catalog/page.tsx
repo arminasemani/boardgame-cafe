@@ -135,55 +135,56 @@ export default function QrCatalogPage() {
                 breakInside: 'avoid',
               }}
             >
-              {/* Screen page indicator banner */}
-              <div className="print:hidden text-xs font-bold text-slate-500 pb-2 mb-3 border-b border-slate-100 flex items-center justify-between">
+              {/* Screen & Print Sheet Header */}
+              <div className="text-xs font-bold text-slate-600 print:text-black pb-2 mb-3 border-b border-slate-200 print:border-black flex items-center justify-between">
                 <span className="flex items-center gap-1.5">
-                  <span>📄</span> برگه چاپی شماره {toPersianDigits(pageIdx + 1)} از {toPersianDigits(pages.length)}
+                  <span className="print:hidden">📄</span>
+                  <span>{cafeName} — کاتالوگ برچسب‌های QR بردگیم‌ها</span>
                 </span>
-                <span className="font-mono text-amber-900 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full text-[11px]">
-                  {toPersianDigits(pageGames.length)} برچسب کامل در این برگه
+                <span className="font-mono text-amber-900 print:text-black bg-amber-50 print:bg-transparent border border-amber-200 print:border-black px-2 py-0.5 rounded-full text-[11px] print:text-[9.5pt]">
+                  صفحه {toPersianDigits(pageIdx + 1)} از {toPersianDigits(pages.length)} ({toPersianDigits(pageGames.length)} برچسب)
                 </span>
               </div>
 
               {/* Grid of QR cards for this sheet */}
               <div className={`grid gap-3 sm:gap-4 ${
                 itemsPerPage === 6 ? 'grid-cols-2 print:grid-cols-2 print:gap-4' :
-                itemsPerPage === 8 ? 'grid-cols-2 sm:grid-cols-4 print:grid-cols-2 print:gap-2' :
-                'grid-cols-3 print:grid-cols-3 print:gap-2'
+                itemsPerPage === 8 ? 'grid-cols-2 sm:grid-cols-4 print:grid-cols-2 print:gap-3' :
+                'grid-cols-3 print:grid-cols-3 print:gap-2.5'
               }`}>
                 {pageGames.map((g) => (
                   <div
                     key={g.id}
-                    className="qr-card-item bg-white border-2 border-dashed border-slate-300 rounded-xl p-3 flex flex-col items-center justify-between text-center relative print:border-black print:rounded-lg print:p-2"
+                    className="qr-card-item bg-white border-2 border-dashed border-slate-300 rounded-xl p-3 flex flex-col items-center justify-between text-center relative print:border-black print:rounded-lg print:p-3"
                     style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
                   >
                     <div className="w-full">
-                      <div className="text-[9px] font-mono text-slate-400 font-bold uppercase tracking-wider mb-0.5 print:text-black">
+                      <div className="text-[10px] print:text-[9.5pt] font-mono text-slate-500 font-bold uppercase tracking-wider mb-0.5 print:text-black">
                         {cafeName} • Boardgame Cafe
                       </div>
-                      <h3 className="font-black text-xs sm:text-sm text-slate-900 print:text-black leading-tight line-clamp-1">{g.persian_name}</h3>
-                      <div className="text-[9px] font-mono text-slate-500 print:text-black truncate">{g.english_name || g.name}</div>
+                      <h3 className="font-black text-xs sm:text-sm print:text-[11.5pt] text-slate-900 print:text-black leading-snug line-clamp-1">{g.persian_name}</h3>
+                      <div className="text-[10px] print:text-[9.5pt] font-mono text-slate-600 print:text-black truncate">{g.english_name || g.name}</div>
                     </div>
 
                     {/* QR Image */}
-                    <div className="my-2 p-1 bg-white border border-slate-200 rounded-lg inline-block print:border-black shadow-2xs">
+                    <div className="my-2 p-1.5 bg-white border border-slate-200 rounded-lg inline-block print:border-black shadow-2xs">
                       {g.qr_svg ? (
-                        <img src={g.qr_svg} alt={g.qr_code_identifier} className="w-24 h-24 sm:w-28 sm:h-28 mx-auto object-contain" />
+                        <img src={g.qr_svg} alt={g.qr_code_identifier} className="w-24 h-24 sm:w-28 sm:h-28 print:w-28 print:h-28 mx-auto object-contain" />
                       ) : (
-                        <div className="w-24 h-24 sm:w-28 sm:h-28 bg-slate-100 flex items-center justify-center text-xs font-mono">
+                        <div className="w-24 h-24 sm:w-28 sm:h-28 print:w-28 print:h-28 bg-slate-100 flex items-center justify-center text-xs font-mono">
                           {g.qr_code_identifier}
                         </div>
                       )}
-                      <div className="text-[9px] font-mono font-bold text-slate-800 print:text-black mt-0.5">
+                      <div className="text-[10px] print:text-[10pt] font-mono font-bold text-slate-900 print:text-black mt-1">
                         کد: {g.qr_code_identifier}
                       </div>
                     </div>
 
                     {/* Info footer */}
-                    <div className="w-full text-[9px] space-y-0.5 border-t border-slate-100 print:border-black pt-1.5 text-slate-600 print:text-black">
-                      <div>👥 {toPersianDigits(g.min_players)} تا {toPersianDigits(g.max_players)} نفره • ⏱️ {toPersianDigits(g.estimated_play_time)} د</div>
+                    <div className="w-full text-[10px] print:text-[9.5pt] space-y-0.5 border-t border-slate-200 print:border-black pt-1.5 text-slate-700 print:text-black">
+                      <div className="font-medium">👥 {toPersianDigits(g.min_players)} تا {toPersianDigits(g.max_players)} نفره • ⏱️ {toPersianDigits(g.estimated_play_time)} دقیقه</div>
                       <div className="font-bold text-amber-900 print:text-black truncate">
-                        📍 {g.shelf_position?.label || 'قفسه عمومی'}
+                        📍 موقعیت: {g.shelf_position?.label || 'قفسه عمومی'}
                       </div>
                     </div>
                   </div>
