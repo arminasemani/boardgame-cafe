@@ -238,20 +238,20 @@ export default function ShoppingListPage() {
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-amber-600"></div>
           </div>
         ) : entries.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs border-collapse">
+          <div className="overflow-x-auto print:overflow-visible">
+            <table className="print-table w-full text-right text-xs border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
               <thead>
                 <tr className="border-b-2 border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 font-extrabold">
                   <th className="py-2.5 px-3 w-10 text-center">خرید</th>
-                  <th className="py-2.5 px-3">ردیف</th>
+                  <th className="py-2.5 px-3 w-12 text-center">ردیف</th>
                   <th className="py-2.5 px-3">نام قلم کالا</th>
                   <th className="py-2.5 px-3">دسته‌بندی</th>
-                  <th className="py-2.5 px-3">موجودی فعلی</th>
-                  <th className="py-2.5 px-3">آستانه بحرانی</th>
-                  <th className="py-2.5 px-3 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-200">
+                  <th className="py-2.5 px-3 text-left">موجودی فعلی</th>
+                  <th className="py-2.5 px-3 text-left">آستانه بحرانی</th>
+                  <th className="py-2.5 px-3 text-left bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-200">
                     مقدار پیشنهادی خرید
                   </th>
-                  <th className="py-2.5 px-3">برآورد هزینه</th>
+                  <th className="py-2.5 px-3 text-left">برآورد هزینه</th>
                   <th className="py-2.5 px-3">علت / یادداشت</th>
                   <th className="py-2.5 px-3 text-center print:hidden">عملیات</th>
                 </tr>
@@ -269,9 +269,12 @@ export default function ShoppingListPage() {
                         type="checkbox"
                         checked={e.is_purchased}
                         onChange={() => handleTogglePurchased(e.id)}
-                        className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
+                        className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer print:hidden"
                         title="علامت‌گذاری به عنوان خریداری‌شده"
                       />
+                      <span className="hidden print:inline-block font-mono text-sm font-black">
+                        {e.is_purchased ? '☑' : '☐'}
+                      </span>
                     </td>
                     <td className="py-3 px-3 font-bold text-slate-400 text-center">
                       {toPersianDigits(idx + 1)}
@@ -325,6 +328,21 @@ export default function ShoppingListPage() {
                   </tr>
                 ))}
               </tbody>
+              <tfoot>
+                <tr className="bg-slate-100 dark:bg-slate-800 border-t-2 border-slate-400 print:border-black font-black text-slate-900 dark:text-slate-100 print:text-black">
+                  <td colSpan={6} className="py-2.5 px-3 text-right">
+                    جمع کل اقلام نیازمند خرید ({toPersianDigits(entries.filter((x) => !x.is_purchased).length)} قلم):
+                  </td>
+                  <td className="py-2.5 px-3 text-left font-mono">
+                    {toPersianDigits(entries.length)} ردیف کل
+                  </td>
+                  <td className="py-2.5 px-3 text-left font-mono text-emerald-800 dark:text-emerald-300 print:text-black">
+                    {formatPrice(entries.filter((x) => !x.is_purchased).reduce((acc, cur) => acc + (Number(cur.estimated_cost) || 0), 0))}
+                  </td>
+                  <td className="py-2.5 px-3"></td>
+                  <td className="py-2.5 px-3 print:hidden"></td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         ) : (

@@ -50,11 +50,19 @@ export default function Header() {
       } catch (_) {}
     };
 
+    const onAuthUpdated = () => {
+      const updatedUser = getStoredUser();
+      setUser(updatedUser);
+      if (updatedUser) loadShiftStatus();
+    };
+
     window.addEventListener('cafe_name_updated', onCafeNameUpdated);
     window.addEventListener('storage', onCafeNameUpdated);
+    window.addEventListener('auth_updated', onAuthUpdated);
     return () => {
       window.removeEventListener('cafe_name_updated', onCafeNameUpdated);
       window.removeEventListener('storage', onCafeNameUpdated);
+      window.removeEventListener('auth_updated', onAuthUpdated);
     };
   }, []);
 

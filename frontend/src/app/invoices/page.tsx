@@ -1203,8 +1203,9 @@ function safeIsoString(val?: any): string {
       {/* 1. TABLE REPORT PRINT MODAL (Requirement Section 2) */}
       {/* ========================================================================= */}
       {showTablePrintModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-5xl w-full p-6 sm:p-8 border border-slate-200 my-4 max-h-[92vh] overflow-y-auto">
+        <div className="print-modal-root fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-transparent print:static">
+          <style media="print">{`@page { size: A4; margin: 5mm 6mm; }`}</style>
+          <div className="printable-modal-box bg-white rounded-3xl shadow-2xl max-w-5xl w-full p-6 sm:p-8 border border-slate-200 my-4 max-h-[92vh] overflow-y-auto print:max-w-none print:w-full print:p-0 print:border-none print:shadow-none print:m-0 print:overflow-visible">
             {/* Top Toolbar (Hidden during print) */}
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 mb-6 print:hidden">
               <div className="flex items-center gap-2.5">
@@ -1282,22 +1283,35 @@ function safeIsoString(val?: any): string {
                 </div>
               </div>
 
-              {/* Main Invoices Table (Natural Flow & Anti-Overflow) */}
+              {/* Main Invoices Table (Guaranteed 100% Page Fit with Fixed Column Proportions) */}
               <div className="table-report-print-wrapper border border-slate-300 rounded-xl overflow-x-auto print:overflow-visible print:border-black print:rounded-none">
-                <table className="invoices-report-table w-full text-right text-[11px] print:text-[8pt] border-collapse">
-                  <thead className="bg-slate-100 border-b-2 border-slate-400 print:border-black text-slate-800 print:text-black font-extrabold text-[11px] print:text-[8pt]">
+                <table className="invoices-report-table w-full text-right text-[11px] print:text-[7.5pt] border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
+                  <colgroup>
+                    <col style={{ width: '3.5%' }} />
+                    <col style={{ width: '13.5%' }} />
+                    <col style={{ width: '11%' }} />
+                    <col style={{ width: '8.5%' }} />
+                    <col style={{ width: '11.5%' }} />
+                    <col style={{ width: '10%' }} />
+                    <col style={{ width: '10%' }} />
+                    <col style={{ width: '8%' }} />
+                    <col style={{ width: '11%' }} />
+                    <col style={{ width: '6.5%' }} />
+                    <col style={{ width: '6.5%' }} />
+                  </colgroup>
+                  <thead className="bg-slate-100 border-b-2 border-slate-400 print:border-black text-slate-800 print:text-black font-extrabold text-[11px] print:text-[7.5pt]">
                     <tr>
-                      <th className="p-2 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black w-8">#</th>
-                      <th className="p-2 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">شماره فاکتور</th>
-                      <th className="p-2 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">تاریخ و ساعت</th>
-                      <th className="p-2 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">میز</th>
-                      <th className="p-2 print:p-1 text-right font-extrabold border-l border-slate-200 print:border-black">طرف حساب / مشتری</th>
-                      <th className="p-2 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">هزینه بازی</th>
-                      <th className="p-2 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">سفارشات</th>
-                      <th className="p-2 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">تخفیف</th>
-                      <th className="p-2 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">مبلغ نهایی</th>
-                      <th className="p-2 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">پرداخت</th>
-                      <th className="p-2 print:p-1 text-center font-extrabold">وضعیت</th>
+                      <th className="p-1.5 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">#</th>
+                      <th className="p-1.5 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">شماره فاکتور</th>
+                      <th className="p-1.5 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">تاریخ و ساعت</th>
+                      <th className="p-1.5 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">میز</th>
+                      <th className="p-1.5 print:p-1 text-right font-extrabold border-l border-slate-200 print:border-black">طرف حساب / مشتری</th>
+                      <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">هزینه بازی (تومان)</th>
+                      <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">سفارشات (تومان)</th>
+                      <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">تخفیف (تومان)</th>
+                      <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">مبلغ نهایی (تومان)</th>
+                      <th className="p-1.5 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">پرداخت</th>
+                      <th className="p-1.5 print:p-1 text-center font-extrabold">وضعیت</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 print:divide-black">
@@ -1309,38 +1323,38 @@ function safeIsoString(val?: any): string {
                           className={`table-row-avoid-break print:break-inside-avoid ${isVoid ? 'bg-rose-50/40 text-slate-400 print:text-black' : idx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}`}
                           style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
                         >
-                          <td className="p-2 print:p-1 text-center font-mono text-[10px] print:text-[7.5pt] border-l border-slate-200 print:border-black">{toPersianDigits(idx + 1)}</td>
-                          <td className="p-2 print:p-1 text-center font-mono font-bold text-slate-900 print:text-black border-l border-slate-200 print:border-black">
+                          <td className="p-1.5 print:p-1 text-center font-mono text-[10px] print:text-[7.5pt] border-l border-slate-200 print:border-black">{toPersianDigits(idx + 1)}</td>
+                          <td className="p-1.5 print:p-1 text-center font-mono font-bold text-slate-900 print:text-black border-l border-slate-200 print:border-black break-all">
                             <span className={isVoid ? 'line-through text-slate-400 print:text-black' : ''}>{inv.invoice_number}</span>
                           </td>
-                          <td className="p-2 print:p-1 text-center font-mono text-[10px] print:text-[7.5pt] border-l border-slate-200 print:border-black">{formatDateTime(inv.created_at)}</td>
-                          <td className="p-2 print:p-1 text-center font-bold border-l border-slate-200 print:border-black">
+                          <td className="p-1.5 print:p-1 text-center font-mono text-[10px] print:text-[7pt] border-l border-slate-200 print:border-black">{formatDateTime(inv.created_at)}</td>
+                          <td className="p-1.5 print:p-1 text-center font-bold border-l border-slate-200 print:border-black">
                             {getTableDisplayName(inv.table)}
                             {inv.is_non_boardgame && (
-                              <span className="mr-1 text-[9px] px-1 py-0.5 rounded bg-purple-100 text-purple-800 font-bold print:border print:border-black print:bg-transparent print:text-black">
+                              <span className="mr-1 text-[9px] print:text-[6.5pt] px-1 py-0.5 rounded bg-purple-100 text-purple-800 font-bold print:border print:border-black print:bg-transparent print:text-black inline-block">
                                 غیر بردگیم
                               </span>
                             )}
                           </td>
-                          <td className="p-2 print:p-1 text-right font-medium border-l border-slate-200 print:border-black">{inv.customer ? inv.customer.name : 'مشتری مهمان'}</td>
-                          <td className="p-2 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{formatPrice(inv.game_service_fee || 0)}</td>
-                          <td className="p-2 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{formatPrice(inv.orders_fee || 0)}</td>
-                          <td className="p-2 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-200 print:border-black">
-                            {inv.discount_amount > 0 ? `- ${formatPrice(inv.discount_amount)}` : '۰'}
+                          <td className="p-1.5 print:p-1 text-right font-medium border-l border-slate-200 print:border-black">{inv.customer ? inv.customer.name : 'مشتری مهمان'}</td>
+                          <td className="p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{Math.round(inv.game_service_fee || 0).toLocaleString('fa-IR')}</td>
+                          <td className="p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{Math.round(inv.orders_fee || 0).toLocaleString('fa-IR')}</td>
+                          <td className="p-1.5 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-200 print:border-black">
+                            {inv.discount_amount > 0 ? `-${Math.round(inv.discount_amount).toLocaleString('fa-IR')}` : '۰'}
                           </td>
-                          <td className="p-2 print:p-1 font-mono font-black text-slate-950 print:text-black border-l border-slate-200 print:border-black">
-                            <span className={isVoid ? 'line-through text-slate-400 print:text-black' : ''}>{formatPrice(inv.final_amount)}</span>
+                          <td className="p-1.5 print:p-1 font-mono font-black text-slate-950 print:text-black border-l border-slate-200 print:border-black">
+                            <span className={isVoid ? 'line-through text-slate-400 print:text-black' : ''}>{Math.round(inv.final_amount || 0).toLocaleString('fa-IR')}</span>
                           </td>
-                          <td className="p-2 print:p-1 text-center font-medium border-l border-slate-200 print:border-black">
+                          <td className="p-1.5 print:p-1 text-center font-medium border-l border-slate-200 print:border-black">
                             {getPaymentMethodDisplayName(inv.payment_method)}
                           </td>
-                          <td className="p-2 print:p-1 text-center">
+                          <td className="p-1.5 print:p-1 text-center">
                             {isVoid ? (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] print:text-[7.5pt] font-bold bg-rose-100 text-rose-800 print:border print:border-black print:bg-transparent print:text-black">باطل</span>
+                              <span className="px-1 py-0.5 rounded text-[10px] print:text-[7pt] font-bold bg-rose-100 text-rose-800 print:border print:border-black print:bg-transparent print:text-black">باطل</span>
                             ) : inv.status === 'PAID' || inv.payment_status === 'paid' ? (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] print:text-[7.5pt] font-bold bg-emerald-100 text-emerald-800 print:border print:border-black print:bg-transparent print:text-black">تسویه</span>
+                              <span className="px-1 py-0.5 rounded text-[10px] print:text-[7pt] font-bold bg-emerald-100 text-emerald-800 print:border print:border-black print:bg-transparent print:text-black">تسویه</span>
                             ) : (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] print:text-[7.5pt] font-bold bg-amber-100 text-amber-800 print:border print:border-black print:bg-transparent print:text-black">{inv.status}</span>
+                              <span className="px-1 py-0.5 rounded text-[10px] print:text-[7pt] font-bold bg-amber-100 text-amber-800 print:border print:border-black print:bg-transparent print:text-black">{inv.status}</span>
                             )}
                           </td>
                         </tr>
@@ -1349,20 +1363,20 @@ function safeIsoString(val?: any): string {
                   </tbody>
                   {/* Totals Summary Footer */}
                   <tfoot
-                    className="bg-slate-100 border-t-2 border-slate-400 print:border-black font-extrabold text-slate-900 print:text-black text-[11px] print:text-[8pt]"
+                    className="bg-slate-100 border-t-2 border-slate-400 print:border-black font-extrabold text-slate-900 print:text-black text-[11px] print:text-[7.5pt]"
                     style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
                   >
                     <tr>
-                      <td colSpan={5} className="p-2.5 print:p-1 text-right font-black border-l border-slate-300 print:border-black">
+                      <td colSpan={5} className="p-2 print:p-1 text-right font-black border-l border-slate-300 print:border-black">
                         جمع کل فاکتورهای معتبر ({toPersianDigits(validInvoices.length)} فاکتور):
                       </td>
-                      <td className="p-2.5 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{formatPrice(totalFilteredGameFees)}</td>
-                      <td className="p-2.5 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{formatPrice(totalFilteredOrdersFees)}</td>
-                      <td className="p-2.5 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-300 print:border-black">- {formatPrice(totalFilteredDiscounts)}</td>
-                      <td className="p-2.5 print:p-1 font-mono font-black text-sm print:text-[8.5pt] text-emerald-950 print:text-black text-left border-l border-slate-300 print:border-black">
-                        {formatPrice(totalFilteredNetRevenue)}
+                      <td className="p-2 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{Math.round(totalFilteredGameFees || 0).toLocaleString('fa-IR')}</td>
+                      <td className="p-2 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{Math.round(totalFilteredOrdersFees || 0).toLocaleString('fa-IR')}</td>
+                      <td className="p-2 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-300 print:border-black">-{Math.round(totalFilteredDiscounts || 0).toLocaleString('fa-IR')}</td>
+                      <td className="p-2 print:p-1 font-mono font-black text-xs print:text-[8pt] text-emerald-950 print:text-black text-left border-l border-slate-300 print:border-black">
+                        {Math.round(totalFilteredNetRevenue || 0).toLocaleString('fa-IR')}
                       </td>
-                      <td colSpan={2} className="p-2.5 print:p-1 text-center text-slate-500 print:text-black font-medium">
+                      <td colSpan={2} className="p-2 print:p-1 text-center text-slate-500 print:text-black font-medium">
                         تومان
                       </td>
                     </tr>
@@ -1386,10 +1400,22 @@ function safeIsoString(val?: any): string {
       )}
 
       {/* ========================================================================= */}
-      {/* 2. RECEIPT SLIPS PRINT PREVIEW MODAL */}
+      {/* 2. RECEIPT SLIPS PRINT PREVIEW MODAL (Standard 80mm / 58mm POS Paper)     */}
       {/* ========================================================================= */}
       {showReceiptPrintModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn print:p-0 print:bg-transparent print:static">
+        <div className="print-modal-root fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn print:p-0 print:bg-transparent print:static">
+          <style media="print">{`
+            @page {
+              size: 80mm auto;
+              margin: 1.5mm 2mm;
+            }
+            html, body {
+              width: 80mm !important;
+              max-width: 100% !important;
+              margin: 0 auto !important;
+              padding: 0 !important;
+            }
+          `}</style>
           <div className="printable-modal-box bg-white rounded-2xl shadow-2xl max-w-xl sm:max-w-2xl w-full max-h-[90vh] flex flex-col border border-slate-200 overflow-hidden print:max-w-none print:w-full print:border-none print:shadow-none print:m-0 print:overflow-visible">
             
             {/* Sticky Header: ALWAYS visible regardless of scroll */}
@@ -1398,13 +1424,13 @@ function safeIsoString(val?: any): string {
                 <span className="text-xl">🖨️</span>
                 <div>
                   <h2 className="font-extrabold text-sm sm:text-base text-slate-900 flex items-center gap-2">
-                    <span>پیش‌نمایش چاپ رسیدها</span>
+                    <span>پیش‌نمایش چاپ فیش حرارتی (POS)</span>
                     <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
-                      {toPersianDigits(selectedInvoicesList.length)} رسید انتخاب‌شده
+                      {toPersianDigits(selectedInvoicesList.length)} فیش آماده چاپ
                     </span>
                   </h2>
                   <p className="text-[11px] text-slate-500 mt-0.5 hidden sm:block">
-                    طراحی استاندارد فاکتور و رسید مشتری جهت چاپ مستقیم یا ذخیره فایل
+                    قالب استاندارد کاغذ رول حرارتی (۸۰ میلی‌متری / ۵۸ میلی‌متری) ویژه چاپگرهای فیش‌زن و POS
                   </p>
                 </div>
               </div>
@@ -1416,7 +1442,7 @@ function safeIsoString(val?: any): string {
                   className="py-2 px-3 sm:px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all"
                 >
                   <span>🖨️</span>
-                  <span>چاپ رسیدها</span>
+                  <span>چاپ در فیش‌پرینتر (POS)</span>
                 </button>
                 <button
                   type="button"
@@ -1429,12 +1455,14 @@ function safeIsoString(val?: any): string {
               </div>
             </div>
 
-            {/* Scrollable Receipts Container (Compact on-screen preview, full-page print) */}
+            {/* Scrollable Receipts Container (Standard 80mm POS Slip Preview & Print) */}
             <div id="receipts-print-container" className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-4 bg-slate-100/70 print:bg-white print:p-0 print:space-y-0 print:overflow-visible" dir="rtl">
-              {selectedInvoicesList.map((inv, idx) => (
+              {selectedInvoicesList.map((inv, idx) => {
+                const isVoidSlip = inv.is_voided || inv.status === 'VOID' || inv.status === 'CANCELLED';
+                return (
                 <div
                   key={inv.id}
-                  className={`print-receipt-item max-w-md mx-auto p-4 sm:p-5 bg-white border border-slate-300 rounded-xl shadow-xs text-xs font-vazir relative print:max-w-none print:shadow-none print:border-black print:rounded-none print:p-4 print:m-0 ${
+                  className={`print-receipt-item max-w-[310px] mx-auto p-3.5 bg-white border border-slate-300 rounded-xl shadow-xs text-[11px] font-vazir relative print:shadow-none print:border-black print:rounded-none ${
                     idx < selectedInvoicesList.length - 1 ? 'break-after-page print:break-after-page mb-4 print:mb-0' : ''
                   }`}
                   style={{
@@ -1444,59 +1472,80 @@ function safeIsoString(val?: any): string {
                     breakInside: 'avoid'
                   }}
                 >
-                  {/* Header */}
-                  <div className="text-center border-b-2 border-slate-800 print:border-black pb-2.5 mb-2.5">
-                    <h3 className="text-base sm:text-lg font-black text-slate-900 print:text-black">{settings?.cafe_name || 'کافه بردگیم'}</h3>
-                    <p className="text-[10px] text-slate-500 print:text-black">رسید الکترونیک مشتری / فاکتور تسویه حساب</p>
-                    <div className="grid grid-cols-3 gap-1 mt-2 text-[10px] text-slate-700 print:text-black font-mono pt-1.5 border-t border-dashed border-slate-300 print:border-black">
-                      <span className="text-right">فاکتور: <strong>{inv.invoice_number}</strong></span>
-                      <span className="text-center">میز: <strong>{getTableDisplayName(inv.table)}</strong></span>
-                      <span className="text-left font-sans">{toJalaliDisplay(inv.created_at, true)}</span>
+                  {/* POS Slip Header */}
+                  <div className="text-center border-b-2 border-slate-900 print:border-black pb-2 mb-2">
+                    {selectedInvoicesList.length > 1 && (
+                      <div className="text-[9px] font-mono font-bold text-slate-500 print:text-black mb-0.5">
+                        فیش {toPersianDigits(idx + 1)} از {toPersianDigits(selectedInvoicesList.length)}
+                      </div>
+                    )}
+                    <h3 className="text-sm sm:text-base font-black text-slate-900 print:text-black">{settings?.cafe_name || 'کافه بردگیم'}</h3>
+                    <p className="text-[10px] font-bold text-slate-600 print:text-black">فیش تسویه حساب مشتری</p>
+                    <div className="mt-1.5 pt-1.5 border-t border-dashed border-slate-400 print:border-black text-[10px] text-slate-800 print:text-black space-y-0.5 text-right">
+                      <div className="flex justify-between items-center">
+                        <span>فاکتور: <strong className="font-mono">{inv.invoice_number}</strong></span>
+                        <span>میز: <strong>{getTableDisplayName(inv.table)}</strong></span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span>تاریخ: <strong className="font-mono">{toJalaliDisplay(inv.created_at, true)}</strong></span>
+                        <span>پرداخت: <strong>{getPaymentMethodDisplayName(inv.payment_method)}</strong></span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span>مشتری: <strong>{inv.customer ? inv.customer.name : 'مهمان'}</strong></span>
+                        {inv.customer?.phone && (
+                          <span className="font-mono">{toPersianDigits(inv.customer.phone)}</span>
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Customer Meta */}
-                  <div className="bg-slate-50 print:bg-transparent p-2 rounded-lg border border-slate-200 print:border-black mb-2.5 flex justify-between items-center text-[10px] print:text-black">
-                    <div>
-                      <span className="text-slate-500 print:text-black">طرف حساب: </span>
-                      <strong className="text-slate-900 print:text-black">{inv.customer ? inv.customer.name : 'مشتری مهمان'}</strong>
-                      {inv.customer?.phone && (
-                        <span className="font-mono text-slate-500 mr-1.5">({toPersianDigits(inv.customer.phone)})</span>
-                      )}
+                  {/* Voided Status Banner if Voided */}
+                  {isVoidSlip && (
+                    <div className="mb-2 p-1.5 rounded border-2 border-rose-700 print:border-black bg-rose-50 print:bg-transparent text-rose-900 print:text-black text-[10px] font-bold text-center">
+                      <div>🚫 فاکتور باطل شده (فاقد اعتبار)</div>
+                      {inv.void_reason && <div className="font-normal mt-0.5">علت: {inv.void_reason}</div>}
                     </div>
-                    <div>
-                      <span className="text-slate-500 print:text-black">پرداخت: </span>
-                      <strong>{getPaymentMethodDisplayName(inv.payment_method)}</strong>
-                    </div>
-                  </div>
+                  )}
 
-                  {/* Table of items */}
-                  <table className="w-full text-right text-[11px] mb-2.5 border-collapse">
+                  {/* Compact 4-Column POS Items Table (Fits 80mm / 58mm Roll) */}
+                  <table className="pos-receipt-table w-full text-right text-[10px] mb-2 border-collapse border border-slate-400 print:border-black" style={{ tableLayout: 'fixed', width: '100%' }}>
+                    <colgroup>
+                      <col style={{ width: '44%' }} />
+                      <col style={{ width: '16%' }} />
+                      <col style={{ width: '18%' }} />
+                      <col style={{ width: '22%' }} />
+                    </colgroup>
                     <thead>
-                      <tr className="border-b border-slate-300 print:border-black text-slate-700 print:text-black font-bold">
-                        <th className="py-1">شرح کالا / خدمات</th>
-                        <th className="py-1 text-center w-24">تعداد / مدت</th>
-                        <th className="py-1 text-left w-24">مبلغ (تومان)</th>
+                      <tr className="bg-slate-100 border-b border-slate-400 print:border-black text-slate-900 print:text-black font-extrabold">
+                        <th className="p-1 border-l border-slate-300 print:border-black">شرح کالا/خدمات</th>
+                        <th className="p-1 border-l border-slate-300 print:border-black text-center">تعداد</th>
+                        <th className="p-1 border-l border-slate-300 print:border-black text-left">فی</th>
+                        <th className="p-1 text-left">جمع (تومان)</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 print:divide-black">
+                    <tbody className="divide-y divide-slate-200 print:divide-black">
                       {inv.items && inv.items.length > 0 ? (
-                        inv.items.map((it) => (
-                          <tr key={it.id}>
-                            <td className="py-1">{it.title}</td>
-                            <td className="py-1 text-center font-mono">
-                              {it.item_type === 'game_service' && it.billable_minutes
-                                ? `${toPersianDigits(it.billable_minutes)} دقیقه`
-                                : toPersianDigits(it.quantity)}
-                            </td>
-                            <td className="py-1 text-left font-mono font-medium">{formatPrice(it.total_price)}</td>
-                          </tr>
-                        ))
+                        inv.items.map((it, itemIdx) => {
+                          const unitP = it.unit_price || (it.quantity ? Math.round((it.total_price || 0) / it.quantity) : it.total_price);
+                          return (
+                            <tr key={it.id || itemIdx}>
+                              <td className="p-1 border-l border-slate-300 print:border-black break-words">{it.title}</td>
+                              <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">
+                                {it.item_type === 'game_service' && it.billable_minutes
+                                  ? `${toPersianDigits(it.billable_minutes)}د`
+                                  : toPersianDigits(it.quantity)}
+                              </td>
+                              <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(unitP || 0).toLocaleString('fa-IR')}</td>
+                              <td className="p-1 text-left font-mono font-bold">{Math.round(it.total_price || 0).toLocaleString('fa-IR')}</td>
+                            </tr>
+                          );
+                        })
                       ) : (
                         <tr>
-                          <td className="py-1">خدمات استفاده از بردگیم</td>
-                          <td className="py-1 text-center font-mono">—</td>
-                          <td className="py-1 text-left font-mono font-medium">{formatPrice(inv.game_service_fee)}</td>
+                          <td className="p-1 border-l border-slate-300 print:border-black">خدمات بازی بردگیم</td>
+                          <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">۱</td>
+                          <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(inv.game_service_fee || 0).toLocaleString('fa-IR')}</td>
+                          <td className="p-1 text-left font-mono font-bold">{Math.round(inv.game_service_fee || 0).toLocaleString('fa-IR')}</td>
                         </tr>
                       )}
                     </tbody>
@@ -1533,13 +1582,21 @@ function safeIsoString(val?: any): string {
                       <span>مبلغ قابل پرداخت نهایی:</span>
                       <span className="font-mono text-sm sm:text-base font-black">{formatPrice(inv.final_amount)}</span>
                     </div>
+                    {(inv.points_earned || 0) > 0 && (
+                      <div className="flex justify-between items-center text-[10px] text-amber-800 print:text-black font-bold pt-0.5">
+                        <span>امتیاز وفاداری کسب‌شده:</span>
+                        <span className="font-mono">⭐ {toPersianDigits(inv.points_earned)} امتیاز</span>
+                      </div>
+                    )}
                   </div>
+
 
                   <div className="text-center text-[10px] text-slate-400 print:text-black mt-3 border-t border-dashed border-slate-200 print:border-black pt-1.5">
                     از همراهی و انتخاب شما سپاسگزاریم • {settings?.cafe_name || 'کافه بردگیم'}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Sticky Bottom Actions Bar */}
@@ -1571,8 +1628,9 @@ function safeIsoString(val?: any): string {
 
       {/* Single Detail Modal */}
       {viewInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-100 max-h-[90vh] overflow-y-auto text-xs space-y-4">
+        <div className="print-modal-root fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn print:p-0 print:bg-transparent print:static">
+          <style media="print">{`@page { size: 80mm auto; margin: 1.5mm 2mm; } html, body { width: 80mm !important; max-width: 100% !important; margin: 0 auto !important; padding: 0 !important; }`}</style>
+          <div className="printable-modal-box printable-receipt-card bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-100 max-h-[90vh] overflow-y-auto text-xs space-y-4 print:max-w-none print:w-full print:border-black print:shadow-none">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <span className="text-2xl">🧾</span>
@@ -1658,12 +1716,12 @@ function safeIsoString(val?: any): string {
             </div>
 
             {viewInvoice.notes && (
-              <div className="p-2.5 bg-slate-50 rounded-xl text-slate-600 text-[11px]">
+              <div className="p-2.5 bg-slate-50 rounded-xl text-slate-600 text-[11px] print:hidden">
                 <strong>یادداشت:</strong> {viewInvoice.notes}
               </div>
             )}
 
-            <div className="pt-2 flex justify-between items-center border-t border-slate-100">
+            <div className="pt-2 flex justify-between items-center border-t border-slate-100 print:hidden">
               <button
                 type="button"
                 onClick={() => {

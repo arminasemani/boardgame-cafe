@@ -250,7 +250,7 @@ export default function StockReceiptsPage() {
                   <th className="py-3 px-4">مبلغ کل خرید</th>
                   <th className="py-3 px-4">ثبت‌کننده</th>
                   <th className="py-3 px-4">تاریخ خرید</th>
-                  <th className="py-3 px-4 text-center">عملیات</th>
+                  <th className="py-3 px-4 text-center print:hidden">عملیات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-medium">
@@ -275,8 +275,7 @@ export default function StockReceiptsPage() {
                     <td className="py-3.5 px-4 text-slate-400 text-[11px] whitespace-nowrap">
                       {formatDate(r.purchase_date)}
                     </td>
-                    <td className="py-3.5 px-4 text-center">
-                    <td className="py-3.5 px-4 text-center">
+                    <td className="py-3.5 px-4 text-center print:hidden">
                       <div className="flex items-center justify-center gap-1.5">
                         <button
                           onClick={() => viewReceipt(r.id)}
@@ -294,7 +293,6 @@ export default function StockReceiptsPage() {
                         </button>
                       </div>
                     </td>
-                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -308,65 +306,69 @@ export default function StockReceiptsPage() {
         )}
       </div>
 
-      {/* Modal: View Receipt Detail */}
+      {/* Modal: View Receipt Detail (Printable Warehouse Voucher) */}
       {selectedReceipt && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+        <div className="print-modal-root fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 print:p-0 print:bg-transparent print:static">
+          <div className="printable-modal-box printable-receipt-card bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto print:max-w-none print:w-full print:border-black print:rounded-none print:shadow-none">
+            <div className="flex items-center justify-between border-b-2 border-slate-800 dark:border-slate-200 print:border-black pb-3">
               <div>
-                <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">
-                  جزئیات فاکتور خرید {selectedReceipt.receipt_number}
+                <div className="text-[11px] font-bold text-slate-500 print:text-black">سند رسمی ورود کالا به انبار کافه بردگیم</div>
+                <h3 className="font-black text-base text-slate-900 dark:text-slate-100 print:text-black mt-0.5">
+                  رسید خرید انبار شماره {selectedReceipt.receipt_number}
                 </h3>
-                <div className="text-xs text-slate-400 mt-0.5">
-                  تأمین‌کننده: {selectedReceipt.supplier || '—'} | تاریخ: {formatDate(selectedReceipt.purchase_date)}
+                <div className="text-xs text-slate-600 dark:text-slate-400 print:text-black mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                  <span>تأمین‌کننده: <strong>{selectedReceipt.supplier || '—'}</strong></span>
+                  <span>شماره فاکتور مرجع: <strong className="font-mono">{selectedReceipt.invoice_number || '—'}</strong></span>
+                  <span>تاریخ خرید: <strong>{formatDate(selectedReceipt.purchase_date)}</strong></span>
+                  <span>ثبت‌کننده: <strong>{selectedReceipt.created_by_name || 'مدیرکل'}</strong></span>
                 </div>
               </div>
               <button
                 onClick={() => setSelectedReceipt(null)}
-                className="text-slate-400 hover:text-slate-600 text-lg font-bold"
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold print:hidden"
               >
                 ✕
               </button>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-right text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-bold">
+            <div className="overflow-x-auto print:overflow-visible">
+              <table className="print-table w-full text-right text-xs border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
+                <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-700 font-bold">
                   <tr>
-                    <th className="py-2.5 px-3">ردیف</th>
-                    <th className="py-2.5 px-3">کالا</th>
-                    <th className="py-2.5 px-3">مقدار خریداری‌شده</th>
-                    <th className="py-2.5 px-3">مقدار نرمال (پایه)</th>
-                    <th className="py-2.5 px-3">مبلغ خرید (تومان)</th>
-                    <th className="py-2.5 px-3">بهای مؤثر واحد</th>
+                    <th className="py-2.5 px-3 text-center w-10">ردیف</th>
+                    <th className="py-2.5 px-3">نام کالا</th>
+                    <th className="py-2.5 px-3 text-center">مقدار خریداری‌شده</th>
+                    <th className="py-2.5 px-3 text-center">مقدار نرمال (پایه)</th>
+                    <th className="py-2.5 px-3 text-left">بهای مؤثر واحد</th>
+                    <th className="py-2.5 px-3 text-left">مبلغ کل خرید (تومان)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
                   {selectedReceipt.lines?.map((l: any, i: number) => (
                     <tr key={l.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-2.5 px-3 text-slate-400">{toPersianDigits(i + 1)}</td>
-                      <td className="py-2.5 px-3 font-bold text-slate-800 dark:text-slate-200">{l.item_name}</td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3 text-center font-mono text-slate-500">{toPersianDigits(i + 1)}</td>
+                      <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-slate-200">{l.item_name}</td>
+                      <td className="py-2.5 px-3 text-center font-mono">
                         {toPersianDigits(l.quantity)} {l.purchase_unit}
                       </td>
-                      <td className="py-2.5 px-3 text-amber-700 dark:text-amber-400 font-bold">
+                      <td className="py-2.5 px-3 text-center font-mono text-amber-800 dark:text-amber-400 font-bold">
                         {toPersianDigits(l.base_quantity)}
                       </td>
-                      <td className="py-2.5 px-3 font-bold text-emerald-700 dark:text-emerald-400">
-                        {formatPrice(l.total_cost)}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">
+                      <td className="py-2.5 px-3 text-left font-mono text-slate-700 dark:text-slate-300">
                         {formatPrice(l.effective_unit_cost)}
+                      </td>
+                      <td className="py-2.5 px-3 text-left font-mono font-bold text-emerald-800 dark:text-emerald-400">
+                        {formatPrice(l.total_cost)}
                       </td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
-                  <tr className="border-t border-slate-200 dark:border-slate-700 font-black text-slate-900 dark:text-slate-100">
-                    <td colSpan={4} className="py-3 px-3 text-left">
-                      جمع کل فاکتور:
+                  <tr className="border-t-2 border-slate-400 dark:border-slate-700 print:border-black font-black text-slate-900 dark:text-slate-100">
+                    <td colSpan={4} className="py-3 px-3 text-right">
+                      جمع کل فاکتور خرید ({toPersianDigits(selectedReceipt.lines?.length || 0)} قلم):
                     </td>
-                    <td colSpan={2} className="py-3 px-3 text-emerald-700 dark:text-emerald-400 text-sm">
+                    <td colSpan={2} className="py-3 px-3 text-left font-mono text-emerald-800 dark:text-emerald-400 text-sm">
                       {formatPrice(selectedReceipt.total_cost)} تومان
                     </td>
                   </tr>
@@ -374,7 +376,18 @@ export default function StockReceiptsPage() {
               </table>
             </div>
 
-            <div className="flex justify-between items-center pt-2 border-t border-slate-100 dark:border-slate-800">
+            {selectedReceipt.notes && (
+              <div className="p-3 bg-slate-50 dark:bg-slate-800/60 print:bg-transparent border border-slate-200 dark:border-slate-700 print:border-black rounded-xl text-xs text-slate-700 dark:text-slate-300 print:text-black">
+                <strong>توضیحات فاکتور خرید:</strong> {selectedReceipt.notes}
+              </div>
+            )}
+
+            <div className="hidden print:flex items-center justify-between border-t border-black pt-6 mt-8 text-xs text-black">
+              <div>تحویل‌گیرنده / انباردار: .......................................</div>
+              <div>تأیید مدیریت مالی: .......................................</div>
+            </div>
+
+            <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 print:hidden">
               <button
                 type="button"
                 onClick={() => handleDeleteReceipt(selectedReceipt.id, selectedReceipt.receipt_number)}
@@ -383,12 +396,21 @@ export default function StockReceiptsPage() {
               >
                 <span>🗑️</span> حذف فاکتور و کسر اقلام از انبار
               </button>
-              <button
-                onClick={() => setSelectedReceipt(null)}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-xs"
-              >
-                بستن
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="py-2 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs"
+                >
+                  <span>🖨️</span> چاپ رسید خرید (A4)
+                </button>
+                <button
+                  onClick={() => setSelectedReceipt(null)}
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-xs"
+                >
+                  بستن
+                </button>
+              </div>
             </div>
           </div>
         </div>
