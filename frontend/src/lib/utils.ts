@@ -185,16 +185,18 @@ export function jalaliToGregorian(jy: number, jm: number, jd: number): [number, 
     (jm < 7 ? (jm - 1) * 31 : (jm - 7) * 30 + 186);
   gy += 400 * Math.floor(days / 146097);
   days %= 146097;
-  if (days >= 36525) {
+  if (days > 36524) {
     days--;
     gy += 100 * Math.floor(days / 36524);
     days %= 36524;
-    if (days >= 366) days++;
+    if (days >= 365) days++;
   }
   gy += 4 * Math.floor(days / 1461);
   days %= 1461;
-  gy += Math.floor((days - 1) / 365);
-  if (days > 365) days = (days - 1) % 365;
+  if (days > 365) {
+    gy += Math.floor((days - 1) / 365);
+    days = (days - 1) % 365;
+  }
   let gd = days + 1;
   const sal_a = [
     0,
@@ -237,8 +239,10 @@ export function gregorianToJalali(gy: number, gm: number, gd: number): [number, 
   days %= 12053;
   jy += 4 * Math.floor(days / 1461);
   days %= 1461;
-  jy += Math.floor((days - 1) / 365);
-  if (days > 365) days = (days - 1) % 365;
+  if (days > 365) {
+    jy += Math.floor((days - 1) / 365);
+    days = (days - 1) % 365;
+  }
   const jm = days < 186 ? 1 + Math.floor(days / 31) : 7 + Math.floor((days - 186) / 30);
   const jd = 1 + (days < 186 ? days % 31 : (days - 186) % 30);
   return [jy, jm, jd];
