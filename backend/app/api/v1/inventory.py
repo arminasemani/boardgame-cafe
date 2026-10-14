@@ -254,9 +254,25 @@ def create_inventory_item(
     db.flush()
 
     if init_qty > Decimal("0"):
+        init_batch = InventoryBatch(
+            batch_number=f"BATCH-INIT-{now.strftime('%Y%m%d%H%M%S')}-{item.id}",
+            item_id=item.id,
+            original_quantity=init_qty,
+            remaining_quantity=init_qty,
+            purchase_cost_per_unit=init_cost,
+            total_purchase_cost=total_val,
+            receipt_date=now,
+            notes="موجودی اولیه هنگام ایجاد کالا",
+            is_active=True,
+            created_at=now
+        )
+        db.add(init_batch)
+        db.flush()
+
         tx = InventoryTransaction(
             transaction_number=f"TX-INIT-{now.strftime('%Y%m%d%H%M%S')}-{item.id}",
             item_id=item.id,
+            batch_id=init_batch.id,
             transaction_type="RECEIPT",
             quantity_change=init_qty,
             quantity_before=Decimal("0.000"),
@@ -720,6 +736,8 @@ def get_recipe_by_product(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin)
 ):
+    if product_id is None:
+        product_id = payload.product_id
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="کالای منوی کافه یافت نشد")
@@ -731,13 +749,16 @@ def get_recipe_by_product(
     return recipe_to_out(recipe, db)
 
 
+@router.post("/recipes", response_model=RecipeOut, status_code=status.HTTP_201_CREATED)
 @router.post("/recipes/{product_id}", response_model=RecipeOut, status_code=status.HTTP_201_CREATED)
 def create_or_update_recipe(
-    product_id: int,
     payload: RecipeCreate,
+    product_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin)
 ):
+    if product_id is None:
+        product_id = payload.product_id
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="کالای منوی کافه یافت نشد")
@@ -777,7 +798,7 @@ def create_or_update_recipe(
         if not item:
             raise HTTPException(status_code=404, detail=f"کالای انبار با شناسه {ing_in.item_id} یافت نشد")
 
-        ing_unit = canonical_unit(ing_in.unit)
+        ing_unit = canonical_unit(ing_in.unit or item.unit)
         base_unit = canonical_unit(item.unit)
         # Normalize quantity to base unit
         base_qty = normalize_to_base_unit(ing_in.quantity, ing_unit, base_unit)

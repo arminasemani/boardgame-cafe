@@ -125,6 +125,10 @@ def delete_checkout(
         if co:
             db.delete(co)
 
+    if not inv.is_voided:
+        from app.api.v1.invoices import _reverse_invoice_loyalty_points
+        _reverse_invoice_loyalty_points(db, inv, reason_text=f"حذف فاکتور {inv.invoice_number}", now=now)
+
     from app.services.inventory_service import reverse_inventory_for_invoice
     reverse_inventory_for_invoice(db, inv, reason="حذف فاکتور تسویه", user_id=manager.id)
 

@@ -120,19 +120,13 @@ def send_to_network_printer(ip_address: str, port: int, text_content: str, timeo
         return False, "آدرس IP پرینتر وارد نشده است"
 
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(timeout)
-        sock.connect((ip_address.strip(), port))
-        
-        # ESC/POS Initialize: ESC @
-        init_cmd = b"\x1b@"
-        # Encode UTF-8
-        data = init_cmd + text_content.encode("utf-8", errors="replace")
-        # ESC/POS Paper cut command: GS V 66 0
-        cut_cmd = b"\x1d\x56\x42\x00"
-        
-        sock.sendall(data + cut_cmd)
-        sock.close()
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect((ip_address.strip(), port))
+            init_cmd = b"\x1b@"
+            data = init_cmd + text_content.encode("utf-8", errors="replace")
+            cut_cmd = b"\x1d\x56\x42\x00"
+            sock.sendall(data + cut_cmd)
         return True, None
     except socket.timeout:
         return False, f"تایم‌اوت اتصال به پرینتر در {ip_address}:{port} (عدم پاسخگویی در {timeout} ثانیه)"

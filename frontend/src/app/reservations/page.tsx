@@ -85,7 +85,7 @@ export default function ReservationsPage() {
       return;
     }
 
-    if (resStartTime >= resEndTime) {
+    if (resEndTime !== '00:00' && resStartTime >= resEndTime) {
       showToast('ساعت پایان باید بعد از ساعت شروع باشد', 'error');
       return;
     }
@@ -93,7 +93,13 @@ export default function ReservationsPage() {
     setSubmitting(true);
     try {
       const startIso = `${resDate}T${resStartTime}:00`;
-      const endIso = `${resDate}T${resEndTime}:00`;
+      let endDateStr = resDate;
+      if (resEndTime === '00:00') {
+        const dObj = new Date(`${resDate}T12:00:00Z`);
+        dObj.setUTCDate(dObj.getUTCDate() + 1);
+        endDateStr = dObj.toISOString().slice(0, 10);
+      }
+      const endIso = `${endDateStr}T${resEndTime}:00`;
 
       await api.reservations.create({
         customer_name: custName,
@@ -215,7 +221,7 @@ export default function ReservationsPage() {
                         <div className="text-[11px] text-slate-400 font-mono">{toPersianDigits(r.customer_phone)}</div>
                       </td>
                       <td className="py-3.5 px-4 font-bold text-slate-800">
-                        میز {toPersianDigits(r.table?.table_number || r.table_id)}
+                        {r.table?.name ? `${r.table.name} (میز ${toPersianDigits(r.table.table_number)})` : `میز ${toPersianDigits(r.table?.table_number || r.table_id)}`}
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-slate-800">{toJalaliDisplay(r.reservation_date, false) || r.reservation_date}</div>
@@ -311,7 +317,7 @@ export default function ReservationsPage() {
                   >
                     {tables.map((t) => (
                       <option key={t.id} value={t.id}>
-                        میز شماره {toPersianDigits(t.table_number)} (ظرفیت {toPersianDigits(t.capacity)} نفر)
+                        {t.name ? `${t.name} (میز ${toPersianDigits(t.table_number)})` : `میز شماره ${toPersianDigits(t.table_number)}`} (ظرفیت {toPersianDigits(t.capacity)} نفر)
                       </option>
                     ))}
                   </select>

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
-from app.api.deps import get_db, require_manager_or_admin
+from app.api.deps import get_db, require_admin
 from app.core.security import decode_access_token
 from fastapi import Request
 from app.models.user import User
@@ -37,6 +37,31 @@ from app.services.audit_service import log_action
 
 router = APIRouter()
 
+SAFE_BACKUP_DIR = os.path.realpath(os.path.join(os.getcwd(), "backups"))
+
+
+def _resolve_safe_backup_path(raw_path: str) -> str:
+    cleaned = raw_path.strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="مسیر فایل پشتیبان نامعتبر است")
+    if ".." in cleaned.replace("\\", "/").split("/"):
+        raise HTTPException(status_code=400, detail="مسیر فایل غیرمجاز است (Path Traversal مجاز نیست)")
+    os.makedirs(SAFE_BACKUP_DIR, exist_ok=True)
+    # If relative filename provided, place inside SAFE_BACKUP_DIR; if absolute, must reside inside SAFE_BACKUP_DIR
+    if os.path.isabs(cleaned):
+        candidate = os.path.realpath(cleaned)
+    else:
+        candidate = os.path.realpath(os.path.join(SAFE_BACKUP_DIR, cleaned))
+    if not (candidate == SAFE_BACKUP_DIR or candidate.startswith(SAFE_BACKUP_DIR + os.sep)):
+        raise HTTPException(
+            status_code=400,
+            detail="مسیر فایل پشتیبان باید صرفاً در پوشه مجاز backups سیستم قرار داشته باشد"
+        )
+    if not candidate.lower().endswith(".json"):
+        raise HTTPException(status_code=400, detail="فایل پشتیبان باید دارای پسوند .json باشد")
+    return candidate
+
+
 MODELS_IN_ORDER = [
     ("users", User),
     ("employees", Employee),
@@ -63,7 +88,6 @@ MODELS_IN_ORDER = [
     ("recipes", Recipe),
     ("recipe_ingredients", RecipeIngredient),
     ("shopping_list_entries", ShoppingListEntry),
-    ("inventory_discrepancies", InventoryDiscrepancy),
     ("game_service_items", GameServiceItem),
     ("session_game_services", SessionGameService),
     ("orders", Order),
@@ -71,13 +95,14 @@ MODELS_IN_ORDER = [
     ("invoices", Invoice),
     ("invoice_items", InvoiceItem),
     ("invoice_inventory_processings", InvoiceInventoryProcessing),
+    ("inventory_transactions", InventoryTransaction),
     ("inventory_batch_allocations", InventoryBatchAllocation),
+    ("inventory_discrepancies", InventoryDiscrepancy),
     ("payments", Payment),
     ("payment_methods", PaymentMethod),
     ("kitchen_printers", KitchenPrinter),
     ("kitchen_tickets", KitchenTicket),
     ("kitchen_ticket_dispatches", KitchenTicketDispatch),
-    ("inventory_transactions", InventoryTransaction),
     ("settings", AppSetting),
     ("audit_logs", AuditLog),
 ]
@@ -88,7 +113,6 @@ def serialize_val(val: Any) -> Any:
     elif isinstance(val, datetime):
         if getattr(val, "tzinfo", None) is not None:
             val = val.astimezone(timezone.utc).replace(tzinfo=None)
-        # Append Z so downstream consumers explicitly treat it as standard UTC
         iso = val.isoformat()
         return iso if (iso.endswith("Z") or "+" in iso) else iso + "Z" 
     elif isinstance(val, date):
@@ -101,7 +125,7 @@ def row_to_dict(row: Any) -> Dict[str, Any]:
 def deserialize_val(col: Any, val: Any) -> Any:
     if val is None:
         return None
-    col_type = str(col.type).lower()
+    col_type = str(getattr(col, "type", getattr(col, "col_type", ""))).lower()
     if "numeric" in col_type or "decimal" in col_type:
         try:
             return Decimal(str(val))
@@ -165,13 +189,6 @@ def dump_all_data(db: Session) -> Dict[str, Any]:
     }
 
 def extract_data_section(bundle: Any) -> Dict[str, Any]:
-    """
-    Robustly extracts the data dictionary across multiple wrapper structures:
-    - Direct: {"data": {...}}
-    - Export response: {"backup_bundle": {"data": {...}}}
-    - Top-level tables: {"users": [...], "boardgames": [...]}
-    - Wrapped: {"backup_data": {"data": {...}}} or {"tables": {...}}
-    """
     if not isinstance(bundle, dict):
         raise ValueError("محتوای فایل پشتیبان باید یک آبجکت JSON معتبر باشد")
 
@@ -195,18 +212,18 @@ def extract_data_section(bundle: Any) -> Dict[str, Any]:
     if "detail" in bundle:
         detail_msg = bundle["detail"]
         if "Not authenticated" in str(detail_msg) or "احراز هویت" in str(detail_msg):
-            raise ValueError("این فایل حاوی پیام خطای عدم احراز هویت سرور است (Not authenticated) و فایل پشتیبان واقعی نیست. لطفاً مجدداً با ورود به حساب کاربری، فایل پشتیبان را به درستی دانلود فرمایید.")
+            raise ValueError("این فایل حاوی پیام خطای عدم احراز هویت سرور است (Not authenticated) و فایل پشتیبان واقعی نیست.")
         raise ValueError(f"این فایل حاوی پیام خطای سیستم است: {detail_msg}")
 
-    raise ValueError(f"ساختار فایل پشتیبان نامعتبر است (کلیدهای معتبر داده یا جداول دیتابیس یافت نشد. کلیدهای موجود: {list(bundle.keys())})")
+    raise ValueError(f"ساختار فایل پشتیبان نامعتبر است (کلیدهای موجود: {list(bundle.keys())})")
 
 def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -> Dict[str, int]:
     data_section = extract_data_section(raw_bundle)
+    if wipe_existing and not data_section.get("users"):
+        raise ValueError("فایل پشتیبان فاقد اطلاعات کاربران (users) است؛ برای جلوگیری از قفل شدن سیستم، بازیابی متوقف شد.")
 
-    # Clear identity map to avoid conflicts with previously loaded instances
     db.expunge_all()
 
-    # Disable foreign key constraint enforcement in PostgreSQL during bulk restore if possible
     try:
         db.execute(text("SET session_replication_role = 'replica';"))
         db.commit()
@@ -214,31 +231,30 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
         db.rollback()
 
     try:
+        # IMPORTANT: Do NOT commit TRUNCATE/DELETE separately before inserting backup rows!
+        # Keeping wipe + insert in a single atomic transaction ensures that if any insert fails,
+        # db.rollback() restores the previous database state intact instead of leaving tables empty.
         if wipe_existing:
-            all_table_names = [tbl for tbl, _ in reversed(MODELS_IN_ORDER)]
-            try:
-                db.execute(text(f"TRUNCATE TABLE {', '.join(all_table_names)} RESTART IDENTITY CASCADE;"))
-                db.commit()
-            except Exception:
-                db.rollback()
-                for tbl, model in reversed(MODELS_IN_ORDER):
-                    try:
-                        db.query(model).delete()
-                        db.commit()
-                    except Exception:
-                        db.rollback()
+            for tbl, model in reversed(MODELS_IN_ORDER):
+                db.query(model).delete()
+            db.flush()
 
         restored_counts = {}
         table_session_links = {}
+        tx_orig_links = {}
 
         for tbl_name, model_cls in MODELS_IN_ORDER:
             records = data_section.get(tbl_name, [])
             for rec in records:
-                # Handle circular foreign key: cafe_tables.current_session_id -> game_sessions.id
                 if tbl_name == "cafe_tables" and "current_session_id" in rec and rec["current_session_id"]:
                     table_session_links[rec["id"]] = rec["current_session_id"]
                     rec_copy = dict(rec)
                     rec_copy["current_session_id"] = None
+                    row = dict_to_row(model_cls, rec_copy)
+                elif tbl_name == "inventory_transactions" and "original_transaction_id" in rec and rec["original_transaction_id"]:
+                    tx_orig_links[rec["id"]] = rec["original_transaction_id"]
+                    rec_copy = dict(rec)
+                    rec_copy["original_transaction_id"] = None
                     row = dict_to_row(model_cls, rec_copy)
                 else:
                     row = dict_to_row(model_cls, rec)
@@ -247,7 +263,6 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
             db.flush()
             restored_counts[tbl_name] = len(records)
 
-        # Restore circular foreign key links for cafe_tables
         if table_session_links:
             for t_id, s_id in table_session_links.items():
                 t_row = db.query(CafeTable).filter(CafeTable.id == t_id).first()
@@ -255,9 +270,15 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
                     t_row.current_session_id = s_id
             db.flush()
 
+        if tx_orig_links:
+            for tx_id, orig_id in tx_orig_links.items():
+                tx_row = db.query(InventoryTransaction).filter(InventoryTransaction.id == tx_id).first()
+                if tx_row:
+                    tx_row.original_transaction_id = orig_id
+            db.flush()
+
         db.commit()
 
-        # Synchronize PostgreSQL auto-increment sequences safely using PL/pgSQL
         for tbl_name, _ in MODELS_IN_ORDER:
             try:
                 seq_query = text(f"""
@@ -284,13 +305,15 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
 
         return restored_counts
 
+    except Exception:
+        db.rollback()
+        raise
     finally:
-        # Re-enable constraint enforcement in PostgreSQL
         try:
             db.execute(text("SET session_replication_role = 'origin';"))
             db.commit()
         except Exception:
-            pass
+            db.rollback()
 
 
 class ExportRequest(BaseModel):
@@ -302,12 +325,27 @@ class ImportRequest(BaseModel):
     wipe_existing: bool = True
 
 
+@router.get("/status")
+def get_backup_status(
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin)
+):
+    counts = {}
+    for tbl_name, model_cls in MODELS_IN_ORDER:
+        counts[tbl_name] = db.query(model_cls).count()
+    return {
+        "status": "ready",
+        "backup_dir": SAFE_BACKUP_DIR,
+        "counts": counts
+    }
+
+
 @router.post("/export")
 def export_backup(
     payload: Optional[ExportRequest] = None,
     file_path: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    admin: User = Depends(require_manager_or_admin)
+    admin: User = Depends(require_admin)
 ):
     target_path = (payload.file_path if payload and payload.file_path else None) or file_path
 
@@ -316,7 +354,7 @@ def export_backup(
     file_saved = False
     resolved_path = None
     if target_path and target_path.strip():
-        resolved_path = os.path.abspath(target_path.strip())
+        resolved_path = _resolve_safe_backup_path(target_path)
         parent_dir = os.path.dirname(resolved_path)
         if parent_dir and not os.path.exists(parent_dir):
             os.makedirs(parent_dir, exist_ok=True)
@@ -351,7 +389,6 @@ def download_backup_file(
     token: Optional[str] = Query(None),
     db: Session = Depends(get_db)
 ):
-    # Support both Authorization header and query token for browser downloads
     auth_header = request.headers.get("Authorization") or request.headers.get("authorization")
     raw_token = token
     if not raw_token and auth_header:
@@ -375,10 +412,10 @@ def download_backup_file(
         )
 
     user = db.query(User).filter(User.username == payload.get("sub")).first()
-    if not user or not user.is_active or user.role not in ["admin", "manager"]:
+    if not user or not user.is_active or user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="شما دسترسی مجاز برای دانلود فایل پشتیبان را ندارید."
+            detail="فقط مدیرکل (Super Admin) دسترسی مجاز برای دانلود فایل پشتیبان کل پایگاه داده را دارد."
         )
 
     bundle = dump_all_data(db)
@@ -405,7 +442,7 @@ def download_backup_file(
 def import_backup(
     payload: ImportRequest,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_manager_or_admin)
+    admin: User = Depends(require_admin)
 ):
     admin_username = str(admin.username or "مدیر")
     admin_id = getattr(admin, "id", None)
@@ -414,7 +451,7 @@ def import_backup(
     source_desc = "داده‌های ارسالی"
 
     if payload.file_path and payload.file_path.strip():
-        target_path = os.path.abspath(payload.file_path.strip())
+        target_path = _resolve_safe_backup_path(payload.file_path)
         if not os.path.exists(target_path):
             raise HTTPException(status_code=404, detail=f"فایل پشتیبان در مسیر '{target_path}' یافت نشد")
         try:
@@ -432,7 +469,6 @@ def import_backup(
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"خطا در بازیابی داده‌ها: {str(e)}")
 
-    # Log action safely without failing if admin object expired or ID changed
     try:
         valid_user_id = None
         if admin_id and db.query(User.id).filter(User.id == admin_id).first():
@@ -465,7 +501,7 @@ async def upload_backup_file(
     file: UploadFile = File(...),
     wipe_existing: bool = Query(True),
     db: Session = Depends(get_db),
-    admin: User = Depends(require_manager_or_admin)
+    admin: User = Depends(require_admin)
 ):
     admin_username = str(admin.username or "مدیر")
     admin_id = getattr(admin, "id", None)
@@ -481,7 +517,6 @@ async def upload_backup_file(
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"خطا در بازیابی پایگاه داده: {str(e)}")
 
-    # Log action safely without failing if admin object expired or ID changed
     try:
         valid_user_id = None
         if admin_id and db.query(User.id).filter(User.id == admin_id).first():

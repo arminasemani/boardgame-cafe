@@ -22,6 +22,7 @@ class EmployeeShiftOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class EmployeeBase(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
@@ -57,6 +58,7 @@ class EmployeeOut(EmployeeBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 class EmployeeShiftUpdate(BaseModel):

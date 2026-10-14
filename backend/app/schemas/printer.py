@@ -32,6 +32,7 @@ class KitchenPrinterOut(KitchenPrinterBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class KitchenTicketItemDiff(BaseModel):
     product_id: Optional[int] = None
@@ -53,6 +54,7 @@ class KitchenTicketDispatchOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class KitchenTicketOut(BaseModel):
     id: int
@@ -72,6 +74,7 @@ class KitchenTicketOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class KitchenDispatchResponse(BaseModel):
     ticket: KitchenTicketOut

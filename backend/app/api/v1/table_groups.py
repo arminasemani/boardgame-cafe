@@ -174,7 +174,9 @@ def delete_table_group(
     assigned_tables = db.query(CafeTable).filter(CafeTable.group_id == group_id).all()
     reassigned_count = len(assigned_tables)
 
-    if reassign_to_id:
+    if reassign_to_id is not None:
+        if reassign_to_id == group_id:
+            raise HTTPException(status_code=400, detail="امکان انتقال میزها به همان بخش در حال حذف وجود ندارد")
         target_group = db.query(TableGroup).filter(TableGroup.id == reassign_to_id).first()
         if not target_group:
             raise HTTPException(status_code=400, detail="بخش مقصد برای انتقال میزها معتبر نیست")

@@ -58,6 +58,7 @@ class BoardgameOut(BoardgameBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class BoardgameDetailOut(BoardgameOut):
     current_active_session_id: Optional[int] = None
@@ -65,3 +66,4 @@ class BoardgameDetailOut(BoardgameOut):
 
     class Config:
         from_attributes = True
+        orm_mode = True

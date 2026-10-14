@@ -21,6 +21,7 @@ class InvoiceItemOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class InvoicePaymentOut(BaseModel):
     id: int
@@ -33,6 +34,7 @@ class InvoicePaymentOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class InvoiceOut(BaseModel):
     id: int
@@ -85,6 +87,7 @@ class InvoiceOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class InvoiceDetailOut(InvoiceOut):
     items: List[InvoiceItemOut] = []
@@ -94,6 +97,7 @@ class InvoiceDetailOut(InvoiceOut):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class InvoiceItemInput(BaseModel):
     id: Optional[int] = None

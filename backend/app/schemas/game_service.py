@@ -31,6 +31,7 @@ class GameServiceItemOut(GameServiceItemBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 class SessionGameServiceCreate(BaseModel):
@@ -57,3 +58,4 @@ class SessionGameServiceOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True

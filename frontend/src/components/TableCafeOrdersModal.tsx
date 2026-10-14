@@ -65,7 +65,7 @@ export default function TableCafeOrdersModal({
 
   // Active participants on this table (strictly exclude settled players - Requirement 2-2)
   const participants = (table.participants || []).filter(
-    (p) => !p.is_settled && p.status === 'active'
+    (p) => !p.is_settled && p.status !== 'completed' && p.status !== 'cancelled'
   );
 
   // Existing unpaid orders (strictly for current session and non-cancelled)
@@ -178,7 +178,7 @@ export default function TableCafeOrdersModal({
 
     const currentDict: Record<string, number> = {};
     (unpaidOrders || []).forEach((o) => {
-      (o.items || []).forEach((it) => {
+      (o.items || []).filter((it) => !(it as any).is_paid).forEach((it) => {
         const t = it.product?.persian_name || it.title || `کالا #${it.product_id}`;
         currentDict[t] = (currentDict[t] || 0) + Number(it.quantity || 1);
       });
@@ -226,7 +226,7 @@ export default function TableCafeOrdersModal({
       try {
         const currentItems: any[] = [];
         (unpaidOrders || []).forEach((o) => {
-          (o.items || []).forEach((it) => {
+          (o.items || []).filter((it) => !(it as any).is_paid).forEach((it) => {
             currentItems.push({
               title: it.product?.persian_name || it.title || `کالا #${it.product_id}`,
               quantity: Number(it.quantity || 1),
@@ -259,7 +259,7 @@ export default function TableCafeOrdersModal({
   let totalUnpaidAmount = 0;
   let totalUnpaidItemsCount = 0;
   unpaidOrders.forEach((o) => {
-    (o.items || []).forEach((it) => {
+    (o.items || []).filter((it) => !(it as any).is_paid).forEach((it) => {
       totalUnpaidAmount += it.total_price;
       totalUnpaidItemsCount += it.quantity;
     });
@@ -321,7 +321,7 @@ export default function TableCafeOrdersModal({
           ) : (
             <div className="space-y-2 max-h-60 overflow-y-auto p-1">
               {unpaidOrders.map((order) =>
-                (order.items || []).map((it) => {
+                (order.items || []).filter((it) => !(it as any).is_paid).map((it) => {
                   const part = participants.find((p) => p.id === it.participant_id);
                   return (
                     <div

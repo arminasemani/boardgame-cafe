@@ -2826,7 +2826,6 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
             "recipes",
             "recipe_ingredients",
             "shopping_list_entries",
-            "inventory_discrepancies",
             "game_service_items",
             "session_game_services",
             "orders",
@@ -2834,13 +2833,14 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
             "invoices",
             "invoice_items",
             "invoice_inventory_processings",
+            "inventory_transactions",
             "inventory_batch_allocations",
+            "inventory_discrepancies",
             "payments",
             "payment_methods",
             "kitchen_printers",
             "kitchen_tickets",
             "kitchen_ticket_dispatches",
-            "inventory_transactions",
             "settings",
             "audit_logs",
         ]
@@ -2871,6 +2871,13 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
 
         # 5. membership_levels before customers
         self.assertLess(get_pos("membership_levels"), get_pos("customers"))
+
+        # 6. inventory_discrepancies and inventory_batch_allocations after invoices, invoice_items, orders, order_items, and inventory_transactions
+        self.assertGreater(get_pos("inventory_discrepancies"), get_pos("invoices"))
+        self.assertGreater(get_pos("inventory_discrepancies"), get_pos("invoice_items"))
+        self.assertGreater(get_pos("inventory_discrepancies"), get_pos("orders"))
+        self.assertGreater(get_pos("inventory_discrepancies"), get_pos("order_items"))
+        self.assertGreater(get_pos("inventory_batch_allocations"), get_pos("inventory_transactions"))
 
     def test_backup_restore_comprehensive_bundle_with_tables_printers_and_payment_methods(self):
         """

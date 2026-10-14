@@ -236,7 +236,7 @@ export default function CustomersPage() {
             <option value="">همه سطوح عضویت</option>
             {levels.map((lvl) => (
               <option key={lvl.id} value={lvl.id}>
-                سطح {lvl.persian_name} ({lvl.name.toLowerCase() === 'gold' || lvl.name.toLowerCase() === 'platinum' || lvl.persian_name === 'طلایی' || lvl.persian_name === 'پلاتینیومی' ? 'اشتراک خریدنی' : `${toPersianDigits(lvl.min_points)}+ امتیاز`})
+                سطح {lvl.persian_name} ({lvl.tier_type === 'purchase' || lvl.name.toLowerCase() === 'gold' || lvl.name.toLowerCase() === 'platinum' || lvl.persian_name === 'طلایی' || lvl.persian_name === 'پلاتینیومی' ? 'اشتراک خریدنی' : `${toPersianDigits(lvl.min_points)}+ امتیاز`})
               </option>
             ))}
           </select>
@@ -298,7 +298,7 @@ export default function CustomersPage() {
                             مشاهده سوابق
                           </button>
                           <button
-                            onClick={() => openUpgradeCustomer(c, c.membership_level?.name?.toLowerCase() === 'gold' ? 'Platinum' : 'Gold')}
+                            onClick={() => openUpgradeCustomer(c)}
                             className="py-1.5 px-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg text-xs font-bold transition-all flex items-center gap-1 shadow-2xs"
                             title="ارتقا به اشتراک طلایی یا پلاتینیومی"
                           >
@@ -362,7 +362,7 @@ export default function CustomersPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => openUpgradeCustomer(selectedCustDetail, selectedCustDetail.membership_level?.name?.toLowerCase() === 'gold' ? 'Platinum' : 'Gold')}
+                  onClick={() => openUpgradeCustomer(selectedCustDetail)}
                   className="mt-1 text-[9px] text-amber-950 bg-amber-100/90 hover:bg-amber-200 px-1.5 py-0.5 rounded font-bold transition-all inline-block border border-amber-300"
                   title="ارتقا به سطح اشتراک طلایی یا پلاتینیومی"
                 >

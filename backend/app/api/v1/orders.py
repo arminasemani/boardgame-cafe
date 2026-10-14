@@ -1,3 +1,4 @@
+from app.services.session_service import validate_payment_method
 from typing import List, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -8,8 +9,11 @@ from app.api.deps import get_db, get_current_user, require_staff_or_above
 from app.models.user import User
 from app.models.order import Order, OrderItem, Product
 from app.models.table import CafeTable
+from app.models.customer import Customer
 from app.schemas.order import OrderOut, OrderCreate, OrderItemCreate, OrderItemUpdate, OrderItemOut
 from app.services.audit_service import log_action
+from app.services.billing_service import get_tax_settings, get_points_award_rate, recalculate_customer_stats
+from app.services.customer_service import award_customer_points
 
 router = APIRouter()
 
@@ -121,20 +125,17 @@ def update_order_item(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
-    """
-    Staff can edit order items:
-    - increase/decrease quantity
-    - if quantity becomes 0, remove item
-    - maintains unit_price_at_purchase
-    - recalculates order total price
-    """
     order = db.query(Order).filter(Order.id == order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="سفارش یافت نشد")
+    if order.payment_status == "paid" or order.status == "cancelled":
+        raise HTTPException(status_code=400, detail="امکان ویرایش سفارش تسویه‌شده یا لغوشده وجود ندارد")
 
     item = db.query(OrderItem).filter(OrderItem.id == item_id, OrderItem.order_id == order_id).first()
     if not item:
         raise HTTPException(status_code=404, detail="آیتم سفارش یافت نشد")
+    if getattr(item, "is_paid", False):
+        raise HTTPException(status_code=400, detail="امکان ویرایش آیتم تسویه‌شده وجود ندارد")
 
     old_qty = item.quantity
     if item_in.quantity <= 0:
@@ -149,7 +150,6 @@ def update_order_item(
 
     db.flush()
 
-    # Recalculate order total
     remaining_items = db.query(OrderItem).filter(OrderItem.order_id == order.id).all()
     order.total_price = sum(it.total_price for it in remaining_items)
     db.commit()
@@ -173,12 +173,11 @@ def add_item_to_order(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
-    """
-    Add a new item to an existing order.
-    """
     order = db.query(Order).filter(Order.id == order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="سفارش یافت نشد")
+    if order.payment_status == "paid" or order.status == "cancelled":
+        raise HTTPException(status_code=400, detail="امکان افزودن آیتم به سفارش تسویه‌شده یا لغوشده وجود ندارد")
 
     prod = db.query(Product).filter(Product.id == item_in.product_id).first()
     if not prod:
@@ -200,7 +199,6 @@ def add_item_to_order(
         db.add(new_item)
     db.flush()
 
-    # Recalculate order total
     order.total_price = sum(it.total_price for it in order.items)
     db.commit()
     db.refresh(order)
@@ -226,10 +224,14 @@ def delete_order_item(
     order = db.query(Order).filter(Order.id == order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="سفارش یافت نشد")
+    if order.payment_status == "paid" or order.status == "cancelled":
+        raise HTTPException(status_code=400, detail="امکان حذف آیتم از سفارش تسویه‌شده یا لغوشده وجود ندارد")
 
     item = db.query(OrderItem).filter(OrderItem.id == item_id, OrderItem.order_id == order_id).first()
     if not item:
         raise HTTPException(status_code=404, detail="آیتم سفارش یافت نشد")
+    if getattr(item, "is_paid", False):
+        raise HTTPException(status_code=400, detail="امکان حذف آیتم تسویه‌شده وجود ندارد")
 
     db.delete(item)
     db.flush()
@@ -252,18 +254,45 @@ def delete_order_item(
 @router.post("/{order_id}/pay", response_model=OrderOut)
 def pay_order(
     order_id: int,
+    payment_method: str = Query("card"),
+    tax_enabled: Optional[bool] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
-    order = db.query(Order).filter(Order.id == order_id).first()
+    order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
     if not order:
         raise HTTPException(status_code=404, detail="سفارش یافت نشد")
-        
+    if order.status == "cancelled":
+        raise HTTPException(status_code=400, detail="امکان تسویه سفارش لغوشده وجود ندارد")
+    if order.payment_status == "paid":
+        raise HTTPException(status_code=400, detail="این سفارش قبلاً تسویه شده است")
+
+    unpaid_items = [it for it in order.items if not getattr(it, "is_paid", False)]
+    if not unpaid_items:
+        raise HTTPException(status_code=400, detail="هیچ آیتم تسویه‌نشده‌ای در این سفارش وجود ندارد")
+
+    payment_method = validate_payment_method(db, payment_method)
+
+    unpaid_total = float(sum(float(it.total_price or 0.0) for it in unpaid_items))
     order.payment_status = "paid"
-    for it in order.items:
+    for it in unpaid_items:
         it.is_paid = True
 
-    # Ensure an invoice exists and is settled for this direct order payment
+    tax_available, cfg_tax_rate, cfg_tax_label = get_tax_settings(db)
+    apply_tax = (bool(tax_enabled) and tax_available) if tax_enabled is not None else tax_available
+    inv_tax_rate = cfg_tax_rate if apply_tax else 0.0
+    inv_tax_label = cfg_tax_label if apply_tax else None
+    inv_tax_amount = round(unpaid_total * (inv_tax_rate / 100.0)) if apply_tax else 0.0
+    final_amount = max(0.0, unpaid_total + inv_tax_amount)
+
+    pts = 0
+    cust_obj = None
+    if order.customer_id:
+        cust_obj = db.query(Customer).filter(Customer.id == order.customer_id).first()
+        if cust_obj:
+            pts_rate = get_points_award_rate(db)
+            pts = int(unpaid_total * pts_rate / 100.0)
+
     from app.models.invoice import Invoice, InvoiceItem, Payment
     now = datetime.utcnow()
     inv_num = f"INV-ORD-{order.id}-{int(now.timestamp())}"
@@ -275,17 +304,21 @@ def pay_order(
         created_by_id=current_user.id,
         status="PAID",
         payment_status="paid",
-        payment_method="card",
-        subtotal=float(order.total_price),
-        orders_fee=float(order.total_price),
-        final_amount=float(order.total_price),
+        payment_method=payment_method,
+        subtotal=unpaid_total,
+        orders_fee=unpaid_total,
+        tax_rate=inv_tax_rate,
+        tax_amount=inv_tax_amount,
+        tax_label=inv_tax_label,
+        final_amount=final_amount,
+        points_earned=pts,
         created_at=now,
         notes=f"تسویه سفارش کافه شماره {order.id}"
     )
     db.add(inv)
     db.flush()
 
-    for it in order.items:
+    for it in unpaid_items:
         db.add(InvoiceItem(
             invoice_id=inv.id,
             item_type="product",
@@ -298,27 +331,42 @@ def pay_order(
         ))
     db.add(Payment(
         invoice_id=inv.id,
-        amount=float(order.total_price),
-        payment_method="card",
+        amount=final_amount,
+        payment_method=payment_method,
         status="success",
         staff_user_id=current_user.id,
         created_at=now
     ))
     db.flush()
 
+    if cust_obj and pts > 0:
+        award_customer_points(
+            db,
+            cust_obj,
+            pts,
+            reason=f"امتیاز فاکتور کافه {inv_num} (سفارش #{order.id})",
+            session_id=order.session_id
+        )
+
     from app.services.inventory_service import deduct_inventory_for_invoice
     deduct_inventory_for_invoice(db, inv, user_id=current_user.id)
 
     db.commit()
+    if order.customer_id:
+        try:
+            recalculate_customer_stats(db, order.customer_id)
+            db.commit()
+        except Exception:
+            db.rollback()
     db.refresh(order)
-    
+
     log_action(
         db,
         username=current_user.username,
         action="PAY_ORDER",
         entity="Order",
         entity_id=str(order.id),
-        details=f"تسویه سفارش کافه شماره {order.id} ({order.total_price} تومان)",
+        details=f"تسویه سفارش کافه شماره {order.id} ({final_amount} تومان)",
         user_id=current_user.id
     )
     return order

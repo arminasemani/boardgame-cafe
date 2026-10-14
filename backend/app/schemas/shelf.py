@@ -18,6 +18,7 @@ class ShelfPositionOut(ShelfPositionBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class ShelfBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=50)
@@ -34,6 +35,7 @@ class ShelfOut(ShelfBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 class AddShelfSlotRequest(BaseModel):

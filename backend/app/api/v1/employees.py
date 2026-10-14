@@ -13,8 +13,20 @@ from app.schemas.employee import (
     EmployeeShiftUpdate, EmployeeShiftDetailOut
 )
 from app.services.audit_service import log_action
+from app.services.session_service import to_utc_naive
 
 router = APIRouter()
+
+
+def _verify_staff_shift_ownership(current_user: User, emp: Employee):
+    if current_user.role in ("admin", "manager"):
+        return
+    if emp.user_id != current_user.id and emp.username != current_user.username:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="پرسنل عادی فقط مجاز به مدیریت و مشاهده شیفت کاری خود هستند"
+        )
+
 
 @router.get("", response_model=List[EmployeeOut])
 def list_employees(
@@ -27,7 +39,6 @@ def list_employees(
         query = query.filter(Employee.is_active == is_active)
     employees = query.order_by(Employee.name).all()
 
-    # Attach active shift if any
     results = []
     for emp in employees:
         active_shift = (
@@ -47,6 +58,12 @@ def create_employee(
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
+    if emp_in.role == "admin" and manager.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="فقط مدیرکل (Super Admin) مجاز به تعریف کاربر با سطح دسترسی مدیرکل است"
+        )
+
     existing = db.query(Employee).filter(Employee.phone == emp_in.phone).first()
     if existing:
         raise HTTPException(status_code=400, detail="کارمندی با این شماره تلفن قبلاً ثبت شده است")
@@ -76,7 +93,7 @@ def create_employee(
         role=emp_in.role,
         is_active=emp_in.is_active,
         user_id=user_id,
-        hire_date=emp_in.hire_date or datetime.utcnow(),
+        hire_date=to_utc_naive(emp_in.hire_date) or datetime.utcnow(),
         notes=emp_in.notes
     )
     db.add(emp)
@@ -100,7 +117,6 @@ def get_my_employee_status(
 ):
     emp = db.query(Employee).filter(Employee.user_id == current_user.id).first()
     if not emp:
-        # Check by username or create a default linked employee record
         emp = db.query(Employee).filter(Employee.username == current_user.username).first()
         if not emp:
             emp = Employee(
@@ -137,8 +153,8 @@ def clock_in(
     emp = db.query(Employee).filter(Employee.id == employee_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="کارمند یافت نشد")
-        
-    # Check if there is already an active shift for this employee!
+    _verify_staff_shift_ownership(current_user, emp)
+
     active_shift = db.query(EmployeeShift).filter(
         EmployeeShift.employee_id == employee_id,
         EmployeeShift.end_time.is_(None)
@@ -180,6 +196,7 @@ def clock_out(
     emp = db.query(Employee).filter(Employee.id == employee_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="کارمند یافت نشد")
+    _verify_staff_shift_ownership(current_user, emp)
 
     active_shift = db.query(EmployeeShift).filter(
         EmployeeShift.employee_id == employee_id,
@@ -192,7 +209,7 @@ def clock_out(
         )
 
     now = datetime.utcnow()
-    duration_minutes = max(1.0, (now - active_shift.start_time).total_seconds() / 60.0)
+    duration_minutes = max(1.0, (now - to_utc_naive(active_shift.start_time)).total_seconds() / 60.0)
     
     active_shift.end_time = now
     active_shift.duration_minutes = round(duration_minutes, 1)
@@ -222,6 +239,10 @@ def get_employee_shifts(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
+    emp = db.query(Employee).filter(Employee.id == employee_id).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="کارمند یافت نشد")
+    _verify_staff_shift_ownership(current_user, emp)
     return (
         db.query(EmployeeShift)
         .filter(EmployeeShift.employee_id == employee_id)
@@ -319,17 +340,19 @@ def update_shift(
         raise HTTPException(status_code=404, detail="شیفت کاری یافت نشد")
 
     fields_set = getattr(shift_in, "model_fields_set", getattr(shift_in, "__fields_set__", set()))
-    if "start_time" in fields_set:
-        shift.start_time = shift_in.start_time
+    if "start_time" in fields_set and shift_in.start_time is not None:
+        shift.start_time = to_utc_naive(shift_in.start_time)
     if "end_time" in fields_set:
-        shift.end_time = shift_in.end_time
+        shift.end_time = to_utc_naive(shift_in.end_time)
     if "notes" in fields_set:
         shift.notes = shift_in.notes
 
     if shift.end_time and shift.start_time:
-        if shift.end_time < shift.start_time:
+        st = to_utc_naive(shift.start_time)
+        et = to_utc_naive(shift.end_time)
+        if et < st:
             raise HTTPException(status_code=400, detail="زمان پایان شیفت نمی‌تواند قبل از زمان شروع باشد")
-        dur = max(0.0, (shift.end_time - shift.start_time).total_seconds() / 60.0)
+        dur = max(0.0, (et - st).total_seconds() / 60.0)
         shift.duration_minutes = round(dur, 1)
     else:
         shift.duration_minutes = None
@@ -387,6 +410,11 @@ def delete_employee(
     emp = db.query(Employee).filter(Employee.id == employee_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="کارمند یافت نشد")
+    if emp.role == "admin" and manager.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="فقط مدیرکل (Super Admin) مجاز به حذف کارمند با نقش مدیرکل است"
+        )
 
     name = emp.name
     db.delete(emp)
@@ -412,6 +440,11 @@ def set_employee_account(
     emp = db.query(Employee).filter(Employee.id == employee_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="کارمند یافت نشد")
+    if emp.role == "admin" and admin.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="فقط مدیرکل (Super Admin) مجاز به تغییر حساب یا رمز عبور مدیرکل است"
+        )
     
     target_username = account_in.username or emp.username
     if not target_username:
@@ -422,6 +455,12 @@ def set_employee_account(
         user = db.query(User).filter(User.id == emp.user_id).first()
     if not user:
         user = db.query(User).filter(User.username == target_username).first()
+
+    if user and user.role == "admin" and admin.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="فقط مدیرکل (Super Admin) مجاز به تغییر حساب کاربری مدیرکل است"
+        )
 
     if user:
         if user.username != target_username:
@@ -475,6 +514,11 @@ def update_employee(
     emp = db.query(Employee).filter(Employee.id == employee_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="کارمند یافت نشد")
+    if (emp.role == "admin" or emp_in.role == "admin") and manager.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="فقط مدیرکل (Super Admin) مجاز به ویرایش یا اعطای نقش مدیرکل است"
+        )
 
     if emp_in.phone and emp_in.phone != emp.phone:
         existing = db.query(Employee).filter(Employee.phone == emp_in.phone, Employee.id != employee_id).first()

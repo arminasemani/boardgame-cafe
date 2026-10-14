@@ -1,5 +1,5 @@
 from typing import Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, validator
 
 class SettingsOut(BaseModel):
     cafe_name: str = "کافه بردگیم"
@@ -23,23 +23,30 @@ class SettingsOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class SettingsUpdate(BaseModel):
     cafe_name: Optional[str] = None
-    game_service_hourly_price_per_person: Optional[float] = None
-    billing_interval_minutes: Optional[int] = None
-    billing_grace_period_minutes: Optional[int] = None
-    grace_period_minutes: Optional[int] = None
-    points_award_rate: Optional[float] = None
-    hourly_rate_per_person: Optional[float] = None
-    rounding_minutes: Optional[int] = None
-    boardgame_team_cafe_share_rate: Optional[float] = None
-    boardgame_team_game_share_rate: Optional[float] = None
-    max_billable_hours_per_person: Optional[float] = None
-    max_game_service_hours: Optional[float] = None
+    game_service_hourly_price_per_person: Optional[float] = Field(None, ge=0.0, le=100000000.0)
+    billing_interval_minutes: Optional[int] = Field(None, ge=1, le=1440)
+    billing_grace_period_minutes: Optional[int] = Field(None, ge=0, le=1440)
+    grace_period_minutes: Optional[int] = Field(None, ge=0, le=1440)
+    points_award_rate: Optional[float] = Field(None, ge=0.0, le=1000.0)
+    hourly_rate_per_person: Optional[float] = Field(None, ge=0.0, le=100000000.0)
+    rounding_minutes: Optional[int] = Field(None, ge=1, le=1440)
+    boardgame_team_cafe_share_rate: Optional[float] = Field(None, ge=0.0, le=1.0)
+    boardgame_team_game_share_rate: Optional[float] = Field(None, ge=0.0, le=1.0)
+    max_billable_hours_per_person: Optional[float] = Field(None, ge=0.0, le=168.0)
+    max_game_service_hours: Optional[float] = Field(None, ge=0.0, le=168.0)
 
     # Tax Configuration
     tax_enabled: Optional[bool] = None
     tax_percent: Optional[float] = Field(None, ge=0.0, le=100.0)
     tax_rate: Optional[float] = Field(None, ge=0.0, le=100.0)
     tax_label: Optional[str] = None
+
+    @validator("cafe_name")
+    def validate_cafe_name(cls, v):
+        if v is not None and not v.strip():
+            raise ValueError("نام کافه نمی‌تواند خالی باشد")
+        return v.strip() if v is not None else v

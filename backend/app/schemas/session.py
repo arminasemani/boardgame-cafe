@@ -88,6 +88,7 @@ class SessionPlayerOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 SessionParticipantCreate = SessionPlayerCreate
 SessionParticipantUpdate = SessionPlayerUpdate
@@ -108,6 +109,7 @@ class GameSessionSegmentOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class ChangeGameRequest(BaseModel):
     new_boardgame_id: Optional[int] = None
@@ -155,6 +157,7 @@ class SessionOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class CheckoutCreate(BaseModel):
     payment_method: str = "card"
@@ -210,6 +213,7 @@ class CheckoutPreview(BaseModel):
 
 class CheckoutOut(BaseModel):
     id: int
+    invoice_number: Optional[str] = None
     session_id: int
     table_id: Optional[int] = None
     customer_id: Optional[int] = None
@@ -218,8 +222,12 @@ class CheckoutOut(BaseModel):
     duration_minutes: float
     game_fee: float
     orders_fee: float
+    subtotal: Optional[float] = None
     total_amount: float
     discount_amount: float
+    tax_rate: float = 0.0
+    tax_amount: float = 0.0
+    tax_label: Optional[str] = None
     final_amount: float
     points_earned: int
     payment_method: str
@@ -228,3 +236,4 @@ class CheckoutOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True

@@ -766,7 +766,7 @@ function safeIsoString(val?: any): string {
           )}
 
           <button
-            onClick={loadInvoices}
+            onClick={() => loadInvoices(viewMode)}
             disabled={loading}
             className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl flex items-center justify-center gap-2"
           >

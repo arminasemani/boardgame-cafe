@@ -45,6 +45,7 @@ class InventoryItemOut(InventoryItemBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 # ----------------- Stock Receipts / Purchases -----------------
@@ -52,7 +53,7 @@ class InventoryItemOut(InventoryItemBase):
 class StockReceiptLineCreate(BaseModel):
     item_id: int
     quantity: Decimal = Field(..., gt=0)
-    purchase_unit: str = Field(..., max_length=20)
+    purchase_unit: Optional[str] = Field(None, max_length=20)
     unit_conversion_factor: Optional[Decimal] = Field(Decimal("1.000"), gt=0)
     total_cost: Decimal = Field(..., ge=0)
     notes: Optional[str] = Field(None, max_length=255)
@@ -73,6 +74,7 @@ class StockReceiptLineOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 class StockReceiptCreate(BaseModel):
@@ -100,6 +102,7 @@ class StockReceiptOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 class StockReceiptDetailOut(StockReceiptOut):
@@ -141,7 +144,7 @@ class StockAdjustmentOut(BaseModel):
 class RecipeIngredientCreate(BaseModel):
     item_id: int
     quantity: Decimal = Field(..., gt=0)  # In item's base unit
-    unit: str = Field(..., max_length=20)
+    unit: Optional[str] = Field(None, max_length=20)
     waste_factor: Decimal = Field(Decimal("0.00"), ge=0, le=100)
     notes: Optional[str] = Field(None, max_length=255)
 
@@ -163,6 +166,7 @@ class RecipeIngredientOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 class RecipeCreate(BaseModel):
@@ -200,6 +204,7 @@ class RecipeOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 # ----------------- Shopping List -----------------
@@ -207,7 +212,7 @@ class RecipeOut(BaseModel):
 class ShoppingListEntryCreate(BaseModel):
     item_id: int
     suggested_quantity: Decimal = Field(..., gt=0)
-    unit: str = Field(..., max_length=20)
+    unit: Optional[str] = Field(None, max_length=20)
     estimated_cost: Optional[Decimal] = Field(None, ge=0)
     notes: Optional[str] = Field(None, max_length=255)
 
@@ -238,6 +243,7 @@ class ShoppingListEntryOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 # ----------------- Inventory Transactions / Ledger -----------------
@@ -274,6 +280,7 @@ class InventoryTransactionOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
         extra = "allow" 
 
 
@@ -332,6 +339,7 @@ class InventoryBatchOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 class InventoryBatchAllocationOut(BaseModel):
@@ -358,6 +366,7 @@ class InventoryBatchAllocationOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 # ----------------- Inventory Discrepancies -----------------
@@ -389,6 +398,7 @@ class InventoryDiscrepancyOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 
 class InventoryDiscrepancyResolve(BaseModel):
@@ -410,3 +420,4 @@ class InvoiceInventoryProcessingOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True

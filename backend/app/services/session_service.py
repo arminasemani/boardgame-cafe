@@ -200,7 +200,7 @@ def change_boardgame_during_session(
     if mode == "add":
         add_boardgame_to_session(db, session_id, new_boardgame_id, staff_user_id, notes)
         return db.query(GameSession).filter(GameSession.id == session_id).first()
-    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    session = db.query(GameSession).filter(GameSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
     if session.status != "active":
@@ -295,7 +295,7 @@ def add_boardgame_to_session(
     """
     Adds an additional simultaneous boardgame to an active table session (e.g. 2 players playing Chess, 2 players playing Backgammon).
     """
-    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    session = db.query(GameSession).filter(GameSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
     if session.status != "active":
@@ -371,7 +371,7 @@ def stop_session_segment(
     """
     Stops a specific active boardgame segment on the table without closing the entire session or other active games.
     """
-    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    session = db.query(GameSession).filter(GameSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
 
@@ -425,7 +425,7 @@ def stop_session_segment(
     return seg
 
 def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
-    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    session = db.query(GameSession).filter(GameSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
     
@@ -441,6 +441,7 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
     payable_game_fee = 0.0
     participants_summary = []
     registered_customer_ids: List[int] = []
+    part_charge_map: Dict[int, float] = {}
 
     for p in session.participants:
         indiv_inv = db.query(Invoice).filter(
@@ -460,6 +461,7 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
         b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
 
         charge = p.total_charge if (is_already_settled and p.total_charge > 0) else cost
+        part_charge_map[p.id] = float(charge)
 
         total_game_fee += charge
         if not is_already_settled:
@@ -620,7 +622,7 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
                 if c.is_club_member:
                     attached_customers.append(c)
                     if c.membership_level and c.membership_level.discount_percent > 0:
-                        p_fee = float(p.total_charge or 0.0)
+                        p_fee = float(part_charge_map.get(p.id, p.total_charge or 0.0))
                         disc_pct = float(c.membership_level.discount_percent)
                         if disc_pct > best_discount_percent:
                             best_discount_percent = disc_pct
@@ -900,7 +902,7 @@ def settle_individual_participant(
     pts = 0
     if is_member and participant.customer_id:
         award_rate = get_points_award_rate(db)
-        pts = int(final_amount * award_rate / 100)
+        pts = int(taxable_base * award_rate / 100)
         participant.points_earned = pts
         
         c = participant.customer
@@ -1137,7 +1139,7 @@ def update_participant_times(
     rate = float(participant.applied_hourly_rate) if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate >= 0) else get_game_service_hourly_price(db)
     b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
 
-    participant.actual_minutes = round(act_dur, 1)
+    participant.actual_minutes = round(act_dur, 1) if leave_time is not None else 0.0
     participant.billable_minutes = b_min
     participant.total_charge = cost
 
@@ -1208,7 +1210,7 @@ def complete_session_checkout(
     - Requirement 2: If a player has a specific customer club membership level, their discount applies ONLY
       to their own boardgame service fee, NOT the whole table's boardgame service fee.
     """
-    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    session = db.query(GameSession).filter(GameSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
     if session.status != "active":
@@ -1336,7 +1338,7 @@ def complete_session_checkout(
     final_amount = max(0.0, taxable_base + inv_tax_amount)
 
     award_rate = get_points_award_rate(db)
-    points_earned = int(final_amount * award_rate / 100) if all_club_members else 0
+    points_earned = int(taxable_base * award_rate / 100) if all_club_members else 0
 
     club_member_ids = [c.id for c in all_club_members]
     points_distribution = distribute_loyalty_points(points_earned, club_member_ids, db=db)
@@ -1545,6 +1547,7 @@ def complete_session_checkout(
         "table_id": session.table_id,
         "invoice_id": inv.id,
         "invoice_number": inv.invoice_number,
+        "id": inv.id,
         "game_fee": total_game_fee,
         "hourly_game_fee": total_game_fee - extra_services_fee,
         "game_services_fee": extra_services_fee,
@@ -1552,6 +1555,10 @@ def complete_session_checkout(
         "subtotal": subtotal,
         "discount_amount": total_discount,
         "membership_discount": total_membership_discount,
+        "taxable_base": taxable_base,
+        "tax_rate": inv_tax_rate,
+        "tax_amount": inv_tax_amount,
+        "tax_label": inv_tax_label,
         "final_amount": final_amount,
         "points_earned": points_earned,
         "payment_method": payment_method,
@@ -1592,7 +1599,7 @@ def stop_game_session(
     - Returns boardgame to 'Available'
     - Preserves session.status = 'active' and table.status = 'Occupied' so invoice and table remain open until checkout
     """
-    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    session = db.query(GameSession).filter(GameSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
     if session.status != "active":
@@ -1628,8 +1635,11 @@ def stop_game_session(
             part_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
             p.actual_minutes = round(float(p.actual_minutes or 0.0) + part_dur, 1)
             max_hours = get_max_billable_hours(db)
-            rate = p.applied_hourly_rate if p.applied_hourly_rate > 0 else current_hourly_rate
-            b_min, b_hrs, cost = calculate_participant_cost(p.actual_minutes, rate, interval_minutes, max_hours=max_hours)
+            grace_minutes = get_billing_grace_period_minutes(db)
+            tbl_rate = getattr(session.table, "custom_hourly_rate", None) if session.table else None
+            eff_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
+            rate = float(p.applied_hourly_rate) if (p.applied_hourly_rate is not None and p.applied_hourly_rate >= 0) else eff_rate
+            b_min, b_hrs, cost = calculate_participant_cost(p.actual_minutes, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
             p.billable_minutes = b_min
             p.total_charge = cost
             p.leave_time = now
@@ -1654,7 +1664,7 @@ def resume_game_session(
     - Sets boardgame.status = 'In Use'
     - Resumes all paused participants (p.status = 'active', p.join_time = now, p.leave_time = None)
     """
-    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    session = db.query(GameSession).filter(GameSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
     if session.status != "active":
@@ -1729,9 +1739,10 @@ def pause_individual_player(
     table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
     rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate >= 0) else table_effective_rate
 
+    grace_minutes = get_billing_grace_period_minutes(db)
     part_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
     p.actual_minutes = round(float(p.actual_minutes or 0.0) + part_dur, 1)
-    b_min, b_hrs, cost = calculate_participant_cost(p.actual_minutes, rate, interval_minutes, max_hours=max_hours)
+    b_min, b_hrs, cost = calculate_participant_cost(p.actual_minutes, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
     p.billable_minutes = b_min
     p.total_charge = cost
     p.leave_time = now

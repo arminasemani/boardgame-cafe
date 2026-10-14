@@ -296,10 +296,21 @@ def update_customer(
         if conflict:
             raise HTTPException(status_code=400, detail="شماره تلفن وارد شده متعلق به مشتری دیگری است")
 
+    old_points = int(customer.points or 0)
     for field, val in update_data.items():
         setattr(customer, field, val)
 
-    if "points" in update_data:
+    if "points" in update_data and update_data["points"] is not None:
+        new_pts = max(0, int(update_data["points"]))
+        customer.points = new_pts
+        delta = new_pts - old_points
+        if delta != 0:
+            db.add(CustomerPointsTransaction(
+                customer_id=customer.id,
+                points_change=delta,
+                reason="ویرایش دستی امتیاز در پروفایل مشتری",
+                created_at=datetime.utcnow()
+            ))
         recalculate_customer_membership(db, customer)
 
     db.commit()
