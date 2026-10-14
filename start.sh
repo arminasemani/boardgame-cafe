@@ -136,7 +136,17 @@ start_services() {
         $DOCKER_COMPOSE build --no-cache
     fi
 
-    $DOCKER_COMPOSE up -d --build
+    if ! $DOCKER_COMPOSE up -d --build; then
+        echo ""
+        log_error "بیلد یا دانلود ایمیج‌های داکر به دلیل اختلال ارتباط یا تحریم Docker Hub (registry-1.docker.io) با تایم‌اوت متوقف شد."
+        echo -e "${YELLOW}💡 راهنمای حل سریع مشکل تایم‌اوت و تحریم داکر در ایران:${NC}"
+        echo "۱. افزودن میرور معتبر داکر در تنظیمات Docker Desktop (Settings -> Docker Engine) یا فایل /etc/docker/daemon.json:"
+        echo '   "registry-mirrors": ["https://docker.arvancloud.ir", "https://docker.iranserver.com", "https://registry.docker.ir"]'
+        echo "۲. تنظیم DNS ضدتحریم شکن (178.22.122.100 و 185.51.200.2) یا ۴۰۳ (10.202.10.202)"
+        echo "۳. یا راه‌اندازی مستقیم سامانه بدون نیاز به داکر و دانلود ایمیج:"
+        echo "   ./local.sh"
+        exit 1
+    fi
 
     echo ""
     log_info "در حال بررسی سلامت و آمادگی سرویس‌ها..."

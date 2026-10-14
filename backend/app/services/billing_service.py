@@ -70,19 +70,62 @@ def get_max_billable_hours(db: Session) -> Optional[float]:
                 pass
     return None
 
-def calculate_billable_minutes(actual_minutes: float, interval_minutes: int = 30) -> float:
+def get_billing_grace_period_minutes(db: Session) -> int:
+    for key in ["billing_grace_period_minutes", "grace_period_minutes"]:
+        row = db.query(AppSetting).filter(AppSetting.key == key).first()
+        if row and row.value:
+            try:
+                val = int(float(row.value))
+                if val >= 0:
+                    return val
+            except ValueError:
+                pass
+    return 0
+
+def get_tax_settings(db: Session) -> Tuple[bool, float, str]:
+    enabled_row = db.query(AppSetting).filter(AppSetting.key == "tax_enabled").first()
+    rate_row = db.query(AppSetting).filter(AppSetting.key.in_(["tax_percent", "tax_rate"])).first()
+    label_row = db.query(AppSetting).filter(AppSetting.key == "tax_label").first()
+
+    enabled = (enabled_row.value.strip().lower() in ("true", "1", "yes", "t")) if (enabled_row and enabled_row.value) else False
+    rate = 0.0
+    if rate_row and rate_row.value:
+        try:
+            rate = max(0.0, min(100.0, float(rate_row.value)))
+        except ValueError:
+            rate = 0.0
+    label = (label_row.value.strip() if label_row and label_row.value else "") or "مالیات ارزش افزوده"
+    return enabled, rate, label
+
+def calculate_billable_minutes(actual_minutes: float, interval_minutes: int = 30, grace_minutes: int = 0) -> float:
     if actual_minutes <= 0:
         return 0.0
     step = float(interval_minutes) if interval_minutes > 0 else 30.0
-    return float(math.ceil(actual_minutes / step) * step)
+    grace = float(grace_minutes) if grace_minutes > 0 else 0.0
+
+    lower_boundary = math.floor(actual_minutes / step) * step
+    remainder = actual_minutes - lower_boundary
+
+    if remainder == 0:
+        billable_minutes = float(actual_minutes)
+    elif lower_boundary > 0 and remainder <= grace:
+        billable_minutes = float(lower_boundary)
+    else:
+        billable_minutes = float((math.floor(actual_minutes / step) + 1) * step)
+
+    if billable_minutes == 0:
+        billable_minutes = float(step)
+
+    return billable_minutes
 
 def calculate_participant_cost(
     actual_minutes: float,
     hourly_rate: float,
     interval_minutes: int = 30,
+    grace_minutes: int = 0,
     max_hours: Optional[float] = None
 ) -> Tuple[float, float, float]:
-    billable_minutes = calculate_billable_minutes(actual_minutes, interval_minutes)
+    billable_minutes = calculate_billable_minutes(actual_minutes, interval_minutes, grace_minutes)
     if max_hours is not None and max_hours > 0:
         max_minutes = float(max_hours) * 60.0
         if billable_minutes > max_minutes:
@@ -236,7 +279,7 @@ def recalculate_customer_stats(db: Session, customer_id: int) -> None:
     total_spending_accumulated += float(standalone_orders_fee)
 
     # E. Standalone direct invoices not tied to a session
-    standalone_invoices_fee = db.query(func.coalesce(func.sum(Invoice.final_amount), 0.0)).filter(
+    standalone_invoices_fee = db.query(func.coalesce(func.sum((Invoice.final_amount - Invoice.tax_amount)), 0.0)).filter(
         Invoice.customer_id == customer_id,
         Invoice.session_id.is_(None),
         Invoice.is_voided == False,

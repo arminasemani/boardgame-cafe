@@ -25,6 +25,13 @@ class Invoice(Base):
     final_amount = Column(Float, default=0.0, nullable=False)
     points_earned = Column(Integer, default=0, nullable=False)
 
+    # Tax Fields
+    tax_enabled = Column(Boolean, default=False, nullable=False)
+    tax_rate = Column(Float, default=0.0, nullable=False)
+    taxable_base = Column(Float, default=0.0, nullable=False)
+    tax_amount = Column(Float, default=0.0, nullable=False)
+    tax_label = Column(String(50), nullable=True)
+
     is_voided = Column(Boolean, default=False, nullable=False, index=True)
     voided_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     voided_at = Column(DateTime, nullable=True)

@@ -31,10 +31,17 @@ from app.schemas.inventory import (
 )
 from app.services.inventory_service import (
     delete_stock_receipt,
+    delete_inventory_transaction,
     process_stock_receipt, record_manual_adjustment,
     calculate_recipe_cost, sync_shopping_list_for_item,
     sync_all_shopping_list_shortages, normalize_to_base_unit,
     canonical_unit, WEIGHT_UNITS, VOLUME_UNITS, COUNT_UNITS
+)
+from app.core.jalali import (
+    gregorian_to_jalali,
+    jalali_to_gregorian,
+    format_datetime_shamsi,
+    format_date_shamsi
 )
 from app.services.audit_service import log_action
 
@@ -57,6 +64,26 @@ def parse_date_param(val: Any, is_end_of_day: bool = False) -> datetime:
     val_str = str(val).strip()
     if val_str.endswith("Z"):
         val_str = val_str[:-1] + "+00:00"
+
+    # Jalali calendar parsing support (e.g. 1405/07/22 or 1405-07-22)
+    import re
+    jalali_match = re.match(r"^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:[T\s](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?", val_str)
+    if jalali_match:
+        jy = int(jalali_match.group(1))
+        if 1300 <= jy <= 1500:
+            jm = int(jalali_match.group(2))
+            jd = int(jalali_match.group(3))
+            gy, gm, gd = jalali_to_gregorian(jy, jm, jd)
+            if jalali_match.group(4) is not None:
+                hour = int(jalali_match.group(4))
+                minute = int(jalali_match.group(5))
+                second = int(jalali_match.group(6) or 0)
+                return datetime(gy, gm, gd, hour, minute, second)
+            elif is_end_of_day:
+                return datetime(gy, gm, gd, 23, 59, 59, 999999)
+            else:
+                return datetime(gy, gm, gd, 0, 0, 0)
+
     dt = None
     try:
         dt = datetime.fromisoformat(val_str)
@@ -68,7 +95,7 @@ def parse_date_param(val: Any, is_end_of_day: bool = False) -> datetime:
 
     dt = to_utc_naive(dt)
     if is_end_of_day and len(val_str) <= 10:
-        dt = dt.replace(hour=23, minute=59, second=59)
+        dt = dt.replace(hour=23, minute=59, second=59, microsecond=999999)
     return dt
 
 
@@ -1092,7 +1119,8 @@ def get_item_movement_report(
     # 1. Opening quantity: sum of quantity_change for all transactions strictly before dt_from
     opening_row = db.query(func.coalesce(func.sum(InventoryTransaction.quantity_change), Decimal("0.000"))).filter(
         InventoryTransaction.item_id == item.id,
-        InventoryTransaction.created_at < dt_from
+        InventoryTransaction.created_at < dt_from,
+        InventoryTransaction.is_deleted == False
     ).first()
     opening_qty = Decimal(str(opening_row[0] if opening_row else "0.000"))
 
@@ -1100,7 +1128,8 @@ def get_item_movement_report(
     txs = db.query(InventoryTransaction).filter(
         InventoryTransaction.item_id == item.id,
         InventoryTransaction.created_at >= dt_from,
-        InventoryTransaction.created_at <= dt_to
+        InventoryTransaction.created_at <= dt_to,
+        InventoryTransaction.is_deleted == False
     ).order_by(InventoryTransaction.created_at).all()
 
     total_receipts = Decimal("0.000")
@@ -1128,6 +1157,7 @@ def get_item_movement_report(
         tout.item_unit = item.unit
         tout.created_by_name = tx.created_by.username if tx.created_by else None
         tout.product_name = tx.product.persian_name if tx.product else None
+        tout.created_at_jalali = format_datetime_shamsi(tx.created_at)
         tx_outs.append(tout)
 
     # Reconciled Closing Quantity = Opening + Receipts + Increases + Reversals - Consumption - Decreases
@@ -1147,6 +1177,8 @@ def get_item_movement_report(
         unit=item.unit,
         date_from=dt_from,
         date_to=dt_to,
+        date_from_jalali=format_date_shamsi(dt_from),
+        date_to_jalali=format_date_shamsi(dt_to),
         opening_quantity=opening_qty,
         total_receipts=total_receipts,
         total_consumption=total_consumption,
@@ -1204,6 +1236,7 @@ def export_movement_report_csv(
             f"فاکتور #{tx.invoice_id}" if tx.invoice_id else (f"رسید #{tx.receipt_id}" if tx.receipt_id else "-"),
             tx.reason or tx.notes or "-",
             tx.created_by_name or "-",
+            format_datetime_shamsi(tx.created_at),
             tx.created_at.strftime("%Y-%m-%d %H:%M:%S")
         ])
 
@@ -1223,14 +1256,17 @@ def list_inventory_transactions(
     transaction_type: Optional[str] = None,
     invoice_id: Optional[int] = None,
     receipt_id: Optional[int] = None,
-    start_date: Optional[datetime] = None,
-    end_date: Optional[datetime] = None,
+    start_date: Optional[Any] = None,
+    end_date: Optional[Any] = None,
+    include_deleted: bool = False,
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin)
 ):
     query = db.query(InventoryTransaction)
+    if not include_deleted:
+        query = query.filter(InventoryTransaction.is_deleted == False)
 
     if item_id:
         query = query.filter(InventoryTransaction.item_id == item_id)
@@ -1254,9 +1290,56 @@ def list_inventory_transactions(
         out.item_unit = tx.item.unit if tx.item else None
         out.created_by_name = tx.created_by.username if tx.created_by else None
         out.product_name = tx.product.persian_name if tx.product else None
+        out.created_at_jalali = format_datetime_shamsi(tx.created_at)
+        out.is_deleted = tx.is_deleted
+        out.deleted_at = tx.deleted_at
+        out.deleted_at_jalali = format_datetime_shamsi(tx.deleted_at) if tx.deleted_at else None
+        out.deleted_by_id = tx.deleted_by_id
+        out.deletion_reason = tx.deletion_reason
         results.append(out)
 
     return results
+
+@router.get("/transactions/{transaction_id}", response_model=InventoryTransactionOut)
+def get_inventory_transaction(
+    transaction_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin)
+):
+    tx = db.query(InventoryTransaction).filter(InventoryTransaction.id == transaction_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail="تراکنش انبار یافت نشد")
+    out = InventoryTransactionOut.from_orm(tx)
+    out.item_name = tx.item.name if tx.item else None
+    out.item_unit = tx.item.unit if tx.item else None
+    out.created_by_name = tx.created_by.username if tx.created_by else None
+    out.product_name = tx.product.persian_name if tx.product else None
+    out.created_at_jalali = format_datetime_shamsi(tx.created_at)
+    out.is_deleted = tx.is_deleted
+    out.deleted_at = tx.deleted_at
+    out.deleted_at_jalali = format_datetime_shamsi(tx.deleted_at) if tx.deleted_at else None
+    out.deleted_by_id = tx.deleted_by_id
+    out.deletion_reason = tx.deletion_reason
+    return out
+
+@router.delete("/transactions/{transaction_id}")
+def delete_single_inventory_transaction(
+    transaction_id: int,
+    reason: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin)
+):
+    result = delete_inventory_transaction(db, transaction_id, current_user.id, reason)
+    log_action(
+        db,
+        username=current_user.username,
+        action="DELETE_INVENTORY_TRANSACTION",
+        entity="InventoryTransaction",
+        entity_id=str(transaction_id),
+        details=result["message"],
+        user_id=current_user.id
+    )
+    return result
 
 
 

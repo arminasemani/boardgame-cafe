@@ -1075,3 +1075,181 @@ def sync_all_shopping_list_shortages(db: Session) -> int:
                 db.delete(auto_entry)
     db.commit()
     return count
+
+
+def delete_inventory_transaction(
+    db: Session,
+    transaction_id: int,
+    user_id: Optional[int] = None,
+    reason: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Deletes or reverses an inventory transaction from the ledger while strictly
+    maintaining stock consistency, batch quantities, and audit logs.
+    """
+    tx = db.query(InventoryTransaction).filter(InventoryTransaction.id == transaction_id).first()
+    if not tx:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="تراکنش انبار مورد نظر یافت نشد")
+
+    if getattr(tx, "is_deleted", False):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="این تراکنش قبلاً حذف یا باطل شده است")
+
+    item = db.query(InventoryItem).filter(InventoryItem.id == tx.item_id).with_for_update().first()
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="کالای انبار وابسته به این تراکنش یافت نشد")
+
+    now = datetime.utcnow()
+    change = Decimal(str(tx.quantity_change))
+    prev_qty = Decimal(str(item.current_quantity or "0.000"))
+    tx_type = tx.transaction_type
+
+    if tx_type == "RECEIPT":
+        # Check if batches created by this receipt have been consumed
+        batches = db.query(InventoryBatch).filter(
+            or_(
+                InventoryBatch.receipt_id == tx.receipt_id if tx.receipt_id else False,
+                InventoryBatch.id == tx.batch_id if tx.batch_id else False
+            )
+        ).all()
+
+        total_orig = sum(Decimal(str(b.original_quantity)) for b in batches)
+        total_rem = sum(Decimal(str(b.remaining_quantity)) for b in batches)
+        consumed = total_orig - total_rem
+
+        if consumed > Decimal("0"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"امکان حذف این تراکنش رسید وجود ندارد زیرا بخشی از موجودی آن ({consumed} {item.unit}) در سفارشات کافه مصرف شده است. برای اصلاح موجودی، از ثبت تعدیل انبار استفاده فرمایید."
+            )
+
+        if prev_qty < change:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"امکان حذف این تراکنش رسید وجود ندارد زیرا موجودی فعلی انبار ({prev_qty}) کمتر از مقدار رسید ({change}) است."
+            )
+
+        new_qty = prev_qty - change
+        item.current_quantity = new_qty
+        item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        for b in batches:
+            b.remaining_quantity = Decimal("0.000")
+            b.is_active = False
+
+    elif tx_type == "CONSUMPTION":
+        # Check if linked to an active invoice
+        if tx.invoice_id:
+            inv = db.query(Invoice).filter(Invoice.id == tx.invoice_id).first()
+            if inv and not inv.is_voided and not inv.is_deleted and inv.status not in ["VOID", "CANCELLED"]:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"امکان حذف مستقیم تراکنش مصرف فاکتور فعال #{tx.invoice_id} وجود ندارد. برای لغو مصرف، ابتدا فاکتور مربوطه را از بخش فاکتورها ابطال فرمایید تا تمام سوابق مالی و انبار به صورت خودکار و دقیق همگام شوند."
+                )
+
+        # Restore consumed quantity back to inventory and batches
+        restore_qty = abs(change)
+        new_qty = prev_qty + restore_qty
+        item.current_quantity = new_qty
+        item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        # Restore batch allocations if any
+        allocs = db.query(InventoryBatchAllocation).filter(
+            InventoryBatchAllocation.transaction_id == tx.id,
+            InventoryBatchAllocation.is_reversed == False
+        ).all()
+        for al in allocs:
+            batch = db.query(InventoryBatch).filter(InventoryBatch.id == al.batch_id).first()
+            if batch:
+                batch.remaining_quantity = Decimal(str(batch.remaining_quantity)) + Decimal(str(al.quantity_consumed))
+            al.is_reversed = True
+
+    elif tx_type in ("MANUAL_INCREASE", "COUNT_CORRECTION") and change > Decimal("0"):
+        if prev_qty < change:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"امکان حذف این افزایش وجود ندارد زیرا موجودی فعلی انبار ({prev_qty} {item.unit}) کمتر از مقدار افزوده شده ({change} {item.unit}) است و کسر آن منجر به موجودی منفی خواهد شد."
+            )
+        new_qty = prev_qty - change
+        item.current_quantity = new_qty
+        item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        needed = change
+        batches = db.query(InventoryBatch).filter(
+            InventoryBatch.item_id == item.id,
+            InventoryBatch.remaining_quantity > 0,
+            InventoryBatch.is_active == True
+        ).order_by(InventoryBatch.purchase_cost_per_unit.asc(), InventoryBatch.id.asc()).with_for_update().all()
+
+        for b in batches:
+            rem = Decimal(str(b.remaining_quantity))
+            take = min(rem, needed)
+            b.remaining_quantity = rem - take
+            needed -= take
+            if needed <= Decimal("0"):
+                break
+
+    elif tx_type in ("MANUAL_DECREASE", "COUNT_CORRECTION", "WASTE_SPOILAGE") and change < Decimal("0"):
+        restore_qty = abs(change)
+        new_qty = prev_qty + restore_qty
+        item.current_quantity = new_qty
+        item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        cost = Decimal(str(tx.unit_cost_snapshot or item.average_unit_cost or "0.00"))
+        tot_c = (restore_qty * cost).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        ts_str = now.strftime("%Y%m%d%H%M%S")
+        batch = InventoryBatch(
+            batch_number=f"BATCH-REV-{ts_str}-{item.id}",
+            item_id=item.id,
+            original_quantity=restore_qty,
+            remaining_quantity=restore_qty,
+            purchase_cost_per_unit=cost,
+            total_purchase_cost=tot_c,
+            receipt_date=now,
+            notes=f"برگشت حذف تراکنش {tx.transaction_number}",
+            is_active=True,
+            created_at=now
+        )
+        db.add(batch)
+
+    elif tx_type == "REVERSAL":
+        if prev_qty < change:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"امکان حذف این تراکنش بازگشت وجود ندارد زیرا موجودی فعلی انبار ({prev_qty}) کمتر از مقدار بازگشت ({change}) است."
+            )
+        new_qty = prev_qty - change
+        item.current_quantity = new_qty
+        item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    # Sync shopping list
+    if item.critical_threshold > 0:
+        if item.current_quantity <= item.critical_threshold:
+            sync_shopping_list_for_item(db, item)
+        else:
+            auto_entry = db.query(ShoppingListEntry).filter(
+                ShoppingListEntry.item_id == item.id,
+                ShoppingListEntry.is_auto_generated == True,
+                ShoppingListEntry.is_purchased == False
+            ).first()
+            if auto_entry:
+                db.delete(auto_entry)
+
+    # Soft delete and audit
+    tx.is_deleted = True
+    tx.deleted_at = now
+    tx.deleted_by_id = user_id
+    tx.deletion_reason = reason.strip() if reason and reason.strip() else "حذف و اصلاح توسط کاربر مجاز"
+
+    db.commit()
+    db.refresh(tx)
+    db.refresh(item)
+
+    return {
+        "success": True,
+        "message": f"تراکنش {tx.transaction_number} ({tx_type}) با موفقیت حذف شد و اثر موجودی آن در انبار تعدیل گردید.",
+        "transaction_id": tx.id,
+        "transaction_number": tx.transaction_number,
+        "item_id": item.id,
+        "item_name": item.name,
+        "new_quantity": float(item.current_quantity)
+    }

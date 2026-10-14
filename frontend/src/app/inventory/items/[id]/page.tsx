@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
-import { toPersianDigits } from '@/lib/utils';
+import { toPersianDigits, toJalaliDisplay } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 
 export default function ItemDetailPage() {
@@ -90,19 +90,24 @@ export default function ItemDetailPage() {
   }
 
   function formatDate(iso: string) {
+    if (!iso) return "—";
     try {
-      const d = new Date(iso);
-      return toPersianDigits(
-        d.toLocaleDateString('fa-IR', {
-          year: 'numeric',
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-      );
+      return toJalaliDisplay(iso, true);
     } catch {
-      return iso;
+      try {
+        const d = new Date(iso);
+        return toPersianDigits(
+          d.toLocaleDateString('fa-IR', {
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        );
+      } catch {
+        return iso;
+      }
     }
   }
 
@@ -299,7 +304,7 @@ export default function ItemDetailPage() {
                       </td>
                       <td className="py-3 px-4 text-slate-400 text-[11px]">{tx.created_by_name || 'سیستم'}</td>
                       <td className="py-3 px-4 text-slate-400 text-[11px] whitespace-nowrap">
-                        {formatDate(tx.created_at)}
+                        {tx.created_at_jalali || formatDate(tx.created_at)}
                       </td>
                     </tr>
                   );

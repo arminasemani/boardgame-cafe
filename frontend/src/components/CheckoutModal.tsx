@@ -31,6 +31,7 @@ export default function CheckoutModal({
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [customDiscount, setCustomDiscount] = useState<number>(0);
+  const [taxEnabled, setTaxEnabled] = useState<boolean>(true);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [settledResult, setSettledResult] = useState<any | null>(null);
@@ -312,6 +313,7 @@ export default function CheckoutModal({
           selected_order_item_ids: selectedOrderItemIds,
           selected_game_service_ids: selectedGameServiceIds,
           is_early_settlement: !isFullSettlement,
+          tax_enabled: preview?.tax_available ? taxEnabled : false,
         });
       } else if (effectiveTableId > 0) {
         res = await api.tables.checkout(effectiveTableId, {
@@ -479,6 +481,13 @@ export default function CheckoutModal({
                 </div>
               )}
 
+              {settledResult.tax_enabled && settledResult.tax_amount > 0 && (
+                <div className="flex justify-between text-amber-800 print:text-black font-medium">
+                  <span>{settledResult.tax_label || "مالیات ارزش افزوده"} ({toPersianDigits(settledResult.tax_rate)}٪):</span>
+                  <span className="font-mono font-bold">+{formatPrice(settledResult.tax_amount)}</span>
+                </div>
+              )}
+
               <div className="flex justify-between items-center text-sm font-black pt-2 border-t border-slate-300 print:border-black text-slate-900 print:text-black">
                 <span>مبلغ نهایی پرداخت‌شده:</span>
                 <span className="font-mono text-base font-black text-emerald-700 print:text-black">{formatPrice(settledResult.final_amount)}</span>
@@ -546,7 +555,10 @@ export default function CheckoutModal({
 
   const selectedSubtotal = selectedGameFee + selectedGameServicesFee + selectedOrdersFee;
   const totalDiscount = selectedMembershipDiscount + (Number(customDiscount) || 0);
-  const finalPayable = Math.max(0, selectedSubtotal - totalDiscount);
+  const taxableBase = Math.max(0, selectedSubtotal - totalDiscount);
+  const taxRate = preview?.tax_available ? (preview?.tax_rate || 0) : 0;
+  const taxAmount = taxEnabled && preview?.tax_available ? Math.round(taxableBase * (taxRate / 100)) : 0;
+  const finalPayable = taxableBase + taxAmount;
 
   const isFullSettlement =
     (allActivePlayers.length === 0 || selectedParticipantIds.length === allActivePlayers.length) &&
@@ -947,8 +959,8 @@ export default function CheckoutModal({
               }`}>
                 <div>
                   <div className="font-extrabold flex items-center gap-1.5 text-xs">
-                    <span>{isFullSettlement ? '🟢' : '⚡'}</span>
-                    <span>{isFullSettlement ? 'تسویه کامل و بستن نهایی میز' : 'تسویه زودهنگام اقلام انتخابی'}</span>
+                <span>{submitting ? "در حال ثبت..." : (isFullSettlement ? "تسویه و چاپ فاکتور" : "تسویه زودهنگام و چاپ")}</span>
+                <span>{submitting ? "در حال ثبت..." : (isFullSettlement ? "تسویه و چاپ فاکتور" : "تسویه زودهنگام و چاپ")}</span>
                   </div>
                   <p className="text-[11px] text-slate-600 mt-0.5">
                     {isFullSettlement
@@ -1246,6 +1258,29 @@ export default function CheckoutModal({
                 />
               </div>
 
+              {/* Tax Toggle (only if globally available) */}
+              {preview?.tax_available && (
+                <div className="flex justify-between items-center p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="applyTaxToggle"
+                      checked={taxEnabled}
+                      onChange={(e) => setTaxEnabled(e.target.checked)}
+                      className="w-4 h-4 text-amber-800 rounded-sm focus:ring-amber-500 cursor-pointer"
+                    />
+                    <label htmlFor="applyTaxToggle" className="text-xs font-bold text-slate-800 cursor-pointer">
+                      اعمال {preview.tax_label || "مالیات"} ({toPersianDigits(preview.tax_rate)}٪)
+                    </label>
+                  </div>
+                  {taxEnabled && (
+                    <span className="text-xs font-mono font-bold text-amber-800">
+                      +{formatPrice(taxAmount)}
+                    </span>
+                  )}
+                </div>
+              )}
+
               {/* Final Payable */}
               <div className="flex justify-between items-center pt-2 border-t border-slate-200 text-sm font-extrabold text-slate-900 bg-amber-50/50 p-2 rounded-xl">
                 <span>مبلغ قابل پرداخت نهایی:</span>
@@ -1332,7 +1367,7 @@ export default function CheckoutModal({
                 title="تسویه حساب و ارسال خودکار برای چاپ فاکتور"
               >
                 <span>🖨️</span>
-                <span>{submitting ? 'در حال ثبت...' : isFullSettlement ? 'تسویه و چاپ فاکتور' : 'تسویه زودهنگام و چاپ'}</span>
+                <span>{submitting ? "در حال ثبت..." : (isFullSettlement ? "تسویه و چاپ فاکتور" : "تسویه زودهنگام و چاپ")}</span>
                 <span className="font-mono text-xs opacity-90 mr-1">({formatPrice(finalPayable)})</span>
               </button>
             </div>

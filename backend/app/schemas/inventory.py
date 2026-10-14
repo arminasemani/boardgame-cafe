@@ -128,6 +128,12 @@ class StockAdjustmentOut(BaseModel):
     created_by_id: Optional[int] = None
     created_by_name: Optional[str] = None
     created_at: datetime
+    created_at_jalali: Optional[str] = None
+    is_deleted: Optional[bool] = False
+    deleted_at: Optional[datetime] = None
+    deleted_at_jalali: Optional[str] = None
+    deleted_by_id: Optional[int] = None
+    deletion_reason: Optional[str] = None
 
 
 # ----------------- Recipes and Ingredient Costs -----------------
@@ -283,6 +289,8 @@ class ItemMovementReport(BaseModel):
     unit: str
     date_from: datetime
     date_to: datetime
+    date_from_jalali: Optional[str] = None
+    date_to_jalali: Optional[str] = None
     opening_quantity: Decimal
     total_receipts: Decimal
     total_consumption: Decimal

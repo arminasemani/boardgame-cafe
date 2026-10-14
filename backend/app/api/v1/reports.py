@@ -179,7 +179,7 @@ def get_dashboard_stats(
 
     today_game_sales = sum(float(inv.game_service_fee or 0.0) for inv in paid_invoices)
     today_cafe_sales = sum(float(inv.orders_fee or 0.0) for inv in paid_invoices)
-    invoices_total = sum(float(inv.final_amount or 0.0) for inv in paid_invoices)
+    invoices_total = sum(float(inv.taxable_base if (getattr(inv, "taxable_base", None) is not None and float(inv.taxable_base) > 0) else (float(inv.final_amount or 0.0) - float(getattr(inv, "tax_amount", 0.0) or 0.0))) for inv in paid_invoices)
 
     # Legacy checkouts fallback: only if no invoices exist at all and session is not cancelled
     checkouts_total = 0.0
@@ -740,7 +740,7 @@ def get_financial_reports(
         start = datetime.combine(target_day, datetime.min.time())
         end = datetime.combine(target_day, datetime.max.time())
         inv_rev = (
-            db.query(func.coalesce(func.sum(Invoice.final_amount), 0.0))
+            db.query(func.coalesce(func.sum(Invoice.final_amount - Invoice.tax_amount), 0.0))
             .filter(
                 Invoice.created_at >= start,
                 Invoice.created_at <= end,
@@ -813,7 +813,7 @@ def get_financial_reports(
         fin_inv_q = fin_inv_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
     paid_invoices = fin_inv_q.all()
 
-    total_sales_paid_invoices = sum(float(inv.final_amount or 0.0) for inv in paid_invoices)
+    total_sales_paid_invoices = sum(float(inv.taxable_base if (getattr(inv, "taxable_base", None) is not None and float(inv.taxable_base) > 0) else (float(inv.final_amount or 0.0) - float(getattr(inv, "tax_amount", 0.0) or 0.0))) for inv in paid_invoices)
 
     total_paying_players = 0
     for inv in paid_invoices:

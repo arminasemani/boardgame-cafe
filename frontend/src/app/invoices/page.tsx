@@ -1493,6 +1493,17 @@ function safeIsoString(val?: any): string {
                         <span className="font-mono">- {formatPrice(inv.discount_amount)}</span>
                       </div>
                     )}
+                    {inv.tax_enabled && inv.tax_amount > 0 ? (
+                      <div className="flex justify-between text-amber-800 print:text-black font-medium">
+                        <span>{inv.tax_label || "مالیات ارزش افزوده"} ({toPersianDigits(inv.tax_rate)}٪):</span>
+                        <span className="font-mono">+{formatPrice(inv.tax_amount)}</span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between text-slate-400 print:text-black text-[10px]">
+                        <span>وضعیت مالیات:</span>
+                        <span>بدون مالیات</span>
+                      </div>
+                    )}
                     <div className="flex justify-between items-center text-xs sm:text-sm font-black text-slate-900 print:text-black pt-1 border-t border-slate-200 print:border-black">
                       <span>مبلغ قابل پرداخت نهایی:</span>
                       <span className="font-mono text-sm sm:text-base font-black">{formatPrice(inv.final_amount)}</span>
@@ -1600,6 +1611,21 @@ function safeIsoString(val?: any): string {
                   <span className="font-mono">- {formatPrice(viewInvoice.discount_amount)}</span>
                 </div>
               )}
+              <div className="flex justify-between text-slate-700 font-bold pt-1 border-t border-slate-200">
+                <span>جمع جزء (مبنای مشمول مالیات):</span>
+                <span className="font-mono">{formatPrice(viewInvoice.taxable_base || Math.max(0, (viewInvoice.subtotal || 0) - (viewInvoice.discount_amount || 0)))}</span>
+              </div>
+              {viewInvoice.tax_enabled && viewInvoice.tax_amount > 0 ? (
+                <div className="flex justify-between text-amber-800 font-bold">
+                  <span>{viewInvoice.tax_label || "مالیات ارزش افزوده"} ({toPersianDigits(viewInvoice.tax_rate)}٪):</span>
+                  <span className="font-mono">+{formatPrice(viewInvoice.tax_amount)}</span>
+                </div>
+              ) : (
+                <div className="flex justify-between text-slate-400 text-[10px]">
+                  <span>وضعیت مالیات:</span>
+                  <span>بدون مالیات (غیرفعال)</span>
+                </div>
+              )}
               <div className="flex justify-between text-slate-900 font-black text-sm pt-2 border-t border-slate-200">
                 <span>مبلغ نهایی پرداختی:</span>
                 <span className="font-mono text-rose-700">{formatPrice(viewInvoice.final_amount)}</span>
@@ -1647,12 +1673,24 @@ function safeIsoString(val?: any): string {
       {/* Edit Modal */}
       {editInvoice && (() => {
         const calcInterval = settings?.billing_interval_minutes || 30;
-        const calcBillableMins = editGameDuration > 0 ? Math.ceil(editGameDuration / calcInterval) * calcInterval : 0;
+        const calcGrace = settings?.billing_grace_period_minutes || settings?.grace_period_minutes || 0;
+        const calcLower = Math.floor(editGameDuration / calcInterval) * calcInterval;
+        const calcRem = editGameDuration - calcLower;
+        let calcBillableMins = 0;
+        if (editGameDuration <= 0) calcBillableMins = 0;
+        else if (calcRem === 0) calcBillableMins = editGameDuration;
+        else if (calcLower > 0 && calcRem <= calcGrace) calcBillableMins = calcLower;
+        else calcBillableMins = (Math.floor(editGameDuration / calcInterval) + 1) * calcInterval;
+        if (editGameDuration > 0 && calcBillableMins === 0) calcBillableMins = calcInterval;
+
         const calcBillableHours = calcBillableMins / 60;
         const calcGameServiceFee = editPlayerNumbers > 0 ? editPlayerNumbers * Math.round(calcBillableHours * editHourlyRate) : 0;
         const calcOrdersFee = (editCafeItems || []).reduce((acc, it) => acc + (it.total_price || ((it.quantity || 1) * (it.unit_price || 0)) || 0), 0);
         const calcSubtotal = calcGameServiceFee + calcOrdersFee;
-        const calcFinalAmount = Math.max(0, calcSubtotal - (editDiscount || 0));
+        const calcTaxableBase = Math.max(0, calcSubtotal - (editDiscount || 0));
+        const calcTaxRate = editInvoice.tax_enabled ? (editInvoice.tax_rate || settings?.tax_percent || 0) : 0;
+        const calcTaxAmount = editInvoice.tax_enabled ? Math.round(calcTaxableBase * (calcTaxRate / 100)) : 0;
+        const calcFinalAmount = calcTaxableBase + calcTaxAmount;
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
@@ -1917,6 +1955,12 @@ function safeIsoString(val?: any): string {
                     <span className="text-slate-400 block text-[10px]">تخفیف:</span>
                     <span className="font-mono font-bold text-rose-300">{formatPrice(editDiscount)}</span>
                   </div>
+                  {editInvoice.tax_enabled && calcTaxAmount > 0 && (
+                    <div>
+                      <span className="text-slate-400 block text-[10px]">مالیات ({toPersianDigits(calcTaxRate)}٪):</span>
+                      <span className="font-mono font-bold text-amber-300">+{formatPrice(calcTaxAmount)}</span>
+                    </div>
+                  )}
                   <div>
                     <span className="text-slate-400 block text-[10px]">مبلغ نهایی فاکتور:</span>
                     <span className="font-mono font-black text-amber-400 text-sm">{formatPrice(calcFinalAmount)}</span>
