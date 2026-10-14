@@ -1104,7 +1104,6 @@ def delete_inventory_transaction(
     tx_type = tx.transaction_type
 
     if tx_type == "RECEIPT":
-        # Check if batches created by this receipt have been consumed
         batches = db.query(InventoryBatch).filter(
             or_(
                 InventoryBatch.receipt_id == tx.receipt_id if tx.receipt_id else False,
@@ -1112,23 +1111,7 @@ def delete_inventory_transaction(
             )
         ).all()
 
-        total_orig = sum(Decimal(str(b.original_quantity)) for b in batches)
-        total_rem = sum(Decimal(str(b.remaining_quantity)) for b in batches)
-        consumed = total_orig - total_rem
-
-        if consumed > Decimal("0"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"امکان حذف این تراکنش رسید وجود ندارد زیرا بخشی از موجودی آن ({consumed} {item.unit}) در سفارشات کافه مصرف شده است. برای اصلاح موجودی، از ثبت تعدیل انبار استفاده فرمایید."
-            )
-
-        if prev_qty < change:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"امکان حذف این تراکنش رسید وجود ندارد زیرا موجودی فعلی انبار ({prev_qty}) کمتر از مقدار رسید ({change}) است."
-            )
-
-        new_qty = prev_qty - change
+        new_qty = max(Decimal("0.000"), prev_qty - change)
         item.current_quantity = new_qty
         item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -1164,12 +1147,7 @@ def delete_inventory_transaction(
             al.is_reversed = True
 
     elif tx_type in ("MANUAL_INCREASE", "COUNT_CORRECTION") and change > Decimal("0"):
-        if prev_qty < change:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"امکان حذف این افزایش وجود ندارد زیرا موجودی فعلی انبار ({prev_qty} {item.unit}) کمتر از مقدار افزوده شده ({change} {item.unit}) است و کسر آن منجر به موجودی منفی خواهد شد."
-            )
-        new_qty = prev_qty - change
+        new_qty = max(Decimal("0.000"), prev_qty - change)
         item.current_quantity = new_qty
         item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -1212,12 +1190,7 @@ def delete_inventory_transaction(
         db.add(batch)
 
     elif tx_type == "REVERSAL":
-        if prev_qty < change:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"امکان حذف این تراکنش بازگشت وجود ندارد زیرا موجودی فعلی انبار ({prev_qty}) کمتر از مقدار بازگشت ({change}) است."
-            )
-        new_qty = prev_qty - change
+        new_qty = max(Decimal("0.000"), prev_qty - change)
         item.current_quantity = new_qty
         item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 

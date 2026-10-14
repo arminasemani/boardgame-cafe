@@ -838,7 +838,13 @@ def settle_individual_participant(
         disc_pct = participant.customer.membership_level.discount_percent
         disc_amount = round((game_fee * disc_pct) / 100.0, 2)
 
-    final_amount = max(0.0, total_subtotal - disc_amount)
+    taxable_base = max(0.0, total_subtotal - disc_amount)
+    tax_available, tax_rate, tax_label = get_tax_settings(db)
+    apply_tax = tax_available
+    inv_tax_rate = tax_rate if apply_tax else 0.0
+    inv_tax_label = tax_label if apply_tax else None
+    inv_tax_amount = round(taxable_base * (inv_tax_rate / 100.0)) if apply_tax else 0.0
+    final_amount = max(0.0, taxable_base + inv_tax_amount)
     pts = 0
     if is_member and participant.customer_id:
         award_rate = get_points_award_rate(db)
@@ -872,6 +878,11 @@ def settle_individual_participant(
         game_service_fee=total_game_fee,
         orders_fee=allocated_orders_fee,
         discount_amount=disc_amount,
+        tax_enabled=apply_tax,
+        tax_rate=inv_tax_rate,
+        taxable_base=taxable_base,
+        tax_amount=inv_tax_amount,
+        tax_label=inv_tax_label,
         final_amount=final_amount,
         points_earned=pts,
         created_at=now,
@@ -1119,7 +1130,8 @@ def complete_session_checkout(
     selected_order_item_ids: Optional[List[int]] = None,
     selected_game_service_ids: Optional[List[int]] = None,
     is_early_settlement: bool = False,
-    checkout_data: Optional[Any] = None
+    checkout_data: Optional[Any] = None,
+    tax_enabled: Optional[bool] = None
 ) -> Dict[str, Any]:
     if checkout_data is not None:
         if hasattr(checkout_data, "payment_method"):
@@ -1132,6 +1144,8 @@ def complete_session_checkout(
             selected_order_item_ids = getattr(checkout_data, "selected_order_item_ids", selected_order_item_ids)
             selected_game_service_ids = getattr(checkout_data, "selected_game_service_ids", selected_game_service_ids)
             is_early_settlement = getattr(checkout_data, "is_early_settlement", is_early_settlement)
+            if hasattr(checkout_data, "tax_enabled") and checkout_data.tax_enabled is not None:
+                tax_enabled = checkout_data.tax_enabled
     """
     Checkout operation (supports both full session checkout and early/partial checkout):
     - Requirement 1: In dashboard checkout, any cafe item and any player entry can be selected for early settlement.
@@ -1250,10 +1264,23 @@ def complete_session_checkout(
     extra_services_fee = sum(float(gs.total_price) for gs in services_to_bill)
     total_game_fee += extra_services_fee
 
-    # 5. Financial totals
+    # 5. Financial totals & Tax calculation
     subtotal = total_game_fee + orders_fee
     total_discount = total_membership_discount + custom_discount_amount
-    final_amount = max(0.0, subtotal - total_discount)
+    taxable_base = max(0.0, subtotal - total_discount)
+
+    tax_available, tax_rate, tax_label = get_tax_settings(db)
+    if tax_enabled is not None:
+        apply_tax = bool(tax_enabled) and tax_available
+    elif checkout_data and getattr(checkout_data, "tax_enabled", None) is not None:
+        apply_tax = bool(checkout_data.tax_enabled) and tax_available
+    else:
+        apply_tax = tax_available
+
+    inv_tax_rate = tax_rate if apply_tax else 0.0
+    inv_tax_label = tax_label if apply_tax else None
+    inv_tax_amount = round(taxable_base * (inv_tax_rate / 100.0)) if apply_tax else 0.0
+    final_amount = max(0.0, taxable_base + inv_tax_amount)
 
     award_rate = get_points_award_rate(db)
     points_earned = int(final_amount * award_rate / 100) if all_club_members else 0
