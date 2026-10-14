@@ -258,7 +258,8 @@ def checkout_session(
         selected_participant_ids=checkout_in.selected_participant_ids,
         selected_order_item_ids=checkout_in.selected_order_item_ids,
         selected_game_service_ids=checkout_in.selected_game_service_ids,
-        is_early_settlement=checkout_in.is_early_settlement
+        is_early_settlement=checkout_in.is_early_settlement,
+        tax_enabled=checkout_in.tax_enabled
     )
 
 @router.post("/{session_id}/stop-game", response_model=SessionOut)
