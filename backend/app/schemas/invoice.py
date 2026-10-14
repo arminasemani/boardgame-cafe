@@ -54,6 +54,14 @@ class InvoiceOut(BaseModel):
     final_amount: float
     points_earned: int
 
+    # Tax Fields
+    tax_enabled: bool = False
+    tax_rate: float = 0.0
+    taxable_base: float = 0.0
+    tax_amount: float = 0.0
+    tax_label: Optional[str] = "مالیات ارزش افزوده"
+    total_payable: Optional[float] = None
+
     is_voided: bool
     voided_by_id: Optional[int] = None
     voided_at: Optional[datetime] = None
@@ -108,6 +116,13 @@ class InvoiceUpdate(BaseModel):
     payment_status: Optional[str] = None
     notes: Optional[str] = None
     created_at: Optional[datetime] = None
+
+    # Tax Fields
+    tax_enabled: Optional[bool] = None
+    tax_rate: Optional[float] = None
+    taxable_base: Optional[float] = None
+    tax_amount: Optional[float] = None
+    tax_label: Optional[str] = None
 
     cafe_items: Optional[List[InvoiceItemInput]] = None
     player_numbers: Optional[int] = None

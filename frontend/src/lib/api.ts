@@ -775,6 +775,11 @@ export const api = {
       a.click();
       document.body.removeChild(a);
     },
+    deleteTransaction: (id: number, reason?: string) =>
+      request<any>(`/inventory/transactions/${id}${reason ? `?reason=${encodeURIComponent(reason)}` : ""}`, {
+        method: "DELETE",
+      }),
+    getTransaction: (id: number) => request<any>(`/inventory/transactions/${id}`),
     getTransactions: (params?: { item_id?: number; transaction_type?: string; invoice_id?: number; receipt_id?: number; start_date?: string; end_date?: string; skip?: number; limit?: number }) => {
       const q = new URLSearchParams();
       if (params) {

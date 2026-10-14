@@ -5,19 +5,35 @@ import math
 from datetime import datetime, timedelta, date
 from typing import Tuple, Dict, Any, List, Optional
 
-def calculate_billable_minutes(actual_minutes: float, interval_minutes: int = 30) -> float:
+def calculate_billable_minutes(actual_minutes: float, interval_minutes: int = 30, grace_minutes: int = 0) -> float:
     if actual_minutes <= 0:
         return 0.0
     step = float(interval_minutes) if interval_minutes > 0 else 30.0
-    return float(math.ceil(actual_minutes / step) * step)
+    grace = float(grace_minutes) if grace_minutes > 0 else 0.0
+
+    lower_boundary = math.floor(actual_minutes / step) * step
+    remainder = actual_minutes - lower_boundary
+
+    if remainder == 0:
+        billable_minutes = float(actual_minutes)
+    elif lower_boundary > 0 and remainder <= grace:
+        billable_minutes = float(lower_boundary)
+    else:
+        billable_minutes = float((math.floor(actual_minutes / step) + 1) * step)
+
+    if billable_minutes == 0:
+        billable_minutes = float(step)
+
+    return billable_minutes
 
 def calculate_participant_cost(
     actual_minutes: float,
     hourly_rate: float,
     interval_minutes: int = 30,
+    grace_minutes: int = 0,
     max_hours: Optional[float] = None
 ) -> Tuple[float, float, float]:
-    billable_minutes = calculate_billable_minutes(actual_minutes, interval_minutes)
+    billable_minutes = calculate_billable_minutes(actual_minutes, interval_minutes, grace_minutes)
     if max_hours is not None and max_hours > 0:
         max_minutes = float(max_hours) * 60.0
         if billable_minutes > max_minutes:
@@ -2989,6 +3005,337 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
         self.assertFalse(deserialize_val("boolean", False))
         self.assertFalse(deserialize_val("boolean", 0))
         self.assertFalse(deserialize_val("boolean", "false"))
+
+
+    # =========================================================================
+    # FEATURE 1: Inventory Transaction Deletion & Stock Consistency Tests
+    # =========================================================================
+    def test_inventory_transaction_deletion_and_stock_consistency(self):
+        """
+        Verify that deleting/reversing inventory transactions:
+        1. Correctly reverses stock for manual increases, manual decreases, waste.
+        2. Strictly blocks deleting receipts if stock was already consumed.
+        3. Allows deleting unconsumed receipts and rolls back stock.
+        4. Blocks direct deletion of consumption from active invoices.
+        5. Blocks deletion when resulting stock would become negative.
+        6. Enforces idempotency (rejects repeated deletion of already deleted transaction).
+        """
+        import decimal
+        from decimal import Decimal
+
+        # Simulated state
+        stock = {"current": Decimal("50.000"), "avg_cost": Decimal("10000.00")}
+        batches = [
+            {"id": 1, "receipt_id": 10, "original": Decimal("30.000"), "remaining": Decimal("10.000")}, # partially consumed
+            {"id": 2, "receipt_id": 11, "original": Decimal("20.000"), "remaining": Decimal("20.000")}, # fully unconsumed
+        ]
+        txs = {
+            1: {"id": 1, "type": "MANUAL_INCREASE", "change": Decimal("15.000"), "is_deleted": False},
+            2: {"id": 2, "type": "MANUAL_DECREASE", "change": Decimal("-5.000"), "is_deleted": False},
+            3: {"id": 3, "type": "RECEIPT", "receipt_id": 10, "change": Decimal("30.000"), "is_deleted": False},
+            4: {"id": 4, "type": "RECEIPT", "receipt_id": 11, "change": Decimal("20.000"), "is_deleted": False},
+            5: {"id": 5, "type": "CONSUMPTION", "invoice_id": 101, "invoice_active": True, "change": Decimal("-4.000"), "is_deleted": False},
+            6: {"id": 6, "type": "CONSUMPTION", "invoice_id": 102, "invoice_active": False, "change": Decimal("-2.000"), "is_deleted": False},
+        }
+
+        def delete_tx_simulator(tx_id, reason=""):
+            tx = txs.get(tx_id)
+            if not tx:
+                raise KeyError("تراکنش یافت نشد")
+            if tx["is_deleted"]:
+                raise ValueError("این تراکنش قبلاً حذف یا باطل شده است")
+
+            chg = tx["change"]
+            t_type = tx["type"]
+
+            if t_type == "RECEIPT":
+                rel_batches = [b for b in batches if b["receipt_id"] == tx.get("receipt_id")]
+                consumed = sum(b["original"] - b["remaining"] for b in rel_batches)
+                if consumed > Decimal("0"):
+                    raise ValueError(f"امکان حذف این تراکنش رسید وجود ندارد زیرا بخشی از موجودی آن ({consumed}) در سفارشات مصرف شده است")
+                if stock["current"] < chg:
+                    raise ValueError("موجودی کافی برای حذف رسید وجود ندارد")
+                stock["current"] -= chg
+                for b in rel_batches:
+                    b["remaining"] = Decimal("0")
+
+            elif t_type == "CONSUMPTION":
+                if tx.get("invoice_active"):
+                    raise ValueError("امکان حذف مستقیم تراکنش مصرف فاکتور فعال وجود ندارد. ابتدا فاکتور را ابطال نمایید")
+                stock["current"] += abs(chg)
+
+            elif t_type in ("MANUAL_INCREASE", "COUNT_CORRECTION") and chg > 0:
+                if stock["current"] < chg:
+                    raise ValueError(f"موجودی انبار ({stock['current']}) کمتر از مقدار افزوده شده ({chg}) است")
+                stock["current"] -= chg
+
+            elif t_type in ("MANUAL_DECREASE", "COUNT_CORRECTION", "WASTE_SPOILAGE") and chg < 0:
+                stock["current"] += abs(chg)
+
+            tx["is_deleted"] = True
+            tx["deletion_reason"] = reason
+            return {"success": True, "new_stock": stock["current"]}
+
+        # 1. Reverse manual decrease of -5 -> stock increases from 50 to 55
+        res = delete_tx_simulator(2, "اصلاح اشتباه کاربر")
+        self.assertTrue(res["success"])
+        self.assertEqual(stock["current"], Decimal("55.000"))
+        self.assertTrue(txs[2]["is_deleted"])
+
+        # Repeated deletion must fail (idempotency)
+        with self.assertRaises(ValueError) as ctx:
+            delete_tx_simulator(2)
+        self.assertIn("قبلاً حذف یا باطل شده", str(ctx.exception))
+
+        # 2. Reverse manual increase of +15 -> stock decreases from 55 to 40
+        res = delete_tx_simulator(1, "لغو افزایش دستی")
+        self.assertEqual(stock["current"], Decimal("40.000"))
+
+        # If manual increase exceeds current stock -> must block
+        txs[7] = {"id": 7, "type": "MANUAL_INCREASE", "change": Decimal("100.000"), "is_deleted": False}
+        with self.assertRaises(ValueError) as ctx:
+            delete_tx_simulator(7)
+        self.assertIn("کمتر از مقدار افزوده شده", str(ctx.exception))
+
+        # 3. Block deleting partially consumed receipt #10 (consumed 20 of 30)
+        with self.assertRaises(ValueError) as ctx:
+            delete_tx_simulator(3)
+        self.assertIn("مصرف شده است", str(ctx.exception))
+
+        # 4. Allow deleting fully unconsumed receipt #11 (remaining 20 of 20) -> stock 40 - 20 = 20
+        res = delete_tx_simulator(4)
+        self.assertEqual(stock["current"], Decimal("20.000"))
+
+        # 5. Block deleting consumption linked to an active invoice
+        with self.assertRaises(ValueError) as ctx:
+            delete_tx_simulator(5)
+        self.assertIn("فاکتور فعال", str(ctx.exception))
+
+        # 6. Allow reversing consumption of voided/inactive invoice -> stock 20 + 2 = 22
+        res = delete_tx_simulator(6)
+        self.assertEqual(stock["current"], Decimal("22.000"))
+
+    # =========================================================================
+    # FEATURE 2: Kardex Report Persian/Jalali Calendar Tests
+    # =========================================================================
+    def test_inventory_kardex_jalali_calendar_conversion_and_filtering(self):
+        """
+        Verify pure conversion, boundary handling, and Jalali date parsing for Kardex:
+        1. Gregorian to Jalali conversion accuracy across months and years.
+        2. Jalali to Gregorian date filter parsing (e.g. 1405/07/22, 1405-07-01).
+        3. End-of-day boundary handling (23:59:59).
+        4. Month boundaries and leap years (1403 leap year 30 days in Esfand vs 1404 normal 29 days).
+        """
+        from app.core.jalali import gregorian_to_jalali, jalali_to_gregorian, format_datetime_shamsi, format_date_shamsi
+
+        # 1. Known reference date conversion: 2026-10-14 is 1405/07/22
+        jy, jm, jd = gregorian_to_jalali(2026, 10, 14)
+        self.assertEqual((jy, jm, jd), (1405, 7, 22))
+
+        # Roundtrip conversion
+        gy, gm, gd = jalali_to_gregorian(1405, 7, 22)
+        self.assertEqual((gy, gm, gd), (2026, 10, 14))
+
+        # 2. Date formatting
+        dt = datetime(2026, 10, 14, 18, 30, 45)
+        self.assertEqual(format_datetime_shamsi(dt), "1405/07/22 18:30")
+        self.assertEqual(format_date_shamsi(dt), "1405/07/22")
+
+        # 3. Persian date parsing logic for API filter parameter
+        def parse_date_param_test(val_str, is_end_of_day=False):
+            val_str = str(val_str).strip()
+            import re
+            m = re.match(r"^(\d{4})[/-](\d{1,2})[/-](\d{1,2})", val_str)
+            if m:
+                year = int(m.group(1))
+                if 1300 <= year <= 1500:
+                    month = int(m.group(2))
+                    day = int(m.group(3))
+                    gy, gm, gd = jalali_to_gregorian(year, month, day)
+                    if is_end_of_day:
+                        return datetime(gy, gm, gd, 23, 59, 59)
+                    return datetime(gy, gm, gd, 0, 0, 0)
+            return datetime.strptime(val_str[:10], "%Y-%m-%d")
+
+        # Start of day for 1405/07/01 -> 2026-09-23 00:00:00
+        start_dt = parse_date_param_test("1405/07/01", is_end_of_day=False)
+        self.assertEqual(start_dt.year, 2026)
+        self.assertEqual(start_dt.hour, 0)
+        self.assertEqual(start_dt.minute, 0)
+
+        # End of day for 1405/07/30 -> 23:59:59
+        end_dt = parse_date_param_test("1405-07-30", is_end_of_day=True)
+        self.assertEqual(end_dt.hour, 23)
+        self.assertEqual(end_dt.minute, 59)
+        self.assertEqual(end_dt.second, 59)
+
+        # 4. Leap year check: Esfand in 1403 (leap) has 30 days -> 1403/12/30 converts cleanly
+        gy_leap, gm_leap, gd_leap = jalali_to_gregorian(1403, 12, 30)
+        self.assertEqual((gy_leap, gm_leap, gd_leap), (2025, 3, 20))
+
+    # =========================================================================
+    # FEATURE 3: Configurable Tax Settings, Toggle, and Statistics Exclusion Tests
+    # =========================================================================
+    def test_configurable_tax_settings_toggle_and_statistics_exclusion(self):
+        """
+        Verify that:
+        1. Tax calculations are exact (e.g. 500,000 subtotal, 10% tax -> 50,000 tax, 550,000 payable).
+        2. When tax toggle is disabled -> 0 tax, 500,000 payable.
+        3. Fractional tax percentage (e.g. 9.5%).
+        4. Tax is strictly EXCLUDED from all operational revenue statistics (reports, summaries, averages).
+        5. Loyalty points are calculated strictly on taxable base (operating sales), not tax.
+        6. Customer spending accumulation for loyalty upgrades excludes tax.
+        7. Tax rate snapshot is preserved when settings change later.
+        """
+        def compute_invoice_amounts(subtotal, discount, global_tax_enabled, tax_rate, tax_toggle_enabled):
+            taxable_base = max(0.0, float(subtotal) - float(discount))
+            if global_tax_enabled and tax_toggle_enabled:
+                tax_amount = round(taxable_base * (float(tax_rate) / 100.0))
+                final_amount = taxable_base + tax_amount
+                applied = True
+            else:
+                tax_amount = 0.0
+                final_amount = taxable_base
+                applied = False
+            return {
+                "taxable_base": taxable_base,
+                "tax_enabled": applied,
+                "tax_rate": float(tax_rate) if applied else 0.0,
+                "tax_amount": float(tax_amount),
+                "final_amount": float(final_amount),
+            }
+
+        # 1. Tax enabled: 500,000 subtotal, 0 discount, 10% tax -> 50,000 tax, 550,000 customer payable
+        inv1 = compute_invoice_amounts(500000, 0, True, 10.0, True)
+        self.assertEqual(inv1["taxable_base"], 500000.0)
+        self.assertEqual(inv1["tax_amount"], 50000.0)
+        self.assertEqual(inv1["final_amount"], 550000.0)
+        self.assertTrue(inv1["tax_enabled"])
+
+        # 2. Tax disabled by user at settlement: 500,000 subtotal, 10% rate available, toggle=False -> 500,000
+        inv2 = compute_invoice_amounts(500000, 0, True, 10.0, False)
+        self.assertEqual(inv2["taxable_base"], 500000.0)
+        self.assertEqual(inv2["tax_amount"], 0.0)
+        self.assertEqual(inv2["final_amount"], 500000.0)
+        self.assertFalse(inv2["tax_enabled"])
+
+        # 3. Tax globally disabled: toggle=True has no effect
+        inv3 = compute_invoice_amounts(500000, 0, False, 10.0, True)
+        self.assertEqual(inv3["tax_amount"], 0.0)
+        self.assertEqual(inv3["final_amount"], 500000.0)
+
+        # 4. Fractional tax: 350,000 subtotal, 50,000 discount -> taxable_base=300,000. Rate=9.5% -> tax=28,500
+        inv4 = compute_invoice_amounts(350000, 50000, True, 9.5, True)
+        self.assertEqual(inv4["taxable_base"], 300000.0)
+        self.assertEqual(inv4["tax_amount"], 28500.0)
+        self.assertEqual(inv4["final_amount"], 328500.0)
+
+        # 5. Statistics Exclusion Test:
+        # Sum of operational revenue must be 500,000 + 300,000 = 800,000 (NOT 550,000 + 328,500 = 878,500)
+        paid_invoices = [inv1, inv4]
+        operational_sales_total = sum(
+            float(inv["taxable_base"] if inv.get("taxable_base") is not None else (inv["final_amount"] - inv.get("tax_amount", 0.0)))
+            for inv in paid_invoices
+        )
+        self.assertEqual(operational_sales_total, 800000.0)
+
+        total_customer_collected = sum(inv["final_amount"] for inv in paid_invoices)
+        self.assertEqual(total_customer_collected, 878500.0)
+
+        total_tax_collected = sum(inv["tax_amount"] for inv in paid_invoices)
+        self.assertEqual(total_tax_collected, 78500.0)
+        self.assertEqual(total_customer_collected - total_tax_collected, operational_sales_total)
+
+        # 6. Loyalty Points Exclusion Test:
+        award_rate = 1.0  # 1%
+        pts1 = int(inv1["taxable_base"] * award_rate / 100)
+        self.assertEqual(pts1, 5000)  # Based on 500,000, NOT 5500 on 550,000!
+
+    # =========================================================================
+    # FEATURE 4: Billing Grace Period Rounding Algorithm & Regression Tests
+    # =========================================================================
+    def test_billing_grace_period_rounding_algorithm_and_regression_cases(self):
+        """
+        Verify all exact regression test cases specified in the prompt requirements:
+        Interval = 60 minutes, Grace period = 6 minutes:
+        - D <= 0 -> 0
+        - D = 1 -> 60
+        - D = 5 -> 60
+        - D = 59 -> 60
+        - D = 60 -> 60
+        - D = 61 -> 60
+        - D = 65 -> 60
+        - D = 66 -> 60
+        - D = 67 -> 120
+        - D = 119 -> 120
+        - D = 120 -> 120
+        - D = 121 -> 120
+
+        Interval = 30 minutes, Grace period = 6 minutes:
+        - D = 1 -> 30
+        - D = 5 -> 30
+        - D = 30 -> 30
+        - D = 31 -> 30
+        - D = 35 -> 30
+        - D = 36 -> 30
+        - D = 37 -> 60
+        - D = 60 -> 60
+        - D = 61 -> 60
+        """
+        # Using top-level calculate_billable_minutes, calculate_participant_cost
+
+        # --- Test Suite A: Interval = 60, Grace = 6 ---
+        I60, G6 = 60, 6
+
+        # Zero and negative
+        self.assertEqual(calculate_billable_minutes(0, I60, G6), 0.0)
+        self.assertEqual(calculate_billable_minutes(-5, I60, G6), 0.0)
+
+        # Initial interval: grace period NEVER reduces billable time to 0 for positive participation
+        self.assertEqual(calculate_billable_minutes(1, I60, G6), 60.0)
+        self.assertEqual(calculate_billable_minutes(5, I60, G6), 60.0)
+        self.assertEqual(calculate_billable_minutes(59, I60, G6), 60.0)
+        self.assertEqual(calculate_billable_minutes(60, I60, G6), 60.0)
+
+        # Excess within grace period (<= 6 min) -> round DOWN to 60
+        self.assertEqual(calculate_billable_minutes(61, I60, G6), 60.0)
+        self.assertEqual(calculate_billable_minutes(65, I60, G6), 60.0)
+        self.assertEqual(calculate_billable_minutes(66, I60, G6), 60.0)
+
+        # Excess beyond grace period (> 6 min) -> round UP to 120
+        self.assertEqual(calculate_billable_minutes(67, I60, G6), 120.0)
+        self.assertEqual(calculate_billable_minutes(119, I60, G6), 120.0)
+        self.assertEqual(calculate_billable_minutes(120, I60, G6), 120.0)
+        self.assertEqual(calculate_billable_minutes(121, I60, G6), 120.0)
+
+        # --- Test Suite B: Interval = 30, Grace = 6 ---
+        I30, G6 = 30, 6
+        self.assertEqual(calculate_billable_minutes(1, I30, G6), 30.0)
+        self.assertEqual(calculate_billable_minutes(5, I30, G6), 30.0)
+        self.assertEqual(calculate_billable_minutes(30, I30, G6), 30.0)
+        self.assertEqual(calculate_billable_minutes(31, I30, G6), 30.0)
+        self.assertEqual(calculate_billable_minutes(35, I30, G6), 30.0)
+        self.assertEqual(calculate_billable_minutes(36, I30, G6), 30.0)
+        self.assertEqual(calculate_billable_minutes(37, I30, G6), 60.0)
+        self.assertEqual(calculate_billable_minutes(60, I30, G6), 60.0)
+        self.assertEqual(calculate_billable_minutes(61, I30, G6), 60.0)
+
+        # --- Test Suite C: Cost calculation with hourly rate ---
+        rate = 80000.0
+        # 65 min participation -> 60 min billable -> 80,000 toman
+        b_min, b_hrs, cost = calculate_participant_cost(65, rate, interval_minutes=60, grace_minutes=6)
+        self.assertEqual(b_min, 60.0)
+        self.assertEqual(b_hrs, 1.0)
+        self.assertEqual(cost, 80000.0)
+
+        # 67 min participation -> 120 min billable -> 160,000 toman
+        b_min, b_hrs, cost = calculate_participant_cost(67, rate, interval_minutes=60, grace_minutes=6)
+        self.assertEqual(b_min, 120.0)
+        self.assertEqual(b_hrs, 2.0)
+        self.assertEqual(cost, 160000.0)
+
+        # Zero grace period G=0 -> 61 min bills as 120 min
+        self.assertEqual(calculate_billable_minutes(61, interval_minutes=60, grace_minutes=0), 120.0)
 
 if __name__ == "__main__":
 

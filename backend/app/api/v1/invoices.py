@@ -365,7 +365,8 @@ def update_invoice(
                 dur_mins = max(dur_mins, act_min)
                 p_rate = float(g_item.unit_price if g_item.unit_price is not None else rate)
                 max_h = get_max_billable_hours(db)
-                b_min, b_hrs, cost = calculate_participant_cost(act_min, p_rate, interval, max_hours=max_h)
+                grace = get_billing_grace_period_minutes(db)
+                b_min, b_hrs, cost = calculate_participant_cost(act_min, p_rate, interval, grace_minutes=grace, max_hours=max_h)
                 tot_price = float(g_item.total_price if g_item.total_price is not None else cost)
 
                 new_gs = InvoiceItem(
@@ -396,7 +397,8 @@ def update_invoice(
                 get_game_service_hourly_price(db)
             ))
             max_h = get_max_billable_hours(db)
-            b_min, b_hrs, cost = calculate_participant_cost(dur_mins, rate, interval, max_hours=max_h)
+            grace = get_billing_grace_period_minutes(db)
+            b_min, b_hrs, cost = calculate_participant_cost(dur_mins, rate, interval, grace_minutes=grace, max_hours=max_h)
 
             if player_count > 0:
                 for idx in range(1, player_count + 1):
@@ -487,14 +489,31 @@ def update_invoice(
             raise HTTPException(status_code=400, detail="مبلغ تخفیف نمی‌تواند منفی باشد")
         invoice.discount_amount = new_discount
 
-    invoice.final_amount = max(0.0, invoice.subtotal - invoice.discount_amount)
+    taxable_base = max(0.0, invoice.subtotal - invoice.discount_amount)
+    invoice.taxable_base = taxable_base
+
+    if "tax_enabled" in update_data and update_data["tax_enabled"] is not None:
+        invoice.tax_enabled = bool(update_data["tax_enabled"])
+
+    if getattr(invoice, "tax_enabled", False):
+        t_rate = float(invoice.tax_rate or 0.0)
+        if t_rate <= 0.0:
+            g_en, g_r, g_l = get_tax_settings(db)
+            t_rate = g_r
+            invoice.tax_rate = t_rate
+            invoice.tax_label = g_l
+        invoice.tax_amount = round(taxable_base * (t_rate / 100.0))
+        invoice.final_amount = taxable_base + invoice.tax_amount
+    else:
+        invoice.tax_amount = 0.0
+        invoice.final_amount = taxable_base
 
     # Sync payments
     if invoice.payments:
         if len(invoice.payments) == 1:
             invoice.payments[0].amount = invoice.final_amount
             if "payment_method" in update_data and update_data["payment_method"]:
-                invoice.payments[0].payment_method = update_data["payment_method"]
+                invoice.payments[0].payment_method = invoice.payment_method
             if "created_at" in update_data and update_data["created_at"]:
                 invoice.payments[0].created_at = update_data["created_at"]
     else:
@@ -508,7 +527,7 @@ def update_invoice(
         db.add(pmt)
 
     pts_rate = get_points_award_rate(db)
-    invoice.points_earned = int(invoice.final_amount * (pts_rate / 100.0))
+    invoice.points_earned = int(taxable_base * (pts_rate / 100.0))
 
     db.commit()
     db.refresh(invoice)

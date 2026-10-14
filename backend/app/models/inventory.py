@@ -141,6 +141,11 @@ class InventoryTransaction(Base):
     created_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False, index=True)
 
+    is_deleted = Column(Boolean, default=False, nullable=False, index=True)
+    deleted_at = Column(DateTime, nullable=True)
+    deleted_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    deletion_reason = Column(String(255), nullable=True)
+
     # Relationships
     item = relationship("InventoryItem", back_populates="transactions")
     receipt = relationship("StockReceipt", back_populates="transactions")

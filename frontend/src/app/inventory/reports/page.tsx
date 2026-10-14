@@ -3,7 +3,8 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
-import { toPersianDigits } from '@/lib/utils';
+import { toPersianDigits, toJalaliDisplay } from '@/lib/utils';
+import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 import { showToast } from '@/components/Toast';
 
 export default function InventoryReportsPage() {
@@ -162,19 +163,24 @@ export default function InventoryReportsPage() {
   }
 
   function formatDate(iso: string) {
+    if (!iso) return "—";
     try {
-      const d = new Date(iso);
-      return toPersianDigits(
-        d.toLocaleDateString('fa-IR', {
-          year: 'numeric',
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-      );
+      return toJalaliDisplay(iso, true);
     } catch {
-      return iso;
+      try {
+        const d = new Date(iso);
+        return toPersianDigits(
+          d.toLocaleDateString('fa-IR', {
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        );
+      } catch {
+        return iso;
+      }
     }
   }
 
@@ -279,36 +285,25 @@ export default function InventoryReportsPage() {
                   </select>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
-                    از تاریخ:
-                  </label>
-                  <input
-                    type="date"
-                    value={dateFrom}
-                    onChange={(e) => setDateFrom(e.target.value)}
-                    className="text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <ShamsiDateFilter
+                    startDate={dateFrom}
+                    endDate={dateTo}
+                    onChange={(s, e) => {
+                      setDateFrom(s);
+                      setDateTo(e);
+                    }}
+                    title="فیلتر بازه زمانی کاردکس (شمسی):"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
-                    تا تاریخ:
-                  </label>
-                  <input
-                    type="date"
-                    value={dateTo}
-                    onChange={(e) => setDateTo(e.target.value)}
-                    className="text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-
-                <div className="pt-4">
                   <button
                     onClick={loadMovementReport}
-                    className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+                    className="w-full py-2.5 px-5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5"
                   >
-                    اعمال فیلتر
+                    <span>✓</span>
+                    <span>اعمال فیلتر کاردکس</span>
                   </button>
                 </div>
               </div>
@@ -452,7 +447,7 @@ export default function InventoryReportsPage() {
                                   {tx.reason || tx.notes || '—'}
                                 </td>
                                 <td className="py-2.5 text-slate-400 text-[11px] whitespace-nowrap">
-                                  {formatDate(tx.created_at)}
+                                  {tx.created_at_jalali || formatDate(tx.created_at)}
                                 </td>
                               </tr>
                             );

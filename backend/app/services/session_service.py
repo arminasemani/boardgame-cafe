@@ -14,6 +14,8 @@ from app.models.invoice import Invoice, InvoiceItem, Payment
 from app.services.billing_service import (
     get_game_service_hourly_price,
     get_billing_interval_minutes,
+    get_billing_grace_period_minutes,
+    get_tax_settings,
     get_points_award_rate,
     calculate_billable_minutes,
     calculate_participant_cost,
@@ -39,8 +41,8 @@ def get_current_hourly_rate(db: Session) -> float:
 def get_rounding_minutes(db: Session) -> int:
     return get_billing_interval_minutes(db)
 
-def calculate_billed_duration(duration_minutes: float, rounding_step: int = 30) -> Tuple[float, float]:
-    billable_min = calculate_billable_minutes(duration_minutes, rounding_step)
+def calculate_billed_duration(duration_minutes: float, rounding_step: int = 30, grace_minutes: int = 0) -> Tuple[float, float]:
+    billable_min = calculate_billable_minutes(duration_minutes, rounding_step, grace_minutes)
     return billable_min, billable_min / 60.0
 
 def start_game_session(
@@ -429,10 +431,8 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
     
     now = datetime.utcnow()
     interval_minutes = get_billing_interval_minutes(db)
+    grace_minutes = get_billing_grace_period_minutes(db)
     current_hourly_rate = get_game_service_hourly_price(db)
-    max_hours = get_max_billable_hours(db)
-    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
-    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
     max_hours = get_max_billable_hours(db)
     tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
     table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
@@ -457,7 +457,7 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
             running_min = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
             act_dur = float(p.actual_minutes or 0.0) + running_min
         rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate >= 0) else table_effective_rate
-        b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, max_hours=max_hours)
+        b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
 
         charge = p.total_charge if (is_already_settled and p.total_charge > 0) else cost
 
@@ -628,7 +628,12 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
                         total_membership_discount += p_disc
 
     discount_amount = total_membership_discount
-    final_amount = max(0.0, subtotal - discount_amount)
+    taxable_base = max(0.0, subtotal - discount_amount)
+    tax_available, tax_rate, tax_label = get_tax_settings(db)
+    tax_amount = round(taxable_base * (tax_rate / 100.0)) if tax_available else 0.0
+    total_payable_with_tax = taxable_base + round(taxable_base * (tax_rate / 100.0))
+    total_payable_without_tax = taxable_base
+    final_amount = total_payable_without_tax
 
     award_rate = get_points_award_rate(db)
     points_to_earn = int(final_amount * award_rate / 100) if attached_customers else 0
@@ -675,6 +680,13 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
         "membership_discount_percent": best_discount_percent,
         "discount_amount": discount_amount,
         "final_amount": final_amount,
+        "tax_available": tax_available,
+        "tax_rate": tax_rate,
+        "tax_label": tax_label,
+        "taxable_base": taxable_base,
+        "tax_amount": tax_amount,
+        "total_payable_with_tax": total_payable_with_tax,
+        "total_payable_without_tax": total_payable_without_tax,
         "points_to_earn": points_to_earn,
         "points_per_customer": points_per_customer,
         "orders_items": orders_summary,
@@ -761,13 +773,14 @@ def settle_individual_participant(
     participant.status = "completed"
 
     interval_minutes = get_billing_interval_minutes(db)
+    grace_minutes = get_billing_grace_period_minutes(db)
     max_hours = get_max_billable_hours(db)
     dur_min = max(0.0, (to_utc_naive(now) - to_utc_naive(participant.join_time)).total_seconds() / 60.0)
     tbl_rate = getattr(participant.session.table, 'custom_hourly_rate', None) if (participant.session and participant.session.table) else None
     eff_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else get_game_service_hourly_price(db)
     rate = participant.applied_hourly_rate if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate >= 0) else eff_rate
     
-    b_min, b_hrs, cost = calculate_participant_cost(dur_min, rate, interval_minutes, max_hours=max_hours)
+    b_min, b_hrs, cost = calculate_participant_cost(dur_min, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
     game_fee = float(custom_fee) if custom_fee is not None else cost
 
     participant.actual_minutes = round(dur_min, 1)
@@ -1058,7 +1071,7 @@ def update_participant_times(
     act_dur = max(0.0, (to_utc_naive(ref_end) - to_utc_naive(join_time)).total_seconds() / 60.0)
     max_hours = get_max_billable_hours(db)
     rate = float(participant.applied_hourly_rate) if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate >= 0) else get_game_service_hourly_price(db)
-    b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, max_hours=max_hours)
+    b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
 
     participant.actual_minutes = round(act_dur, 1)
     participant.billable_minutes = b_min
@@ -1137,10 +1150,8 @@ def complete_session_checkout(
 
     now = datetime.utcnow()
     interval_minutes = get_billing_interval_minutes(db)
+    grace_minutes = get_billing_grace_period_minutes(db)
     current_hourly_rate = get_game_service_hourly_price(db)
-    max_hours = get_max_billable_hours(db)
-    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
-    table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
     max_hours = get_max_billable_hours(db)
     tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
     table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
@@ -1194,7 +1205,7 @@ def complete_session_checkout(
             running_min = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
             act_dur = float(p.actual_minutes or 0.0) + running_min
         rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate >= 0) else table_effective_rate
-        b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, max_hours=max_hours)
+        b_min, b_hrs, cost = calculate_participant_cost(act_dur, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
         p.actual_minutes = round(act_dur, 1)
         p.billable_minutes = b_min
         p.total_charge = cost
@@ -1323,6 +1334,11 @@ def complete_session_checkout(
         orders_fee=orders_fee,
         subtotal=subtotal,
         discount_amount=total_discount,
+        tax_enabled=apply_tax,
+        tax_rate=inv_tax_rate,
+        taxable_base=taxable_base,
+        tax_amount=inv_tax_amount,
+        tax_label=inv_tax_label,
         final_amount=final_amount,
         points_earned=points_earned,
         notes=inv_notes

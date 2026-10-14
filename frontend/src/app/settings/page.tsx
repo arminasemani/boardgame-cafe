@@ -17,6 +17,11 @@ export default function SettingsPage() {
   // Global Cafe Settings
   const [hourlyRate, setHourlyRate] = useState<number>(80000);
   const [roundingMinutes, setRoundingMinutes] = useState<number>(30);
+  const [gracePeriodMinutes, setGracePeriodMinutes] = useState<number>(0);
+  const [taxEnabled, setTaxEnabled] = useState<boolean>(false);
+  const [taxPercent, setTaxPercent] = useState<number>(10.0);
+  const [taxLabel, setTaxLabel] = useState<string>("مالیات ارزش افزوده");
+  const [savingTax, setSavingTax] = useState(false);
   const [maxBillableHours, setMaxBillableHours] = useState<number | ''>('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [cafeName, setCafeName] = useState<string>('کافه بردگیم');
@@ -98,6 +103,10 @@ export default function SettingsPage() {
         }
         setHourlyRate(settingsData.game_service_hourly_price_per_person || settingsData.hourly_rate_per_person || 80000);
         setRoundingMinutes(settingsData.billing_interval_minutes || settingsData.rounding_minutes || 30);
+        setGracePeriodMinutes(settingsData.billing_grace_period_minutes ?? settingsData.grace_period_minutes ?? 0);
+        setTaxEnabled(Boolean(settingsData.tax_enabled));
+        setTaxPercent(settingsData.tax_percent ?? settingsData.tax_rate ?? 10.0);
+        setTaxLabel(settingsData.tax_label || "مالیات ارزش افزوده");
         setMaxBillableHours(
           settingsData.max_billable_hours_per_person !== undefined && settingsData.max_billable_hours_per_person !== null && settingsData.max_billable_hours_per_person > 0
             ? settingsData.max_billable_hours_per_person
@@ -149,6 +158,8 @@ export default function SettingsPage() {
         game_service_hourly_price_per_person: Number(hourlyRate),
         rounding_minutes: Number(roundingMinutes),
         billing_interval_minutes: Number(roundingMinutes),
+        billing_grace_period_minutes: Number(gracePeriodMinutes),
+        grace_period_minutes: Number(gracePeriodMinutes),
         max_billable_hours_per_person: maxBillableHours !== '' && Number(maxBillableHours) > 0 ? Number(maxBillableHours) : null,
         max_game_service_hours: maxBillableHours !== '' && Number(maxBillableHours) > 0 ? Number(maxBillableHours) : null,
       };
@@ -161,7 +172,25 @@ export default function SettingsPage() {
     }
   }
 
-  async function handleSaveShares(e: React.FormEvent) {
+  async function handleSaveTaxSettings(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingTax(true);
+    try {
+      await api.settings.update({
+        tax_enabled: Boolean(taxEnabled),
+        tax_percent: Number(taxPercent),
+        tax_rate: Number(taxPercent),
+        tax_label: taxLabel.trim() || "مالیات ارزش افزوده",
+      });
+      showToast("تنظیمات مالیات با موفقیت ذخیره شد", "success");
+    } catch (err: any) {
+      showToast(err.message || "خطا در ذخیره تنظیمات مالیات", "error");
+    } finally {
+      setSavingTax(false);
+    }
+  }
+
+    async function handleSaveShares(e: React.FormEvent) {
     e.preventDefault();
     setSavingSettings(true);
     try {
@@ -588,7 +617,7 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        <form onSubmit={handleSaveRates} className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs items-end">
+        <form onSubmit={handleSaveRates} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs items-end">
           <div>
             <label className="block font-bold text-slate-700 mb-1">نرخ هر ساعت بازی هر نفر (تومان):</label>
             <input
@@ -616,6 +645,22 @@ export default function SettingsPage() {
           </div>
 
           <div>
+            <label className="block font-bold text-slate-700 mb-1">زمان بخشش (دقیقه):</label>
+            <input
+              type="number"
+              min="0"
+              step="1"
+              value={gracePeriodMinutes}
+              onChange={(e) => setGracePeriodMinutes(Math.max(0, Number(e.target.value)))}
+              placeholder="مثلاً: ۶ دقیقه"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm font-bold text-slate-900 text-left"
+            />
+            <span className="text-[10px] text-slate-400 mt-1 block">
+              بخشش اضافه زمان در پایان هر بازه (هیچ‌گاه کل زمان را صفر نمی‌کند)
+            </span>
+          </div>
+
+          <div>
             <label className="block font-bold text-slate-700 mb-1">سقف ساعت بازی هر نفر (ساعت):</label>
             <input
               type="number"
@@ -628,13 +673,84 @@ export default function SettingsPage() {
             />
           </div>
 
-          <div className="sm:col-span-3">
+          <div className="sm:col-span-2 lg:col-span-4">
             <button
               type="submit"
               disabled={savingSettings}
               className="py-2.5 px-6 bg-amber-800 hover:bg-amber-900 text-white rounded-xl font-bold shadow-xs transition-all disabled:opacity-50"
             >
               {savingSettings ? 'در حال ذخیره...' : 'ذخیره تنظیمات نرخ و سقف'}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Tax Settings Card - تنظیمات مالیات */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <span className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-900 font-black text-lg flex items-center justify-center">
+              🧾
+            </span>
+            <div>
+              <h3 className="font-extrabold text-base text-slate-900">تنظیمات مالیات ارزش افزوده</h3>
+              <p className="text-xs text-slate-400">
+                پیکربندی درصد مالیات و فعال‌سازی سراسری برای تسویه حساب فاکتورها (به عنوان درآمد عملیاتی شمرده نمی‌شود)
+              </p>
+            </div>
+          </div>
+          <span className={`text-xs font-bold px-3 py-1 rounded-full ${taxEnabled ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-slate-100 text-slate-500"}`}>
+            {taxEnabled ? `فعال (${toPersianDigits(taxPercent)}٪)` : "غیرفعال"}
+          </span>
+        </div>
+
+        <form onSubmit={handleSaveTaxSettings} className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs items-end">
+          <div className="sm:col-span-3 flex items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200">
+            <input
+              type="checkbox"
+              id="taxEnabledCheck"
+              checked={taxEnabled}
+              onChange={(e) => setTaxEnabled(e.target.checked)}
+              className="w-4 h-4 text-amber-800 rounded-sm focus:ring-amber-500 cursor-pointer"
+            />
+            <label htmlFor="taxEnabledCheck" className="font-bold text-slate-800 cursor-pointer">
+              فعال‌سازی سراسری امکان اعمال مالیات در هنگام تسویه فاکتور میزها
+            </label>
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">درصد مالیات (درصد):</label>
+            <input
+              type="number"
+              step="0.1"
+              min="0"
+              max="100"
+              required
+              value={taxPercent}
+              onChange={(e) => setTaxPercent(Math.max(0, Math.min(100, Number(e.target.value))))}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm font-bold text-slate-900 text-left"
+            />
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">عنوان نمایشی مالیات:</label>
+            <input
+              type="text"
+              required
+              value={taxLabel}
+              onChange={(e) => setTaxLabel(e.target.value)}
+              placeholder="مالیات ارزش افزوده"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-900 text-sm"
+            />
+          </div>
+
+          <div>
+            <button
+              type="submit"
+              disabled={savingTax}
+              className="w-full py-2.5 px-6 bg-amber-800 hover:bg-amber-900 text-white rounded-xl font-bold shadow-xs transition-all disabled:opacity-50"
+            >
+              {savingTax ? "در حال ذخیره..." : "ذخیره تنظیمات مالیات"}
             </button>
           </div>
         </form>

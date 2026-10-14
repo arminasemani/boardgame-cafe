@@ -164,6 +164,7 @@ class CheckoutCreate(BaseModel):
     selected_order_item_ids: Optional[List[int]] = None
     selected_game_service_ids: Optional[List[int]] = None
     is_early_settlement: bool = False
+    tax_enabled: Optional[bool] = None
 
 class CheckoutPreview(BaseModel):
     session_id: int
@@ -186,6 +187,15 @@ class CheckoutPreview(BaseModel):
     membership_discount_percent: float
     discount_amount: float
     final_amount: float
+    
+    # Tax Configuration & Previews
+    tax_available: bool = False
+    tax_rate: float = 0.0
+    tax_label: str = "مالیات ارزش افزوده"
+    taxable_base: float = 0.0
+    tax_amount: float = 0.0
+    total_payable_with_tax: float = 0.0
+    total_payable_without_tax: float = 0.0
     
     points_to_earn: int
     points_per_customer: int

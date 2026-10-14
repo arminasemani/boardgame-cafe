@@ -7,6 +7,8 @@ from app.schemas.setting import SettingsOut, SettingsUpdate
 from app.services.billing_service import (
     get_game_service_hourly_price,
     get_billing_interval_minutes,
+    get_billing_grace_period_minutes,
+    get_tax_settings,
     get_points_award_rate,
     get_boardgame_team_cafe_share_rate,
     get_boardgame_team_game_share_rate,
@@ -31,11 +33,13 @@ def get_settings(
 ):
     rate = get_game_service_hourly_price(db)
     interval = get_billing_interval_minutes(db)
+    grace = get_billing_grace_period_minutes(db)
     pts = get_points_award_rate(db)
     cafe_share = get_boardgame_team_cafe_share_rate(db)
     game_share = get_boardgame_team_game_share_rate(db)
-
     max_hours = get_max_billable_hours(db)
+    tax_enabled, tax_rate, tax_label = get_tax_settings(db)
+
     cafe_name_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
     cafe_name = cafe_name_row.value if cafe_name_row and cafe_name_row.value else "کافه بردگیم"
 
@@ -43,13 +47,19 @@ def get_settings(
         cafe_name=cafe_name,
         game_service_hourly_price_per_person=rate,
         billing_interval_minutes=interval,
+        billing_grace_period_minutes=grace,
+        grace_period_minutes=grace,
         points_award_rate=pts,
         hourly_rate_per_person=rate,
         rounding_minutes=interval,
         boardgame_team_cafe_share_rate=cafe_share,
         boardgame_team_game_share_rate=game_share,
         max_billable_hours_per_person=max_hours,
-        max_game_service_hours=max_hours
+        max_game_service_hours=max_hours,
+        tax_enabled=tax_enabled,
+        tax_percent=tax_rate,
+        tax_rate=tax_rate,
+        tax_label=tax_label
     )
 
 @router.put("", response_model=SettingsOut)
@@ -99,6 +109,60 @@ def update_settings(
     if new_interval is not None:
         _set_setting_value(db, "billing_interval_minutes", str(new_interval), "بازه رند کردن زمان بازی (دقیقه به سمت بالا)")
         _set_setting_value(db, "rounding_minutes", str(new_interval), "بازه رند کردن زمان بازی (دقیقه به سمت بالا)")
+
+    # Handle grace period update (accept either key name)
+    new_grace = payload.billing_grace_period_minutes
+    if new_grace is None:
+        new_grace = payload.grace_period_minutes
+
+    if new_grace is not None:
+        val_grace = max(0, int(new_grace))
+        _set_setting_value(db, "billing_grace_period_minutes", str(val_grace), "زمان بخشش پایان بازه زمانی بازی (دقیقه)")
+        _set_setting_value(db, "grace_period_minutes", str(val_grace), "زمان بخشش پایان بازه زمانی بازی (دقیقه)")
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="billing_grace_period_minutes",
+            details=f"تنظیم زمان بخشش رند بازی به {val_grace} دقیقه",
+            user_id=current_user.id
+        )
+
+    # Handle tax settings
+    if payload.tax_enabled is not None:
+        _set_setting_value(db, "tax_enabled", "true" if payload.tax_enabled else "false", "فعال بودن سراسری مالیات")
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="tax_enabled",
+            details=f"تغییر وضعیت فعال بودن مالیات به {'فعال' if payload.tax_enabled else 'غیرفعال'}",
+            user_id=current_user.id
+        )
+
+    new_tax_rate = payload.tax_percent
+    if new_tax_rate is None:
+        new_tax_rate = payload.tax_rate
+
+    if new_tax_rate is not None:
+        rate_val = max(0.0, min(100.0, float(new_tax_rate)))
+        _set_setting_value(db, "tax_percent", str(rate_val), "درصد مالیات ارزش افزوده")
+        _set_setting_value(db, "tax_rate", str(rate_val), "درصد مالیات ارزش افزوده")
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="tax_percent",
+            details=f"تنظیم درصد مالیات به {rate_val}%",
+            user_id=current_user.id
+        )
+
+    if payload.tax_label is not None:
+        label_val = payload.tax_label.strip() or "مالیات ارزش افزوده"
+        _set_setting_value(db, "tax_label", label_val, "عنوان مالیات")
 
     # Handle points award rate
     if payload.points_award_rate is not None:
@@ -159,11 +223,13 @@ def update_settings(
 
     rate = get_game_service_hourly_price(db)
     interval = get_billing_interval_minutes(db)
+    grace = get_billing_grace_period_minutes(db)
     pts = get_points_award_rate(db)
     cafe_share = get_boardgame_team_cafe_share_rate(db)
     game_share = get_boardgame_team_game_share_rate(db)
-
     max_hours = get_max_billable_hours(db)
+    tax_enabled, tax_rate, tax_label = get_tax_settings(db)
+
     cafe_name_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
     cafe_name = cafe_name_row.value if cafe_name_row and cafe_name_row.value else "کافه بردگیم"
 
@@ -171,11 +237,17 @@ def update_settings(
         cafe_name=cafe_name,
         game_service_hourly_price_per_person=rate,
         billing_interval_minutes=interval,
+        billing_grace_period_minutes=grace,
+        grace_period_minutes=grace,
         points_award_rate=pts,
         hourly_rate_per_person=rate,
         rounding_minutes=interval,
         boardgame_team_cafe_share_rate=cafe_share,
         boardgame_team_game_share_rate=game_share,
         max_billable_hours_per_person=max_hours,
-        max_game_service_hours=max_hours
+        max_game_service_hours=max_hours,
+        tax_enabled=tax_enabled,
+        tax_percent=tax_rate,
+        tax_rate=tax_rate,
+        tax_label=tax_label
     )
