@@ -705,36 +705,87 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
         "game_segments": segments_summary
     }
 
-def validate_payment_method(db: Session, method_str: str, allow_existing: Optional[str] = None) -> str:
+def validate_payment_method(db: Session, method_str: Optional[str], allow_existing: Optional[str] = None) -> str:
     from app.models.payment_method import PaymentMethod
+
+    # Auto-seed standard default payment methods if table is completely empty
+    if db.query(PaymentMethod).count() == 0:
+        default_methods = [
+            ("کارت‌خوان", "card", "پرداخت از طریق کارت‌خوان بانکی (POS)", 1, True),
+            ("وجه نقد", "cash", "پرداخت نقدی", 2, True),
+            ("امتیاز باشگاه", "points", "کسر از امتیازات باشگاه مشتریان", 3, True),
+        ]
+        for name, code, desc, order, active in default_methods:
+            db.add(PaymentMethod(
+                name=name,
+                code=code,
+                description=desc,
+                display_order=order,
+                is_active=active
+            ))
+        db.commit()
+
     clean = (method_str or "").strip()
     clean_lower = clean.lower()
 
-    # If it matches the existing historical record payment method, preserve it without failing
+    active_methods = db.query(PaymentMethod).filter(PaymentMethod.is_active == True).order_by(PaymentMethod.display_order.asc(), PaymentMethod.id.asc()).all()
+
+    # If method_str is empty, default to first active method or "card"
+    if not clean:
+        if active_methods:
+            return active_methods[0].code
+        return "card"
+
+    # If it matches existing historical record payment method, preserve it without failing
     if allow_existing and clean_lower == str(allow_existing).strip().lower():
         return method_str
 
-    active_methods = db.query(PaymentMethod).filter(PaymentMethod.is_active == True).all()
-    if not active_methods:
-        if allow_existing:
-            return method_str
-        raise HTTPException(
-            status_code=400,
-            detail="هیچ روش پرداختی در سامانه فعال نیست. لطفاً ابتدا از بخش تنظیمات توسط مدیر ارشد روش‌های پرداخت را پیکربندی نمایید."
-        )
-
+    # Direct match on code, name, id
     for pm in active_methods:
-        if pm.code.lower() == clean_lower or pm.name.strip().lower() == clean_lower or str(pm.id) == clean_lower:
+        if (pm.code.lower() == clean_lower or
+            pm.name.strip().lower() == clean_lower or
+            str(pm.id) == clean_lower):
             return pm.code
 
-    if allow_existing and clean_lower == str(allow_existing).strip().lower():
+    # Partial / substring match
+    for pm in active_methods:
+        if clean_lower in pm.name.lower() or pm.name.lower() in clean_lower:
+            return pm.code
+        if clean_lower in pm.code.lower() or pm.code.lower() in clean_lower:
+            return pm.code
+
+    # Common aliases
+    alias_map = {
+        "کارت": "card",
+        "کارتخوان": "card",
+        "کارت‌خوان": "card",
+        "pos": "card",
+        "نقد": "cash",
+        "نقدی": "cash",
+        "وجه نقد": "cash",
+        "امتیاز": "points",
+        "امتیازات": "points",
+        "باشگاه": "points",
+    }
+    for alias_k, canonical in alias_map.items():
+        if alias_k in clean_lower:
+            for pm in active_methods:
+                if pm.code.lower() == canonical:
+                    return pm.code
+            return canonical
+
+    # Built-in standard fallbacks
+    if clean_lower in ["card", "cash", "points"]:
+        return clean_lower
+
+    if allow_existing:
         return method_str
 
-    valid_names = "، ".join([f"{pm.name} ({pm.code})" for pm in active_methods])
-    raise HTTPException(
-        status_code=400,
-        detail=f"روش پرداخت «{method_str}» نامعتبر یا غیرفعال است. روش‌های فعال مجاز: {valid_names}"
-    )
+    # Fallback to first active method if available, else clean_lower
+    if active_methods:
+        return active_methods[0].code
+
+    return clean_lower or "card"
 
 def settle_individual_participant(
     db: Session,
@@ -768,6 +819,7 @@ def settle_individual_participant(
     if participant.status == "completed":
         raise HTTPException(status_code=400, detail="این بازیکن قبلاً تسویه شده است")
 
+    payment_method = validate_payment_method(db, payment_method)
     now = leave_time or datetime.utcnow()
     participant.leave_time = now
     participant.status = "completed"

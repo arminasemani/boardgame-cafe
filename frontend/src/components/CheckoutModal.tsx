@@ -52,12 +52,25 @@ export default function CheckoutModal({
     }).catch(() => {});
 
     api.paymentMethods.list({ active_only: true }).then((list) => {
-      setPaymentMethods(list || []);
-      if (list && list.length > 0) {
-        setPaymentMethod(list[0].code);
+      const activeList = (list && list.length > 0) ? list : [
+        { id: 1, name: 'کارت‌خوان', code: 'card', display_order: 1, is_active: true },
+        { id: 2, name: 'وجه نقد', code: 'cash', display_order: 2, is_active: true },
+        { id: 3, name: 'امتیاز باشگاه', code: 'points', display_order: 3, is_active: true },
+      ];
+      setPaymentMethods(activeList);
+      if (activeList.length > 0) {
+        setPaymentMethod((prev) => prev || activeList[0].code);
       }
-    }).catch(() => {});
-  }, []);
+    }).catch(() => {
+      const fallbackList = [
+        { id: 1, name: 'کارت‌خوان', code: 'card', display_order: 1, is_active: true },
+        { id: 2, name: 'وجه نقد', code: 'cash', display_order: 2, is_active: true },
+        { id: 3, name: 'امتیاز باشگاه', code: 'points', display_order: 3, is_active: true },
+      ];
+      setPaymentMethods(fallbackList);
+      setPaymentMethod((prev) => prev || 'card');
+    });
+  }, [isOpen]);
 
   // Requirement 1: Auto-trigger window.print() once checkout is complete and receipt is rendered
   useEffect(() => {

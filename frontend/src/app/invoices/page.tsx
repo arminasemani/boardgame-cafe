@@ -76,6 +76,31 @@ export default function InvoicesPage() {
   const [productsList, setProductsList] = useState<Product[]>([]);
   const [paymentMethodsList, setPaymentMethodsList] = useState<PaymentMethod[]>([]);
 
+  function getPaymentMethodDisplayName(code: string | undefined): string {
+    if (!code) return '—';
+    const match = paymentMethodsList.find(
+      (pm) => pm.code.toLowerCase() === code.toLowerCase() || pm.name.toLowerCase() === code.toLowerCase()
+    );
+    if (match) return match.name;
+    const c = code.toLowerCase();
+    if (c === 'card') return 'کارت‌خوان';
+    if (c === 'cash') return 'وجه نقد';
+    if (c === 'points') return 'امتیاز باشگاه';
+    return code;
+  }
+
+  function renderPaymentMethodBadge(code: string | undefined) {
+    if (!code) return <span className="text-slate-400">—</span>;
+    const name = getPaymentMethodDisplayName(code);
+    const c = code.toLowerCase();
+    let icon = '💳';
+    if (c === 'cash' || c.includes('cash') || c.includes('نقد')) icon = '💵';
+    else if (c === 'points' || c.includes('point') || c.includes('امتیاز')) icon = '⭐';
+    else if (c.includes('bank') || c.includes('transfer') || c.includes('حواله') || c.includes('انتقال')) icon = '🏦';
+    else if (c.includes('online') || c.includes('snapp') || c.includes('اینترنتی')) icon = '🌐';
+    return `${icon} ${name}`;
+  }
+
   // Kitchen Dispatch Confirmation Modal State
   const [kitchenConfirmModal, setKitchenConfirmModal] = useState<{
     isOpen: boolean;
@@ -1054,7 +1079,7 @@ function safeIsoString(val?: any): string {
                       </td>
                       <td className="p-3.5">
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700">
-                          {inv.payment_method === 'card' ? '💳 کارت' : inv.payment_method === 'cash' ? '💵 نقد' : '⭐ امتیاز'}
+                          {renderPaymentMethodBadge(inv.payment_method)}
                         </span>
                       </td>
                       <td className="p-3.5">
@@ -1307,7 +1332,7 @@ function safeIsoString(val?: any): string {
                             <span className={isVoid ? 'line-through text-slate-400 print:text-black' : ''}>{formatPrice(inv.final_amount)}</span>
                           </td>
                           <td className="p-2 print:p-1 text-center font-medium border-l border-slate-200 print:border-black">
-                            {inv.payment_method === 'card' ? 'کارت' : inv.payment_method === 'cash' ? 'نقد' : 'امتیاز'}
+                            {getPaymentMethodDisplayName(inv.payment_method)}
                           </td>
                           <td className="p-2 print:p-1 text-center">
                             {isVoid ? (
@@ -1441,7 +1466,7 @@ function safeIsoString(val?: any): string {
                     </div>
                     <div>
                       <span className="text-slate-500 print:text-black">پرداخت: </span>
-                      <strong>{inv.payment_method === 'card' ? 'کارت‌خوان' : inv.payment_method === 'cash' ? 'وجه نقد' : 'امتیاز'}</strong>
+                      <strong>{getPaymentMethodDisplayName(inv.payment_method)}</strong>
                     </div>
                   </div>
 

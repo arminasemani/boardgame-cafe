@@ -988,13 +988,14 @@ def register_guest_to_club(
     )
 
     interval_minutes = get_billing_interval_minutes(db)
+    grace_minutes = get_billing_grace_period_minutes(db)
     current_hourly_rate = get_game_service_hourly_price(db)
     max_hours = get_max_billable_hours(db)
     ref_end = participant.leave_time or datetime.utcnow()
     p_join = to_utc_naive(participant.join_time) or (to_utc_naive(session.start_time) if session else None) or to_utc_naive(datetime.utcnow())
     p_dur = max(0.0, (to_utc_naive(ref_end) - p_join).total_seconds() / 60.0)
     rate = float(participant.applied_hourly_rate) if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate > 0) else current_hourly_rate
-    b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, max_hours=max_hours)
+    b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
     fee = float(participant.total_charge or 0.0) if (participant.status == "completed" and participant.total_charge is not None and participant.total_charge > 0) else cost
 
     return SessionPlayerOut(
@@ -1046,21 +1047,32 @@ def upgrade_session_player_subscription(
     if not participant:
         raise HTTPException(status_code=404, detail="بازیکن یافت نشد")
 
-    target_name = payload.level_name.strip().lower()
-    level = db.query(MembershipLevel).filter(
-        (func.lower(MembershipLevel.name) == target_name) |
-        (MembershipLevel.persian_name == payload.level_name.strip())
-    ).first()
-    if not level:
-        if "طلا" in payload.level_name:
-            level = db.query(MembershipLevel).filter(func.lower(MembershipLevel.name) == "gold").first()
-        elif "پلاتین" in payload.level_name:
-            level = db.query(MembershipLevel).filter(func.lower(MembershipLevel.name) == "platinum").first()
+    level = None
+    if getattr(payload, "level_id", None):
+        level = db.query(MembershipLevel).filter(MembershipLevel.id == payload.level_id).first()
 
-    if not level or level.name.lower() not in ["gold", "platinum"]:
+    if not level and payload.level_name:
+        target_name = payload.level_name.strip().lower()
+        level = db.query(MembershipLevel).filter(
+            (func.lower(MembershipLevel.name) == target_name) |
+            (MembershipLevel.persian_name == payload.level_name.strip())
+        ).first()
+        if not level:
+            if "طلا" in payload.level_name:
+                level = db.query(MembershipLevel).filter(func.lower(MembershipLevel.name) == "gold").first()
+            elif "پلاتین" in payload.level_name:
+                level = db.query(MembershipLevel).filter(func.lower(MembershipLevel.name) == "platinum").first()
+
+    if not level:
+        raise HTTPException(
+            status_code=404,
+            detail="سطح اشتراک انتخاب‌شده یافت نشد یا معتبر نیست."
+        )
+
+    if not level.is_active:
         raise HTTPException(
             status_code=400,
-            detail="سطح اشتراک انتخاب‌شده نامعتبر است. صرفاً سطوح طلایی یا پلاتینیومی قابل ارتقا هستند."
+            detail=f"سطح اشتراک «{level.persian_name}» غیرفعال است و امکان ارتقا به آن وجود ندارد."
         )
 
     customer = None
@@ -1114,13 +1126,14 @@ def upgrade_session_player_subscription(
     )
 
     interval_minutes = get_billing_interval_minutes(db)
+    grace_minutes = get_billing_grace_period_minutes(db)
     current_hourly_rate = get_game_service_hourly_price(db)
     max_hours = get_max_billable_hours(db)
     ref_end = participant.leave_time or datetime.utcnow()
     p_join = to_utc_naive(participant.join_time) or (to_utc_naive(session.start_time) if session else None) or to_utc_naive(datetime.utcnow())
     p_dur = max(0.0, (to_utc_naive(ref_end) - p_join).total_seconds() / 60.0)
     rate = float(participant.applied_hourly_rate) if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate > 0) else current_hourly_rate
-    b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, max_hours=max_hours)
+    b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
     fee = float(participant.total_charge or 0.0) if (participant.status == "completed" and participant.total_charge is not None and participant.total_charge > 0) else cost
 
     return SessionPlayerOut(
