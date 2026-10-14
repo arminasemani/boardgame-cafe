@@ -928,6 +928,18 @@ def print_invoice_html(
     if not invoice:
         raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
 
+    from app.models.payment_method import PaymentMethod
+    pm_obj = db.query(PaymentMethod).filter(
+        (PaymentMethod.code == invoice.payment_method) |
+        (func.lower(PaymentMethod.code) == (invoice.payment_method or '').lower())
+    ).first()
+    pm_display = pm_obj.name if pm_obj else (
+        "کارت‌خوان" if invoice.payment_method == "card" else
+        "وجه نقد" if invoice.payment_method == "cash" else
+        "امتیاز باشگاه" if invoice.payment_method == "points" else
+        (invoice.payment_method or "کارت‌خوان")
+    )
+
     customer_name = invoice.customer.name if invoice.customer else "مشتری مهمان"
     customer_phone = invoice.customer.phone if invoice.customer and invoice.customer.phone else ""
     table_str = f"میز {invoice.table.table_number}" if invoice.table else "سفارش خارج از میز"
@@ -1023,7 +1035,7 @@ def print_invoice_html(
         <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; margin-bottom: 16px; font-size: 12px; display: flex; justify-content: space-between;">
             <div><span style="color: #64748b;">طرف حساب: </span><strong>{customer_name}</strong></div>
             {phone_html}
-            <div><span style="color: #64748b;">پرداخت: </span><strong>{invoice.payment_method}</strong></div>
+            <div><span style="color: #64748b;">پرداخت: </span><strong>{pm_display}</strong></div>
         </div>
 
         <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 16px;">

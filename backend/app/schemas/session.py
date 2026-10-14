@@ -44,7 +44,8 @@ class RegisterGuestToClubRequest(BaseModel):
     notes: Optional[str] = None
 
 class UpgradePlayerSubscriptionRequest(BaseModel):
-    level_name: str
+    level_id: Optional[int] = None
+    level_name: Optional[str] = None
     phone: Optional[str] = None
     name: Optional[str] = None
     notes: Optional[str] = None

@@ -79,7 +79,26 @@ def init_db():
             db.flush()
             print("🪑 ۱۰ میز پیش‌فرض کافه ایجاد شدند.")
 
-        # 6. Ensure Base Shelves if none exist (for organizing future boardgames)
+        # 6. Ensure Default Payment Methods if none exist
+        from app.models.payment_method import PaymentMethod
+        if db.query(PaymentMethod).count() == 0:
+            default_methods = [
+                ("کارت‌خوان", "card", "پرداخت از طریق کارت‌خوان بانکی (POS)", 1, True),
+                ("وجه نقد", "cash", "پرداخت نقدی", 2, True),
+                ("امتیاز باشگاه", "points", "کسر از امتیازات باشگاه مشتریان", 3, True),
+            ]
+            for name, code, desc, order, active in default_methods:
+                db.add(PaymentMethod(
+                    name=name,
+                    code=code,
+                    description=desc,
+                    display_order=order,
+                    is_active=active
+                ))
+            db.flush()
+            print("💳 ۳ روش پرداخت پیش‌فرض (کارت‌خوان، وجه نقد، امتیاز) با موفقیت ایجاد شدند.")
+
+        # 7. Ensure Base Shelves if none exist (for organizing future boardgames)
         if db.query(Shelf).count() == 0:
             shelf_l = Shelf(name="قفسه چپ (L)", description="قفسه سمت چپ سالن")
             shelf_r = Shelf(name="قفسه راست (R)", description="قفسه سمت راست سالن")

@@ -19,6 +19,23 @@ def list_payment_methods(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    # Auto-seed standard default payment methods if table is completely empty
+    if db.query(PaymentMethod).count() == 0:
+        default_methods = [
+            ("کارت‌خوان", "card", "پرداخت از طریق کارت‌خوان بانکی (POS)", 1, True),
+            ("وجه نقد", "cash", "پرداخت نقدی", 2, True),
+            ("امتیاز باشگاه", "points", "کسر از امتیازات باشگاه مشتریان", 3, True),
+        ]
+        for name, code, desc, order, active in default_methods:
+            db.add(PaymentMethod(
+                name=name,
+                code=code,
+                description=desc,
+                display_order=order,
+                is_active=active
+            ))
+        db.commit()
+
     query = db.query(PaymentMethod)
     if active_only:
         query = query.filter(PaymentMethod.is_active == True)

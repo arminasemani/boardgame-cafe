@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { TableVisual, SessionParticipant, Customer } from '@/types';
+import { TableVisual, SessionParticipant, Customer, MembershipLevel, PaymentMethod } from '@/types';
 import { showToast } from '@/components/Toast';
 import { toPersianDigits, formatPrice, formatDateTime, toDatetimeLocalString, fromDatetimeLocalString } from '@/lib/utils';
 import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
@@ -49,14 +49,17 @@ export default function TablePlayersModal({
 
   // Upgrade Subscription State
   const [upgradeParticipant, setUpgradeParticipant] = useState<SessionParticipant | null>(null);
-  const [targetLevel, setTargetLevel] = useState<'Gold' | 'Platinum'>('Gold');
+  const [purchasableLevels, setPurchasableLevels] = useState<MembershipLevel[]>([]);
+  const [selectedTierId, setSelectedTierId] = useState<number | null>(null);
+  const [loadingLevels, setLoadingLevels] = useState(false);
   const [upgradePhone, setUpgradePhone] = useState('');
   const [upgradeName, setUpgradeName] = useState('');
   const [submittingUpgrade, setSubmittingUpgrade] = useState(false);
 
   // Early Settle State
   const [settlingParticipant, setSettlingParticipant] = useState<SessionParticipant | null>(null);
-  const [settleMethod, setSettleMethod] = useState<'card' | 'cash' | 'points'>('card');
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
+  const [settleMethod, setSettleMethod] = useState<string>('card');
   const [settleNotes, setSettleNotes] = useState('');
   const [submittingSettle, setSubmittingSettle] = useState(false);
   const [settledPlayerResult, setSettledPlayerResult] = useState<any | null>(null);
@@ -68,6 +71,12 @@ export default function TablePlayersModal({
       }
       loadParticipants();
       loadCustomers();
+      api.paymentMethods.list({ active_only: true }).then((list) => {
+        setPaymentMethods(list || []);
+        if (list && list.length > 0) {
+          setSettleMethod(list[0].code);
+        }
+      }).catch(() => {});
     }
   }, [isOpen, table.id, (table as any)?.current_session_id]);
 
@@ -262,27 +271,56 @@ export default function TablePlayersModal({
     }
   }
 
-  function openUpgradeModal(p: SessionParticipant, defaultLevel: 'Gold' | 'Platinum' = 'Gold') {
+  async function openUpgradeModal(p: SessionParticipant) {
     setUpgradeParticipant(p);
-    setTargetLevel(defaultLevel);
     setUpgradeName(p.name || p.player_name || '');
     setUpgradePhone(p.phone || p.player_phone || '');
+    setLoadingLevels(true);
+    try {
+      const allLevels: MembershipLevel[] = await api.customers.getMembershipLevels({ active_only: true });
+      const pTiers = (allLevels || []).filter(
+        (lvl) => lvl.is_active && ((lvl.tier_type === 'purchase') || (lvl.name.toLowerCase() in { gold: 1, platinum: 1 }) || Number(lvl.min_spend || 0) > 0)
+      );
+      const effectiveTiers = pTiers.length > 0 ? pTiers : (allLevels || []).filter(lvl => lvl.is_active);
+      setPurchasableLevels(effectiveTiers);
+      if (effectiveTiers.length > 0) {
+        const match = effectiveTiers.find((t) => t.id === p.customer?.membership_level_id);
+        setSelectedTierId(match ? match.id : effectiveTiers[0].id);
+      } else {
+        setSelectedTierId(null);
+      }
+    } catch (err) {
+      console.error(err);
+      setPurchasableLevels([]);
+      setSelectedTierId(null);
+    } finally {
+      setLoadingLevels(false);
+    }
   }
 
   async function handleConfirmUpgrade(e: React.FormEvent) {
     e.preventDefault();
     const effSessionId = sessionId || (table as any).current_session_id || upgradeParticipant?.session_id;
-    if (!upgradeParticipant || !effSessionId) return;
+    if (!upgradeParticipant || !effSessionId || !selectedTierId) {
+      showToast('لطفاً یک سطح اشتراک را انتخاب فرمایید', 'error');
+      return;
+    }
+
+    const selectedTier = purchasableLevels.find((t) => t.id === selectedTierId);
+    if (!selectedTier) {
+      showToast('سطح اشتراک انتخاب‌شده نامعتبر است', 'error');
+      return;
+    }
 
     setSubmittingUpgrade(true);
     try {
       await api.sessions.upgradePlayerSubscription(effSessionId, upgradeParticipant.id, {
-        level_name: targetLevel,
+        level_id: selectedTier.id,
+        level_name: selectedTier.name,
         phone: upgradePhone.trim() || undefined,
         name: upgradeName.trim() || undefined,
       });
-      const lvlPersian = targetLevel === 'Gold' ? 'طلایی' : 'پلاتینیومی';
-      showToast(`اشتراک بازیکن "${upgradeName || upgradeParticipant.name}" با موفقیت به سطح ${lvlPersian} ارتقا یافت`, 'success');
+      showToast(`اشتراک بازیکن "${upgradeName || upgradeParticipant.name}" با موفقیت به سطح «${selectedTier.persian_name}» ارتقا یافت`, 'success');
       setUpgradeParticipant(null);
       await loadParticipants();
       onSuccess();
@@ -782,38 +820,59 @@ export default function TablePlayersModal({
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1.5">انتخاب سطح اشتراک:</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setTargetLevel('Gold')}
-                    className={`p-2.5 rounded-xl border text-right transition-all ${
-                      targetLevel === 'Gold'
-                        ? 'bg-amber-50 border-amber-400 text-amber-950 ring-2 ring-amber-400/30 font-black shadow-2xs'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-extrabold">👑 طلایی (Gold)</span>
-                    </div>
-                    <div className="text-[10px] text-amber-800 font-bold mt-1">۱۰٪ تخفیف ورودی</div>
-                  </button>
+                <label className="block font-bold text-slate-700 mb-1.5">انتخاب سطح اشتراک خریدنی:</label>
+                {loadingLevels ? (
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-center text-slate-500 font-medium">
+                    در حال بارگذاری سطوح اشتراک...
+                  </div>
+                ) : purchasableLevels.length === 0 ? (
+                  <div className="p-4 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-center space-y-1.5">
+                    <span className="text-xl">⚠️</span>
+                    <div className="font-bold text-slate-700 text-xs">هیچ سطح اشتراک خریدنی فعالی تعریف نشده است</div>
+                    <p className="text-[11px] text-slate-400">
+                      جهت تعریف اشتراک‌های خریدنی یا VIP، به بخش «تنظیمات &gt; سطوح باشگاه مشتریان» مراجعه فرمایید.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-60 overflow-y-auto p-1">
+                    {purchasableLevels.map((tier) => {
+                      const isSelected = selectedTierId === tier.id;
+                      return (
+                        <div
+                          key={tier.id}
+                          onClick={() => setSelectedTierId(tier.id)}
+                          className={`p-3 rounded-xl border text-right cursor-pointer transition-all space-y-1.5 ${
+                            isSelected
+                              ? 'bg-purple-50/90 border-purple-400 text-purple-950 ring-2 ring-purple-400/30 shadow-2xs font-bold'
+                              : 'bg-slate-50/60 border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-black text-xs flex items-center gap-1.5">
+                              <span>👑</span> {tier.persian_name}
+                              <span className="text-[10px] text-slate-400 font-mono font-normal">({tier.name})</span>
+                            </span>
+                            <span className="text-[11px] text-purple-800 font-bold bg-white px-2 py-0.5 rounded border border-purple-200">
+                              {toPersianDigits(tier.discount_percent)}٪ تخفیف ورودی
+                            </span>
+                          </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setTargetLevel('Platinum')}
-                    className={`p-2.5 rounded-xl border text-right transition-all ${
-                      targetLevel === 'Platinum'
-                        ? 'bg-purple-50 border-purple-400 text-purple-950 ring-2 ring-purple-400/30 font-black shadow-2xs'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-extrabold">💎 پلاتینیومی</span>
-                    </div>
-                    <div className="text-[10px] text-purple-800 font-bold mt-1">۱۵٪ تخفیف ورودی</div>
-                  </button>
-                </div>
+                          {tier.min_spend && tier.min_spend > 0 ? (
+                            <div className="text-[10px] text-slate-500 font-mono">
+                              هزینه اشتراک / خرید: {formatPrice(tier.min_spend)}
+                            </div>
+                          ) : null}
+
+                          {(tier.description || tier.benefits || tier.perk_description) && (
+                            <div className="text-[10px] text-slate-600 line-clamp-2 leading-relaxed">
+                              {tier.benefits || tier.description || tier.perk_description}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {(!upgradeParticipant.customer_id || !upgradeParticipant.phone) && (
@@ -844,7 +903,7 @@ export default function TablePlayersModal({
                   disabled={submittingUpgrade}
                   className="flex-1 py-1.5 px-3 bg-amber-700 hover:bg-amber-800 text-white rounded-lg font-bold shadow-2xs transition-all disabled:opacity-50"
                 >
-                  {submittingUpgrade ? 'در حال ثبت...' : `تایید ارتقا به ${targetLevel === 'Gold' ? 'طلایی' : 'پلاتینیومی'}`}
+                  {submittingUpgrade ? 'در حال ثبت...' : 'تایید و ارتقای اشتراک'}
                 </button>
               </div>
             </form>
@@ -1048,26 +1107,45 @@ export default function TablePlayersModal({
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">روش پرداخت:</label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[
-                    { id: 'card', label: '💳 کارت‌خوان' },
-                    { id: 'cash', label: '💵 نقد' },
-                    { id: 'points', label: '⭐ امتیاز' },
-                  ].map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setSettleMethod(m.id as any)}
-                      className={`py-1.5 px-2 rounded-lg border text-center font-bold ${
-                        settleMethod === m.id
-                          ? 'bg-amber-800 text-white border-amber-800'
-                          : 'bg-white border-slate-200 text-slate-700'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
+                {paymentMethods.length === 0 ? (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: 'card', label: '💳 کارت‌خوان' },
+                      { id: 'cash', label: '💵 نقد' },
+                      { id: 'points', label: '⭐ امتیاز' },
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSettleMethod(m.id)}
+                        className={`py-1.5 px-2 rounded-lg border text-center font-bold text-[11px] ${
+                          settleMethod === m.id
+                            ? 'bg-amber-800 text-white border-amber-800'
+                            : 'bg-white border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {paymentMethods.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSettleMethod(m.code)}
+                        className={`py-1.5 px-2 rounded-lg border text-center font-bold text-[11px] transition-all ${
+                          settleMethod === m.code
+                            ? 'bg-amber-800 text-white border-amber-800 shadow-xs'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {m.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">توضیحات (اختیاری):</label>
