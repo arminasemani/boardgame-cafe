@@ -1,3 +1,4 @@
+from app.services.session_service import to_utc_naive
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta, date
 from fastapi import APIRouter, Depends
@@ -751,16 +752,26 @@ def get_financial_reports(
             )
             .scalar()
         )
-        ord_rev = (
-            db.query(func.coalesce(func.sum(Order.total_price), 0.0))
-            .filter(
-                Order.created_at >= start,
-                Order.created_at <= end,
-                Order.payment_status == "paid",
-                Order.status != "cancelled",
-                Order.session_id.is_(None)
-            )
-            .scalar()
+        day_invs = db.query(Invoice).filter(
+            Invoice.created_at >= start,
+            Invoice.created_at <= end,
+            Invoice.is_voided == False,
+            Invoice.is_deleted == False,
+            Invoice.status.notin_(["VOID", "CANCELLED"]),
+            Invoice.payment_status.in_(["paid", "PAID"])
+        ).all()
+        invoiced_oi_ids = {it.order_item_id for inv in day_invs for it in inv.items if it.order_item_id}
+        day_ords = db.query(Order).filter(
+            Order.created_at >= start,
+            Order.created_at <= end,
+            Order.payment_status == "paid",
+            Order.status != "cancelled",
+            Order.session_id.is_(None)
+        ).all()
+        ord_rev = sum(
+            float(o.total_price or 0.0)
+            for o in day_ords
+            if not any(it.id in invoiced_oi_ids for it in o.items)
         )
         daily_revenue.append({
             "date": target_day.isoformat(),

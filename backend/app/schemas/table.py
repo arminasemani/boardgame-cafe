@@ -23,6 +23,7 @@ class TableGroupOut(TableGroupBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class TableGroupReorderItem(BaseModel):
     id: int
@@ -61,6 +62,7 @@ class TableOut(TableBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class TableVisualParticipant(BaseModel):
     id: int
@@ -110,6 +112,7 @@ class TableVisualOut(TableOut):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class TableTransferRequest(BaseModel):
     target_table_id: int

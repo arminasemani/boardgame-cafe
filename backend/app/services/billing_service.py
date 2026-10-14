@@ -270,22 +270,31 @@ def recalculate_customer_stats(db: Session, customer_id: int) -> None:
 
         total_spending_accumulated += float(entry_fee) + float(personal_orders_fee) + float(shared_share)
 
-    # D. Standalone counter orders not tied to a game session
-    standalone_orders_fee = db.query(func.coalesce(func.sum(Order.total_price), 0.0)).filter(
-        Order.customer_id == customer_id,
-        Order.session_id.is_(None),
-        Order.payment_status.in_(["paid", "PAID"])
-    ).scalar() or 0.0
-    total_spending_accumulated += float(standalone_orders_fee)
-
-    # E. Standalone direct invoices not tied to a session
-    standalone_invoices_fee = db.query(func.coalesce(func.sum((Invoice.final_amount - Invoice.tax_amount)), 0.0)).filter(
+    # D. Standalone direct invoices not tied to a session (excludes tax)
+    standalone_invs = db.query(Invoice).filter(
         Invoice.customer_id == customer_id,
         Invoice.session_id.is_(None),
         Invoice.is_voided == False,
+        Invoice.is_deleted == False,
         Invoice.status.in_(["paid", "PAID"])
-    ).scalar() or 0.0
-    total_spending_accumulated += float(standalone_invoices_fee)
+    ).all()
+    invoiced_order_item_ids = set()
+    for sinv in standalone_invs:
+        total_spending_accumulated += max(0.0, float(sinv.final_amount or 0.0) - float(sinv.tax_amount or 0.0))
+        for sit in sinv.items:
+            if sit.order_item_id:
+                invoiced_order_item_ids.add(sit.order_item_id)
+
+    # E. Legacy standalone counter orders that do not have a corresponding Invoice
+    standalone_ords = db.query(Order).filter(
+        Order.customer_id == customer_id,
+        Order.session_id.is_(None),
+        Order.status != "cancelled",
+        Order.payment_status.in_(["paid", "PAID"])
+    ).all()
+    for sord in standalone_ords:
+        if not any(it.id in invoiced_order_item_ids for it in sord.items):
+            total_spending_accumulated += float(sord.total_price or 0.0)
 
     customer.total_spending = round(total_spending_accumulated, 2)
 
@@ -304,7 +313,8 @@ def recalculate_customer_stats(db: Session, customer_id: int) -> None:
             current_lvl = db.query(MembershipLevel).filter(MembershipLevel.id == customer.membership_level_id).first()
 
         is_sub = (
-            current_lvl and (
+            current_lvl is not None and (
+                getattr(current_lvl, "tier_type", "points") == "purchase" or
                 (current_lvl.name or "").lower() in ["gold", "platinum"] or
                 (current_lvl.persian_name or "") in ["طلایی", "پلاتینیومی"]
             )
@@ -314,7 +324,8 @@ def recalculate_customer_stats(db: Session, customer_id: int) -> None:
             levels = db.query(MembershipLevel).filter(MembershipLevel.is_active == True).all()
             points_levels = [
                 lvl for lvl in levels
-                if (lvl.name or "").lower() not in ["gold", "platinum"] and
+                if getattr(lvl, "tier_type", "points") != "purchase" and
+                   (lvl.name or "").lower() not in ["gold", "platinum"] and
                    (lvl.persian_name or "") not in ["طلایی", "پلاتینیومی"]
             ]
             points_levels.sort(key=lambda x: x.min_points, reverse=True)

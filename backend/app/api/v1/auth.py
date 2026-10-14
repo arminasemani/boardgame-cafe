@@ -14,6 +14,12 @@ router = APIRouter()
 
 @router.post("/login", response_model=Token)
 def login(login_data: LoginRequest, db: Session = Depends(get_db)):
+    if db.query(User).count() == 0:
+        try:
+            from init_db import init_db
+            init_db()
+        except Exception:
+            db.rollback()
     user = db.query(User).filter(User.username == login_data.username).first()
     if not user or not verify_password(login_data.password, user.hashed_password):
         raise HTTPException(

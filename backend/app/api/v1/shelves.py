@@ -125,3 +125,26 @@ def delete_shelf(
     db.commit()
     log_action(db, username=manager.username, action="DELETE_SHELF", entity="Shelf", entity_id=str(shelf_id), details=f"حذف قفسه {name}", user_id=manager.id)
     return {"message": f"قفسه '{name}' با موفقیت حذف شد"}
+
+
+@router.delete("/positions/{position_id}")
+@router.delete("/{shelf_id}/positions/{position_id}")
+def delete_shelf_position(
+    position_id: int,
+    shelf_id: int = None,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin)
+):
+    q = db.query(ShelfPosition).filter(ShelfPosition.id == position_id)
+    if shelf_id is not None:
+        q = q.filter(ShelfPosition.shelf_id == shelf_id)
+    pos = q.first()
+    if not pos:
+        raise HTTPException(status_code=404, detail="جایگاه قفسه یافت نشد")
+    if pos.is_occupied:
+        raise HTTPException(status_code=400, detail="نمی‌توان جایگاهی که دارای بردگیم است را حذف کرد")
+    label = pos.label
+    db.delete(pos)
+    db.commit()
+    log_action(db, username=manager.username, action="DELETE_SHELF_POSITION", entity="ShelfPosition", entity_id=str(position_id), details=f"حذف جایگاه {label}", user_id=manager.id)
+    return {"message": f"جایگاه '{label}' با موفقیت حذف شد"}

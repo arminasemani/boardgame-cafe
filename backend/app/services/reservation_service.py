@@ -1,3 +1,4 @@
+from app.services.session_service import to_utc_naive
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 from sqlalchemy.orm import Session
@@ -20,6 +21,8 @@ def find_reservation_conflicts(
        If boardgame_id is provided, counts overlapping reservations and active table sessions.
        If active/reserved copies >= boardgame.total_copies, reports conflict.
     """
+    start_time = to_utc_naive(start_time)
+    end_time = to_utc_naive(end_time)
     # 1. Table conflict
     tbl_query = db.query(Reservation).filter(
         Reservation.table_id == table_id,

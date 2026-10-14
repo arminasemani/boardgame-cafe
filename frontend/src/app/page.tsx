@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { getStoredUser } from '@/lib/auth';
-import { DashboardStats, TableVisual } from '@/types';
+import { DashboardStats, TableVisual, TableGroup } from '@/types';
 import { toPersianDigits, formatPrice, tableStatusLabels } from '@/lib/utils';
 import LiveTimer from '@/components/LiveTimer';
 import StartSessionModal from '@/components/StartSessionModal';

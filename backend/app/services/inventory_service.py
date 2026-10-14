@@ -163,7 +163,7 @@ def ensure_item_batches(db: Session, item: InventoryItem) -> List[InventoryBatch
         InventoryBatch.id.asc()
     ).all()
 
-    total_batch_qty = sum(Decimal(str(b.remaining_quantity)) for b in existing_batches if b.remaining_quantity > 0)
+    total_batch_qty = sum((Decimal(str(b.remaining_quantity)) for b in existing_batches if b.remaining_quantity > 0), Decimal("0"))
     curr_item_qty = Decimal(str(item.current_quantity or "0.000"))
 
     if curr_item_qty > total_batch_qty:
@@ -211,7 +211,7 @@ def get_available_stock_across_batches(db: Session, item_id: int) -> Decimal:
         InventoryBatch.is_active == True
     ).all()
 
-    return sum(Decimal(str(b.remaining_quantity)) for b in batches)
+    return sum((Decimal(str(b.remaining_quantity)) for b in batches), Decimal("0"))
 
 
 def validate_recipe(recipe: Optional[Recipe]) -> Tuple[bool, Optional[str]]:
@@ -259,7 +259,7 @@ def process_stock_receipt(
     6. Updates shopping list shortage entries.
     """
     now = datetime.utcnow()
-    receipt_num = receipt_in.receipt_number or f"REC-{now.strftime('%Y%m%d%H%M%S')}-{int(now.timestamp() % 1000)}"
+    receipt_num = receipt_in.receipt_number or f"REC-{now.strftime('%Y%m%d%H%M%S%f')[:18]}"
 
     existing_rec = db.query(StockReceipt).filter(StockReceipt.receipt_number == receipt_num).first()
     if existing_rec:
@@ -317,7 +317,7 @@ def process_stock_receipt(
         db.flush()
 
         # Create Stock Batch
-        batch_num = f"BATCH-{now.strftime('%Y%m%d%H%M%S')}-{item.id}-{line_idx}"
+        batch_num = f"BATCH-{now.strftime('%Y%m%d%H%M%S%f')[:18]}-{receipt.id}-{item.id}-{line_idx}"
         batch = InventoryBatch(
             batch_number=batch_num,
             item_id=item.id,
@@ -346,7 +346,7 @@ def process_stock_receipt(
         item.total_inventory_value = new_total_val
 
         # Create Ledger Transaction
-        tx_num = f"TX-{now.strftime('%Y%m%d%H%M%S')}-{item.id}-{line_idx}"
+        tx_num = f"TX-{now.strftime('%Y%m%d%H%M%S%f')}-{receipt.id}-{item.id}-{line_idx}"
         idem_key = f"rec-{receipt.id}-line-{line_idx}"
         tx = InventoryTransaction(
             transaction_number=tx_num,
@@ -402,13 +402,33 @@ def delete_stock_receipt(
     lines_count = len(receipt.lines)
     now = datetime.utcnow()
 
+    # Verify none of the batches from this receipt have been consumed
+    receipt_batches = db.query(InventoryBatch).filter(InventoryBatch.receipt_id == receipt.id).all()
+    for b in receipt_batches:
+        if Decimal(str(b.remaining_quantity or "0")) < Decimal(str(b.original_quantity or "0")):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"امکان حذف فاکتور خرید '{receipt_num}' وجود ندارد زیرا بخشی از موجودی دسته '{b.batch_number}' در فروش مصرف شده است."
+            )
+        has_alloc = db.query(InventoryBatchAllocation).filter(InventoryBatchAllocation.batch_id == b.id).first()
+        if has_alloc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"امکان حذف فاکتور خرید '{receipt_num}' به دلیل وجود سابقه تخصیص مصرف وجود ندارد."
+            )
+
     # Roll back inventory item quantities
     for line in receipt.lines:
         item = db.query(InventoryItem).filter(InventoryItem.id == line.item_id).with_for_update().first()
         if item:
             prev_qty = Decimal(str(item.current_quantity or "0.00"))
             base_qty = Decimal(str(line.base_quantity or "0.00"))
-            new_qty = max(Decimal("0.00"), prev_qty - base_qty)
+            if prev_qty < base_qty:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"موجودی فعلی کالای '{item.name}' کمتر از مقدار این رسید خرید است و امکان حذف آن وجود ندارد."
+                )
+            new_qty = prev_qty - base_qty
             item.current_quantity = new_qty
             item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -474,7 +494,7 @@ def record_manual_adjustment(
         cost = Decimal(str(item.average_unit_cost or "0.00"))
         tot_c = (change * cost).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         batch = InventoryBatch(
-            batch_number=f"BATCH-ADJ-{now.strftime('%Y%m%d%H%M%S')}-{item.id}",
+            batch_number=f"BATCH-ADJ-{now.strftime('%Y%m%d%H%M%S%f')[:18]}-{item.id}",
             item_id=item.id,
             original_quantity=change,
             remaining_quantity=change,
@@ -510,7 +530,7 @@ def record_manual_adjustment(
     item.current_quantity = new_qty
     item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-    tx_num = f"TX-ADJ-{now.strftime('%Y%m%d%H%M%S')}-{item.id}"
+    tx_num = f"TX-ADJ-{now.strftime('%Y%m%d%H%M%S%f')[:18]}-{item.id}"
     unit_cost_snap = Decimal(str(item.average_unit_cost))
     total_val_snap = (abs(change) * unit_cost_snap).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -635,6 +655,11 @@ def deduct_inventory_for_invoice(
         return []
 
     now = datetime.utcnow()
+    rev_count = db.query(InventoryTransaction).filter(
+        InventoryTransaction.invoice_id == invoice.id,
+        InventoryTransaction.transaction_type == "REVERSAL"
+    ).count()
+    rev_suffix = f"-r{rev_count}" if rev_count > 0 else ""
     created_txs: List[InventoryTransaction] = []
     discrepancy_notes: List[str] = []
 
@@ -714,7 +739,7 @@ def deduct_inventory_for_invoice(
                 InventoryBatch.is_active == True
             ).all()
 
-            avail_qty = sum(Decimal(str(b.remaining_quantity)) for b in batches)
+            avail_qty = sum((Decimal(str(b.remaining_quantity)) for b in batches), Decimal("0"))
             if avail_qty < base_req:
                 shortages.append({
                     "ing": ing,
@@ -808,8 +833,8 @@ def deduct_inventory_for_invoice(
                 take_cost = (take * unit_cost).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
                 # Create Ledger Transaction for this batch consumption
-                tx_num = f"TX-CONS-{now.strftime('%Y%m%d%H%M%S')}-{invoice.id}-{item.id}-{batch.id}"
-                idem_key = f"cons-inv-{invoice.id}-line-{inv_item.id}-item-{item.id}-batch-{batch.id}"
+                tx_num = f"TX-CONS-{now.strftime('%Y%m%d%H%M%S')}-{invoice.id}-{inv_item.id}-{item.id}-{batch.id}{rev_suffix}"
+                idem_key = f"cons-inv-{invoice.id}-line-{inv_item.id}-item-{item.id}-batch-{batch.id}{rev_suffix}"
 
                 tx = InventoryTransaction(
                     transaction_number=tx_num,
@@ -865,7 +890,7 @@ def deduct_inventory_for_invoice(
                 InventoryBatch.remaining_quantity > 0,
                 InventoryBatch.is_active == True
             ).all()
-            tot_val = sum(Decimal(str(b.remaining_quantity)) * Decimal(str(b.purchase_cost_per_unit)) for b in active_b)
+            tot_val = sum((Decimal(str(b.remaining_quantity)) * Decimal(str(b.purchase_cost_per_unit)) for b in active_b), Decimal("0"))
             item_obj.total_inventory_value = tot_val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if item_obj.current_quantity > Decimal("0"):
                 item_obj.average_unit_cost = (tot_val / item_obj.current_quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -965,7 +990,7 @@ def reverse_inventory_for_invoice(
                 InventoryBatch.remaining_quantity > 0,
                 InventoryBatch.is_active == True
             ).all()
-            tot_val = sum(Decimal(str(b.remaining_quantity)) * Decimal(str(b.purchase_cost_per_unit)) for b in active_b)
+            tot_val = sum((Decimal(str(b.remaining_quantity)) * Decimal(str(b.purchase_cost_per_unit)) for b in active_b), Decimal("0"))
             item.total_inventory_value = tot_val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if new_qty > Decimal("0"):
                 item.average_unit_cost = (tot_val / new_qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -1010,6 +1035,9 @@ def reverse_inventory_for_invoice(
             if auto_entry:
                 db.delete(auto_entry)
 
+    db.query(InvoiceInventoryProcessing).filter(
+        InvoiceInventoryProcessing.invoice_id == invoice.id
+    ).delete()
     db.flush()
     return reversal_txs
 
@@ -1104,14 +1132,25 @@ def delete_inventory_transaction(
     tx_type = tx.transaction_type
 
     if tx_type == "RECEIPT":
+        if prev_qty < change:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="موجودی فعلی کالا کمتر از مقدار این تراکنش ورود است (بخشی از آن مصرف شده) و امکان حذف مستقیم وجود ندارد."
+            )
         batches = db.query(InventoryBatch).filter(
             or_(
                 InventoryBatch.receipt_id == tx.receipt_id if tx.receipt_id else False,
                 InventoryBatch.id == tx.batch_id if tx.batch_id else False
             )
         ).all()
+        for b in batches:
+            if Decimal(str(b.remaining_quantity or "0")) < Decimal(str(b.original_quantity or "0")):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"بخشی از دسته '{b.batch_number}' مصرف شده است و امکان حذف تراکنش ورود آن وجود ندارد."
+                )
 
-        new_qty = max(Decimal("0.000"), prev_qty - change)
+        new_qty = prev_qty - change
         item.current_quantity = new_qty
         item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -1147,7 +1186,12 @@ def delete_inventory_transaction(
             al.is_reversed = True
 
     elif tx_type in ("MANUAL_INCREASE", "COUNT_CORRECTION") and change > Decimal("0"):
-        new_qty = max(Decimal("0.000"), prev_qty - change)
+        if prev_qty < change:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="موجودی فعلی کالا کمتر از مقدار افزایش دستی است و امکان حذف این تراکنش وجود ندارد."
+            )
+        new_qty = prev_qty - change
         item.current_quantity = new_qty
         item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -1190,9 +1234,10 @@ def delete_inventory_transaction(
         db.add(batch)
 
     elif tx_type == "REVERSAL":
-        new_qty = max(Decimal("0.000"), prev_qty - change)
-        item.current_quantity = new_qty
-        item.total_inventory_value = (new_qty * Decimal(str(item.average_unit_cost or "0.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="امکان حذف مستقیم تراکنش برگشت خودکار فاکتور وجود ندارد."
+        )
 
     # Sync shopping list
     if item.critical_threshold > 0:

@@ -29,6 +29,7 @@ class ProductOut(ProductBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class OrderItemCreate(BaseModel):
     product_id: int
@@ -55,6 +56,7 @@ class OrderItemOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class OrderCreate(BaseModel):
     table_id: int = Field(..., description="شناسه میز اجباری است")
@@ -78,3 +80,4 @@ class OrderOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True

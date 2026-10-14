@@ -2,7 +2,7 @@ from app.models.table import CafeTable
 from app.models.game_service import SessionGameService, GameServiceItem
 from app.models.order import Order, OrderItem
 from typing import List, Optional
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, func, or_
@@ -43,7 +43,8 @@ def to_utc_naive(dt: Optional[datetime]) -> Optional[datetime]:
     return dt
 from app.services.billing_service import (
     recalculate_customer_stats,
-    calculate_participant_cost, get_game_service_hourly_price, get_billing_interval_minutes, get_max_billable_hours
+    calculate_participant_cost, get_game_service_hourly_price, get_billing_interval_minutes,
+    get_billing_grace_period_minutes, get_max_billable_hours
 )
 from app.services.audit_service import log_action
 
@@ -206,7 +207,7 @@ def get_session_segments(
     results = []
     for seg in session.segments:
         end_t = seg.end_time or now
-        dur = max(0.0, (end_t - seg.start_time).total_seconds() / 60.0)
+        dur = max(0.0, (to_utc_naive(end_t) - to_utc_naive(seg.start_time)).total_seconds() / 60.0)
         seg_out = GameSessionSegmentOut(
             id=seg.id,
             session_id=seg.session_id,
@@ -459,6 +460,7 @@ def list_session_participants(
 
     now = datetime.utcnow()
     interval_minutes = get_billing_interval_minutes(db)
+    grace_minutes = get_billing_grace_period_minutes(db)
     current_hourly_rate = get_game_service_hourly_price(db)
     max_hours = get_max_billable_hours(db)
     tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
@@ -472,7 +474,7 @@ def list_session_participants(
             running = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
             p_dur = float(p.actual_minutes or 0.0) + running
         rate = p.applied_hourly_rate if (p.applied_hourly_rate is not None and p.applied_hourly_rate >= 0) else table_effective_rate
-        b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, max_hours=max_hours)
+        b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
 
         fee = p.total_charge if (p.status == "completed" and p.total_charge > 0) else cost
 
@@ -584,8 +586,14 @@ def add_session_participant(
             p_name = cust.name
             p_phone = cust.phone
 
-    join_t = player_in.join_time or player_in.joined_at or datetime.utcnow()
+    now_utc = datetime.utcnow()
+    raw_join = player_in.join_time or player_in.joined_at
+    join_t = to_utc_naive(raw_join) if raw_join else now_utc
+    if join_t > now_utc + timedelta(minutes=1):
+        raise HTTPException(status_code=400, detail="زمان ورود بازیکن نمی‌تواند در آینده باشد")
     current_hourly_rate = get_game_service_hourly_price(db)
+    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
+    effective_hourly_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
 
     participant = SessionParticipant(
         session_id=session.id,
@@ -595,7 +603,7 @@ def add_session_participant(
         join_time=join_t,
         leave_time=None,
         status="active",
-        applied_hourly_rate=current_hourly_rate,
+        applied_hourly_rate=effective_hourly_rate,
         notes=player_in.notes
     )
     db.add(participant)
@@ -895,6 +903,7 @@ def remove_session_participant(
     return {"message": f"بازیکن '{p_name}' با موفقیت از میز حذف شد"}
 
 @router.post("/{session_id}/players/{player_id}/settle")
+@router.post("/{session_id}/participants/{player_id}/settle")
 @router.post("/{session_id}/participants/{player_id}/leave")
 def settle_participant_early(
     session_id: int,
@@ -994,7 +1003,7 @@ def register_guest_to_club(
     ref_end = participant.leave_time or datetime.utcnow()
     p_join = to_utc_naive(participant.join_time) or (to_utc_naive(session.start_time) if session else None) or to_utc_naive(datetime.utcnow())
     p_dur = max(0.0, (to_utc_naive(ref_end) - p_join).total_seconds() / 60.0)
-    rate = float(participant.applied_hourly_rate) if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate > 0) else current_hourly_rate
+    rate = float(participant.applied_hourly_rate) if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate >= 0) else current_hourly_rate
     b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
     fee = float(participant.total_charge or 0.0) if (participant.status == "completed" and participant.total_charge is not None and participant.total_charge > 0) else cost
 
@@ -1074,6 +1083,12 @@ def upgrade_session_player_subscription(
             status_code=400,
             detail=f"سطح اشتراک «{level.persian_name}» غیرفعال است و امکان ارتقا به آن وجود ندارد."
         )
+    is_purchase_type = (getattr(level, "tier_type", "points") == "purchase") or (level.name.lower() in ["gold", "platinum"])
+    if not is_purchase_type:
+        raise HTTPException(
+            status_code=400,
+            detail="سطح انتخاب‌شده از نوع امتیاز محور است و ارتقای دستی به آن مجاز نیست."
+        )
 
     customer = None
     if participant.customer_id:
@@ -1132,7 +1147,7 @@ def upgrade_session_player_subscription(
     ref_end = participant.leave_time or datetime.utcnow()
     p_join = to_utc_naive(participant.join_time) or (to_utc_naive(session.start_time) if session else None) or to_utc_naive(datetime.utcnow())
     p_dur = max(0.0, (to_utc_naive(ref_end) - p_join).total_seconds() / 60.0)
-    rate = float(participant.applied_hourly_rate) if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate > 0) else current_hourly_rate
+    rate = float(participant.applied_hourly_rate) if (participant.applied_hourly_rate is not None and participant.applied_hourly_rate >= 0) else current_hourly_rate
     b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
     fee = float(participant.total_charge or 0.0) if (participant.status == "completed" and participant.total_charge is not None and participant.total_charge > 0) else cost
 
@@ -1165,3 +1180,26 @@ def upgrade_session_player_subscription(
         duration_minutes=round(p_dur, 1),
         formatted_duration=f"{int(p_dur)} دقیقه (رند به {int(b_min)} دقیقه)"
     )
+
+
+@router.put("/{session_id}/customer", response_model=SessionOut)
+def assign_session_customer(
+    session_id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    session = db.query(GameSession).filter(GameSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
+    cid = payload.get("customer_id")
+    if cid is not None:
+        cust = db.query(Customer).filter(Customer.id == cid).first()
+        if not cust:
+            raise HTTPException(status_code=404, detail="مشتری یافت نشد")
+        session.customer_id = cust.id
+    else:
+        session.customer_id = None
+    db.commit()
+    db.refresh(session)
+    return session

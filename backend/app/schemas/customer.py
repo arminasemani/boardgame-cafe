@@ -37,6 +37,7 @@ class MembershipLevelOut(MembershipLevelBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class PointsTransactionOut(BaseModel):
     id: int
@@ -49,6 +50,7 @@ class PointsTransactionOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class CustomerVisitCreate(BaseModel):
     arrival_time: Optional[datetime] = None
@@ -68,6 +70,7 @@ class CustomerVisitOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class CustomerBase(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
@@ -123,6 +126,7 @@ class CustomerOut(BaseModel):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class CustomerDetailOut(CustomerOut):
     visits: List[CustomerVisitOut] = []
@@ -132,6 +136,7 @@ class CustomerDetailOut(CustomerOut):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class CustomerPointsAdjust(BaseModel):
     points_change: int

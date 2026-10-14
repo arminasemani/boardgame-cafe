@@ -26,6 +26,7 @@ class PaymentMethodOut(PaymentMethodBase):
 
     class Config:
         from_attributes = True
+        orm_mode = True
 
 class PaymentMethodReorderItem(BaseModel):
     id: int

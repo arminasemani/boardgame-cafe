@@ -1,3 +1,4 @@
+from app.services.session_service import validate_payment_method
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -24,7 +25,7 @@ from app.services.session_service import (
     to_utc_naive
 )
 from app.models.game_service import SessionGameService
-from app.services.billing_service import calculate_participant_cost, get_game_service_hourly_price, get_billing_interval_minutes, get_max_billable_hours
+from app.services.billing_service import calculate_participant_cost, get_game_service_hourly_price, get_billing_interval_minutes, get_billing_grace_period_minutes, get_tax_settings, get_points_award_rate, recalculate_customer_stats, get_max_billable_hours
 from app.services.audit_service import log_action
 
 def to_utc_naive(dt: Optional[datetime]) -> Optional[datetime]:
@@ -178,7 +179,8 @@ def get_visual_tables(
                     tbl_rate = getattr(t, 'custom_hourly_rate', None)
                     eff_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_rate
                     rate = float(p.applied_hourly_rate) if (p.applied_hourly_rate is not None and p.applied_hourly_rate >= 0) else eff_rate
-                    b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, max_hours=max_hours)
+                    grace_minutes = get_billing_grace_period_minutes(db)
+                    b_min, b_hrs, cost = calculate_participant_cost(p_dur, rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
 
                     p_orders = [it for o in orders for it in o.items if getattr(it, 'participant_id', None) == p.id and not getattr(it, 'is_paid', False)]
                     p_orders_fee = sum(float(it.total_price) for it in p_orders)
@@ -494,7 +496,8 @@ def _apply_table_rate_change(db: Session, table: CafeTable, username: str, user_
                 else:
                     running = max(0.0, (to_utc_naive(now) - to_utc_naive(p.join_time)).total_seconds() / 60.0)
                     p_dur = float(p.actual_minutes or 0.0) + running
-                b_min, b_hrs, cost = calculate_participant_cost(p_dur, eff_rate, interval_minutes, max_hours=max_hours)
+                grace_minutes = get_billing_grace_period_minutes(db)
+                b_min, b_hrs, cost = calculate_participant_cost(p_dur, eff_rate, interval_minutes, grace_minutes=grace_minutes, max_hours=max_hours)
                 p.billable_minutes = b_min
                 p.total_charge = cost
 
@@ -764,6 +767,10 @@ def get_table_checkout_preview(db: Session, table_id: int) -> Dict[str, Any]:
                 })
                 orders_fee += float(it.total_price or 0.0)
 
+    tax_enabled, tax_rate, tax_label = get_tax_settings(db)
+    taxable_base = max(0.0, orders_fee)
+    tax_amount = round(taxable_base * (tax_rate / 100.0)) if tax_enabled else 0.0
+    final_amount = max(0.0, taxable_base + tax_amount)
     now_iso = datetime.utcnow().isoformat()
     return {
         "session_id": 0,
@@ -782,7 +789,12 @@ def get_table_checkout_preview(db: Session, table_id: int) -> Dict[str, Any]:
         "subtotal": orders_fee,
         "membership_discount_percent": 0,
         "discount_amount": 0.0,
-        "final_amount": orders_fee,
+        "taxable_base": taxable_base,
+        "tax_enabled": tax_enabled,
+        "tax_rate": tax_rate if tax_enabled else 0.0,
+        "tax_label": tax_label if tax_enabled else "مالیات ارزش افزوده",
+        "tax_amount": tax_amount,
+        "final_amount": final_amount,
         "points_to_earn": 0,
         "points_per_customer": 0,
         "orders_items": orders_items,
@@ -852,33 +864,61 @@ def checkout_table_logic(
     if payload.selected_order_item_ids:
         selected_items = [it for it in all_unpaid_items if it.id in payload.selected_order_item_ids]
 
+    if not selected_items:
+        raise HTTPException(status_code=400, detail="هیچ آیتم سفارشی برای تسویه انتخاب نشده است")
+
+    clean_pm = validate_payment_method(db, payload.payment_method or "card")
     orders_fee = sum(float(it.total_price or 0.0) for it in selected_items)
+    if payload.custom_discount_amount is not None and float(payload.custom_discount_amount) < 0:
+        raise HTTPException(status_code=400, detail="مبلغ تخفیف نمی‌تواند منفی باشد")
     discount = min(float(payload.custom_discount_amount or 0.0), orders_fee)
-    final_amount = max(0.0, orders_fee - discount)
+    taxable_base = max(0.0, orders_fee - discount)
+
+    tax_available, cfg_tax_rate, cfg_tax_label = get_tax_settings(db)
+    if getattr(payload, "tax_enabled", None) is not None:
+        apply_tax = bool(payload.tax_enabled) and tax_available
+    else:
+        apply_tax = tax_available
+    inv_tax_rate = cfg_tax_rate if apply_tax else 0.0
+    inv_tax_label = cfg_tax_label if apply_tax else None
+    inv_tax_amount = round(taxable_base * (inv_tax_rate / 100.0)) if apply_tax else 0.0
+    final_amount = max(0.0, taxable_base + inv_tax_amount)
 
     now = datetime.utcnow()
-    timestamp_str = now.strftime("%Y%m%d%H%M%S")
+    timestamp_str = now.strftime("%Y%m%d%H%M%S%f")[:18]
     inv_num = f"INV-CAFE-{timestamp_str}-{table.table_number}"
 
     c_id = payload.customer_id
     if not c_id and payload.customer_ids:
         c_id = payload.customer_ids[0]
 
+    cust_obj = None
+    pts = 0
+    if c_id:
+        from app.models.customer import Customer
+        cust_obj = db.query(Customer).filter(Customer.id == c_id).first()
+        if cust_obj and taxable_base > 0:
+            pts_rate = get_points_award_rate(db)
+            pts = int(taxable_base * (pts_rate / 100.0))
+
     invoice = Invoice(
         invoice_number=inv_num,
         session_id=None,
         table_id=table.id,
-        customer_id=c_id,
+        customer_id=cust_obj.id if cust_obj else None,
         created_by_id=current_user_id,
         status="PAID",
         payment_status="paid",
-        payment_method=payload.payment_method or "card",
+        payment_method=clean_pm,
         subtotal=orders_fee,
         game_service_fee=0.0,
         orders_fee=orders_fee,
         discount_amount=discount,
+        tax_rate=inv_tax_rate,
+        tax_amount=inv_tax_amount,
+        tax_label=inv_tax_label,
         final_amount=final_amount,
-        points_earned=0,
+        points_earned=pts,
         notes=f"تسویه میز غیر بردگیم شماره {table.table_number}" + (f" | {payload.notes}" if payload.notes else ""),
         created_at=now
     )
@@ -910,23 +950,17 @@ def checkout_table_logic(
         payment = Payment(
             invoice_id=invoice.id,
             amount=final_amount,
-            payment_method=payload.payment_method or "card",
+            payment_method=clean_pm,
             status="success",
             staff_user_id=current_user_id,
             created_at=now
         )
         db.add(payment)
 
-    if c_id and final_amount > 0:
-        from app.services.billing_service import get_points_award_rate
-        pts_rate = get_points_award_rate(db)
-        pts = int(final_amount * pts_rate)
-        if pts > 0:
-            from app.services.customer_service import award_customer_points
-            award_customer_points(db, c_id, pts, f"امتیاز تسویه کافه فاکتور {inv_num}", invoice_id=invoice.id)
-            invoice.points_earned = pts
+    if cust_obj and pts > 0:
+        from app.services.customer_service import award_customer_points
+        award_customer_points(db, cust_obj, pts, reason=f"امتیاز تسویه کافه فاکتور {inv_num}", session_id=None)
 
-    # Free table if all items are settled
     remaining_unpaid = [it for it in all_unpaid_items if not getattr(it, "is_paid", False)]
     if not remaining_unpaid:
         table.status = "Available"
@@ -936,6 +970,12 @@ def checkout_table_logic(
     deduct_inventory_for_invoice(db, invoice, user_id=current_user_id)
 
     db.commit()
+    if cust_obj:
+        try:
+            recalculate_customer_stats(db, cust_obj.id)
+            db.commit()
+        except Exception:
+            db.rollback()
     db.refresh(invoice)
 
     return invoice

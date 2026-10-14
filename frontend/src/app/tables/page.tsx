@@ -139,7 +139,7 @@ export default function TablesPage() {
 
   function openRateModal(t: TableVisual) {
     setRateModalTable(t);
-    setTableRateInput(t.custom_hourly_rate && t.custom_hourly_rate > 0 ? String(t.custom_hourly_rate) : '');
+    setTableRateInput(t.custom_hourly_rate !== null && t.custom_hourly_rate !== undefined && t.custom_hourly_rate >= 0 ? String(t.custom_hourly_rate) : '');
   }
 
   async function handleSaveTableRate(e: React.FormEvent) {
@@ -278,7 +278,7 @@ export default function TablesPage() {
     setEditTableName(t.name || '');
     setEditGroupId(t.group_id !== undefined && t.group_id !== null ? t.group_id : '');
     setEditCapacity(String(t.capacity));
-    setEditCustomRate(t.custom_hourly_rate && t.custom_hourly_rate > 0 ? String(t.custom_hourly_rate) : '');
+    setEditCustomRate(t.custom_hourly_rate !== null && t.custom_hourly_rate !== undefined && t.custom_hourly_rate >= 0 ? String(t.custom_hourly_rate) : '');
     setEditNotes(t.notes || '');
   }
 
@@ -556,13 +556,13 @@ export default function TablesPage() {
                         </div>
                         <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                           <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-bold ${
-                            t.custom_hourly_rate && t.custom_hourly_rate > 0
+                            t.custom_hourly_rate !== null && t.custom_hourly_rate !== undefined && t.custom_hourly_rate >= 0
                               ? 'bg-blue-50 text-blue-800 border border-blue-200'
                               : 'bg-slate-50 text-slate-600 border border-slate-200'
                           }`}>
                             <span>💰</span>
                             <span>
-                              {t.custom_hourly_rate && t.custom_hourly_rate > 0
+                              {t.custom_hourly_rate !== null && t.custom_hourly_rate !== undefined && t.custom_hourly_rate >= 0
                                 ? `نرخ اختصاصی: ${formatPrice(t.custom_hourly_rate)}/ساعت`
                                 : `نرخ عمومی: ${formatPrice(defaultHourlyRate)}/ساعت`}
                             </span>
@@ -795,7 +795,7 @@ export default function TablesPage() {
                           className="col-span-2 py-2 px-3 bg-amber-50/70 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
                           title="تغییر قیمت خدمات بازی برای این میز و به‌روزرسانی آنی محاسبات"
                         >
-                          <span>💰</span> تغییر قیمت بازی میز ({t.custom_hourly_rate && t.custom_hourly_rate > 0 ? `${formatPrice(t.custom_hourly_rate)}/ساعت` : `پیش‌فرض: ${formatPrice(defaultHourlyRate)}/ساعت`})
+                          <span>💰</span> تغییر قیمت بازی میز ({t.custom_hourly_rate !== null && t.custom_hourly_rate !== undefined && t.custom_hourly_rate >= 0 ? `${formatPrice(t.custom_hourly_rate)}/ساعت` : `پیش‌فرض: ${formatPrice(defaultHourlyRate)}/ساعت`})
                         </button>
                         <button
                           type="button"

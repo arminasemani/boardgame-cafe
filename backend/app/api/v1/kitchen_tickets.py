@@ -147,7 +147,7 @@ def dispatch_kitchen_ticket(
             table_name = tbl.display_name
 
     now = datetime.datetime.utcnow()
-    ticket_num = f"KT-{int(now.timestamp())}-{payload.invoice_id or payload.order_id or 0}"
+    ticket_num = f"KT-{now.strftime('%Y%m%d%H%M%S%f')[:18]}-{payload.invoice_id or payload.order_id or 0}"
 
     ticket_text = format_kitchen_ticket_text(
         ticket_number=ticket_num,
