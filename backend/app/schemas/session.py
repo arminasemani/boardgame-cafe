@@ -24,6 +24,7 @@ class SessionPlayerUpdate(BaseModel):
     join_time: Optional[datetime] = None
     left_at: Optional[datetime] = None
     leave_time: Optional[datetime] = None
+    is_active: Optional[bool] = None
     customer_id: Optional[int] = None
     notes: Optional[str] = None
 

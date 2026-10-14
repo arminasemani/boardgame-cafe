@@ -38,6 +38,7 @@ export default function TablePlayersModal({
   const [editPhone, setEditPhone] = useState('');
   const [editJoinTime, setEditJoinTime] = useState('');
   const [editLeaveTime, setEditLeaveTime] = useState('');
+  const [isPlayerActive, setIsPlayerActive] = useState(true);
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Join Club State
@@ -221,7 +222,9 @@ export default function TablePlayersModal({
     const jTime = p.join_time || p.joined_at;
     const lTime = p.leave_time || p.left_at;
     setEditJoinTime(jTime ? new Date(jTime).toISOString() : new Date().toISOString());
-    setEditLeaveTime(lTime ? new Date(lTime).toISOString() : '');
+    const hasLeave = Boolean(lTime && p.status !== 'active');
+    setIsPlayerActive(!hasLeave);
+    setEditLeaveTime(hasLeave && lTime ? new Date(lTime).toISOString() : '');
   }
 
   async function handleSaveEdit(e: React.FormEvent) {
@@ -232,7 +235,7 @@ export default function TablePlayersModal({
       showToast('زمان ورود الزامی است', 'error');
       return;
     }
-    if (editLeaveTime && new Date(editJoinTime) > new Date(editLeaveTime)) {
+    if (!isPlayerActive && editLeaveTime && new Date(editJoinTime) > new Date(editLeaveTime)) {
       showToast('زمان ورود نمی‌تواند پس از زمان خروج باشد', 'error');
       return;
     }
@@ -245,9 +248,10 @@ export default function TablePlayersModal({
         phone: editPhone.trim() || undefined,
         player_phone: editPhone.trim() || undefined,
         join_time: editJoinTime ? new Date(editJoinTime).toISOString() : undefined,
-        leave_time: editLeaveTime ? new Date(editLeaveTime).toISOString() : null,
+        leave_time: isPlayerActive ? null : (editLeaveTime ? new Date(editLeaveTime).toISOString() : null),
+        is_active: isPlayerActive,
       });
-      showToast('زمان و اطلاعات بازیکن با موفقیت به‌روزرسانی شد', 'success');
+      showToast('زمان و وضعیت بازیکن با موفقیت به‌روزرسانی شد', 'success');
       setEditingParticipant(null);
       await loadParticipants();
       onSuccess();
@@ -679,24 +683,58 @@ export default function TablePlayersModal({
                 value={editJoinTime}
                 onChange={(iso) => setEditJoinTime(iso)}
               />
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="block text-[11px] font-bold text-slate-700">زمان خروج (اختیاری):</label>
-                  {editLeaveTime && (
-                    <button
-                      type="button"
-                      onClick={() => setEditLeaveTime('')}
-                      className="text-[10px] text-rose-600 font-bold hover:underline"
-                    >
-                      خالی کردن (فعال ماندن بازیکن)
-                    </button>
-                  )}
-                </div>
-                <ShamsiDateTimePicker
-                  value={editLeaveTime}
-                  onChange={(iso) => setEditLeaveTime(iso)}
-                />
-                <p className="text-[10px] text-slate-400 mt-0.5">در صورت خالی بودن، بازیکن فعال باقی می‌ماند.</p>
+              {/* وضعیت فعال بودن بازیکن و زمان خروج */}
+              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 space-y-2.5">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={isPlayerActive}
+                    onChange={(e) => {
+                      const active = e.target.checked;
+                      setIsPlayerActive(active);
+                      if (active) {
+                        setEditLeaveTime('');
+                      }
+                    }}
+                    className="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer"
+                  />
+                  <div className="flex flex-col">
+                    <span className="font-bold text-[11px] text-slate-800">
+                      بازیکن هم‌اکنون فعال و حاضر است (خالی بودن زمان خروج)
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      تایمر بازی برای این بازیکن محاسبه و جاری می‌ماند
+                    </span>
+                  </div>
+                </label>
+
+                {isPlayerActive ? (
+                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-700 text-[11px] font-medium">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span>وضعیت: <strong>فعال سر میز</strong> (زمان خروج خالی ثبت خواهد شد)</span>
+                  </div>
+                ) : (
+                  <div className="space-y-1 pt-1 border-t border-slate-200/60">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-[11px] font-bold text-slate-700">ثبت زمان خروج (شمسی):</label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPlayerActive(true);
+                          setEditLeaveTime('');
+                        }}
+                        className="text-[10px] text-emerald-600 font-bold hover:underline"
+                      >
+                        تغییر به بازیکن فعال
+                      </button>
+                    </div>
+                    <ShamsiDateTimePicker
+                      value={editLeaveTime}
+                      onChange={(iso) => setEditLeaveTime(iso)}
+                    />
+                    <p className="text-[10px] text-slate-400">با ثبت زمان خروج، تایمر این بازیکن در زمان مشخص‌شده متوقف می‌شود.</p>
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-2 pt-2 border-t border-slate-100">
