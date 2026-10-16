@@ -4,10 +4,12 @@ import { useState, useEffect } from 'react';
 import {
   toJalaliParts,
   fromJalaliParts,
+  jalaliToGregorian,
   getDaysInJalaliMonth,
   JALALI_MONTH_NAMES,
   toPersianDigits,
   toJalaliDisplay,
+  getTehranDateString,
 } from '@/lib/utils';
 
 export interface ShamsiDateTimePickerProps {
@@ -64,7 +66,13 @@ export default function ShamsiDateTimePicker({
       const sD = Math.max(1, Math.min(maxD, Number(d) || 1));
       const sH = Math.max(0, Math.min(23, Number(h) || 0));
       const sMin = Math.max(0, Math.min(59, Number(min) || 0));
-      const targetDate = fromJalaliParts(sY, sM, sD, includeTime ? sH : 12, includeTime ? sMin : 0);
+      if (!includeTime) {
+        const [gy, gm, gd] = jalaliToGregorian(sY, sM, sD);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        onChange(`${gy}-${pad(gm)}-${pad(gd)}`);
+        return;
+      }
+      const targetDate = fromJalaliParts(sY, sM, sD, sH, sMin);
       if (targetDate && !isNaN(targetDate.getTime())) {
         onChange(targetDate.toISOString());
       }
@@ -82,7 +90,11 @@ export default function ShamsiDateTimePicker({
       setDay(p.jd);
       setHour(p.hour);
       setMinute(p.minute);
-      onChange(now.toISOString());
+      if (!includeTime) {
+        onChange(getTehranDateString(now));
+      } else {
+        onChange(now.toISOString());
+      }
     } catch (err) {
       console.error('Error setting now in ShamsiDateTimePicker:', err);
     }
@@ -122,7 +134,7 @@ export default function ShamsiDateTimePicker({
             onClick={handleSetNow}
             className="text-[10px] text-amber-700 hover:text-amber-800 dark:text-amber-400 font-bold hover:underline flex items-center gap-0.5"
           >
-            <span>⏱️</span> اکنون
+            <span>⏱️</span> اکنون (تهران)
           </button>
         </div>
       )}
@@ -185,7 +197,7 @@ export default function ShamsiDateTimePicker({
 
       {includeTime && (
         <div className="flex items-center gap-1.5 pt-0.5">
-          <span className="text-[11px] text-slate-500 font-medium">ساعت:</span>
+          <span className="text-[11px] text-slate-500 font-medium">ساعت (تهران):</span>
           <div className="flex items-center gap-1 font-mono text-center flex-1" dir="ltr">
             <select
               value={hour}
@@ -224,7 +236,7 @@ export default function ShamsiDateTimePicker({
 
       {displayString && (
         <div className="text-[10px] text-slate-500 dark:text-slate-400 bg-amber-50/60 dark:bg-amber-950/30 px-2 py-1 rounded-md border border-amber-200/60 flex items-center justify-between">
-          <span>📅 شمسی:</span>
+          <span>📅 شمسی (GMT+3:30):</span>
           <strong className="text-amber-900 dark:text-amber-300">
             {toJalaliDisplay(displayString, includeTime)}
           </strong>

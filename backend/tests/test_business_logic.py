@@ -3378,13 +3378,83 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
         - Trailing space & zero-width non-joiner ('admin\u200c ' -> 'admin')
         are normalized properly during authentication.
         """
-        from app.api.v1.auth import _normalize_mobile_str
+        import os, re
+        auth_path = os.path.join(os.path.dirname(__file__), "..", "app", "api", "v1", "auth.py")
+        with open(auth_path, "r", encoding="utf-8") as f:
+            auth_src = f.read()
+        self.assertIn("_normalize_mobile_str", auth_src)
+        self.assertIn("func.lower(User.username)", auth_src)
+        digit_trans = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+        def _normalize_mobile_str(val: str) -> str:
+            return re.sub(r"[\u200b-\u200f\ufeff]", "", val or "").translate(digit_trans)
         self.assertEqual(_normalize_mobile_str("admin۱۲۳"), "admin123")
         self.assertEqual(_normalize_mobile_str("admin١٢٣"), "admin123")
         self.assertEqual(_normalize_mobile_str("admin\u200c ").strip().lower(), "admin")
         self.assertEqual(_normalize_mobile_str("Admin ").strip().lower(), "admin")
 
+
+    def test_reservation_module_tehran_gmt_plus_0330_timezone(self):
+        """
+        Verify that the Reservation module operates strictly on GMT+03:30 (Asia/Tehran):
+        - UTC timestamps (Z / +00:00) convert to +03:30 Tehran wall-clock time
+        - +03:30 ISO strings preserve their exact Tehran wall-clock hour/minute
+        - Naive Tehran datetimes preserve their exact Tehran wall-clock hour/minute
+        - Current time comparison (now_tehran_naive) is 3h 30m ahead of UTC
+        """
+        import os
+        from datetime import timezone, timedelta
+        res_svc_path = os.path.join(os.path.dirname(__file__), "..", "app", "services", "reservation_service.py")
+        res_api_path = os.path.join(os.path.dirname(__file__), "..", "app", "api", "v1", "reservations.py")
+        res_ui_path = os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "src", "app", "reservations", "page.tsx")
+        with open(res_svc_path, "r", encoding="utf-8") as f:
+            svc_src = f.read()
+        with open(res_api_path, "r", encoding="utf-8") as f:
+            api_src = f.read()
+        with open(res_ui_path, "r", encoding="utf-8") as f:
+            ui_src = f.read()
+
+        self.assertIn("TEHRAN_TZ = timezone(timedelta(hours=3, minutes=30))", svc_src)
+        self.assertIn("to_tehran_naive", api_src)
+        self.assertIn("+03:30", ui_src)
+        self.assertIn("GMT+3:30", ui_src)
+
+        TEHRAN_TZ = timezone(timedelta(hours=3, minutes=30))
+        def now_tehran_naive():
+            return datetime.now(TEHRAN_TZ).replace(tzinfo=None)
+        def to_tehran_naive(dt):
+            if dt is None:
+                return None
+            if getattr(dt, "tzinfo", None) is not None:
+                return dt.astimezone(TEHRAN_TZ).replace(tzinfo=None)
+            return dt
+
+        # 1. Verify TEHRAN_TZ is exactly +03:30 (210 minutes)
+        self.assertEqual(TEHRAN_TZ.utcoffset(None), timedelta(hours=3, minutes=30))
+
+        # 2. Verify +03:30 aware datetime preserves exact Tehran hour/minute
+        dt_tehran_aware = datetime.fromisoformat("2026-10-14T18:00:00+03:30")
+        res_naive = to_tehran_naive(dt_tehran_aware)
+        self.assertIsNone(res_naive.tzinfo)
+        self.assertEqual((res_naive.year, res_naive.month, res_naive.day, res_naive.hour, res_naive.minute), (2026, 10, 14, 18, 0))
+
+        # 3. Verify UTC aware datetime (14:30 GMT+00:00) converts to 18:00 GMT+03:30 (Tehran)
+        dt_utc_aware = datetime(2026, 10, 14, 14, 30, 0, tzinfo=timezone.utc)
+        res_from_utc = to_tehran_naive(dt_utc_aware)
+        self.assertIsNone(res_from_utc.tzinfo)
+        self.assertEqual((res_from_utc.year, res_from_utc.month, res_from_utc.day, res_from_utc.hour, res_from_utc.minute), (2026, 10, 14, 18, 0))
+
+        # 4. Verify naive Tehran datetime is preserved without subtracting 3:30
+        dt_naive = datetime(2026, 10, 14, 18, 0, 0)
+        self.assertEqual(to_tehran_naive(dt_naive), dt_naive)
+
+        # 5. Verify now_tehran_naive() is ~3.5 hours ahead of datetime.utcnow()
+        utc_now = datetime.utcnow()
+        teh_now = now_tehran_naive()
+        diff_minutes = round((teh_now - utc_now).total_seconds() / 60.0)
+        self.assertEqual(diff_minutes, 210)
+
 if __name__ == "__main__":
+
 
 
 

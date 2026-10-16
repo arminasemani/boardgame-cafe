@@ -1,3 +1,7 @@
+export const TEHRAN_TIMEZONE = 'Asia/Tehran';
+export const TEHRAN_OFFSET_MINUTES = 210; // GMT+03:30 (3 hours 30 minutes)
+export const TEHRAN_OFFSET_MS = TEHRAN_OFFSET_MINUTES * 60 * 1000;
+
 export function toPersianDigits(n: number | string): string {
   if (n === null || n === undefined) return '';
   const str = String(n);
@@ -27,14 +31,67 @@ export function formatDurationPersian(minutes: number): string {
 
 /**
  * Safely parses any date/datetime ISO string.
- * If timezone is omitted, treats it as UTC (standard for backend API timestamps).
+ * If timezone is omitted on a full datetime string, treats it as UTC (standard for backend API timestamps).
+ * For date-only strings (YYYY-MM-DD), anchors at 12:00 GMT+03:30 (Tehran) to avoid UTC midnight day shifts.
  */
 export function parseDate(isoString: string): Date {
-  let iso = isoString.trim();
+  let iso = String(isoString || '').trim();
+  if (!iso) return new Date(NaN);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    return new Date(`${iso}T12:00:00+03:30`);
+  }
+  if (iso.includes(' ') && !iso.includes('T')) {
+    iso = iso.replace(' ', 'T');
+  }
   if (!iso.endsWith('Z') && !/[+-]\d{2}:?\d{2}$/.test(iso)) {
     iso += 'Z';
   }
   return new Date(iso);
+}
+
+/**
+ * Extracts exact wall-clock components in GMT+03:30 (Asia/Tehran) from any Date object,
+ * regardless of the client browser, mobile OS, or server/Docker container timezone.
+ */
+export function getTehranWallClockParts(d: Date = new Date()): {
+  gy: number;
+  gm: number;
+  gd: number;
+  hour: number;
+  minute: number;
+  second: number;
+} {
+  const safeDate = isNaN(d.getTime()) ? new Date() : d;
+  const shifted = new Date(safeDate.getTime() + TEHRAN_OFFSET_MS);
+  return {
+    gy: shifted.getUTCFullYear(),
+    gm: shifted.getUTCMonth() + 1,
+    gd: shifted.getUTCDate(),
+    hour: shifted.getUTCHours(),
+    minute: shifted.getUTCMinutes(),
+    second: shifted.getUTCSeconds(),
+  };
+}
+
+/**
+ * Returns the current (or given) date as YYYY-MM-DD in GMT+03:30 (Tehran).
+ */
+export function getTehranDateString(d: Date = new Date()): string {
+  const { gy, gm, gd } = getTehranWallClockParts(d);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${gy}-${pad(gm)}-${pad(gd)}`;
+}
+
+/**
+ * Returns the current (or given) time as HH:mm (or HH:mm:ss) in GMT+03:30 (Tehran).
+ */
+export function getTehranTimeString(d: Date = new Date(), includeSeconds: boolean = false): string {
+  const { hour, minute, second } = getTehranWallClockParts(d);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (includeSeconds) {
+    return `${pad(hour)}:${pad(minute)}:${pad(second)}`;
+  }
+  return `${pad(hour)}:${pad(minute)}`;
 }
 
 export function formatTime(isoString: string): string {
@@ -42,7 +99,7 @@ export function formatTime(isoString: string): string {
   try {
     const d = parseDate(isoString);
     if (isNaN(d.getTime())) return isoString;
-    return d.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+    return toPersianDigits(getTehranTimeString(d, false));
   } catch {
     return isoString;
   }
@@ -53,7 +110,7 @@ export function formatDateShamsi(isoString: string): string {
   try {
     const d = parseDate(isoString);
     if (isNaN(d.getTime())) return isoString;
-    return d.toLocaleDateString('fa-IR', { year: 'numeric', month: '2-digit', day: '2-digit' });
+    return toPersianDigits(toJalaliDateString(d.toISOString()));
   } catch {
     return isoString;
   }
@@ -64,8 +121,8 @@ export function formatDateTime(isoString: string): string {
   try {
     const d = parseDate(isoString);
     if (isNaN(d.getTime())) return isoString;
-    const dateStr = d.toLocaleDateString('fa-IR', { year: 'numeric', month: '2-digit', day: '2-digit' });
-    const timeStr = d.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+    const dateStr = toPersianDigits(toJalaliDateString(d.toISOString()));
+    const timeStr = toPersianDigits(getTehranTimeString(d, false));
     return `${dateStr} - ${timeStr}`;
   } catch {
     return isoString;
@@ -77,40 +134,40 @@ export function formatDate(isoString: string): string {
   try {
     const d = parseDate(isoString);
     if (isNaN(d.getTime())) return isoString;
-    return d.toLocaleDateString('fa-IR', { year: 'numeric', month: '2-digit', day: '2-digit' });
+    return toPersianDigits(toJalaliDateString(d.toISOString()));
   } catch {
     return isoString;
   }
 }
 
 /**
- * Converts an ISO datetime string into local YYYY-MM-DDTHH:mm format
- * for HTML5 <input type="datetime-local"> without timezone shifts.
+ * Converts an ISO datetime string into Tehran (GMT+03:30) YYYY-MM-DDTHH:mm format
+ * for HTML5 <input type="datetime-local">.
  */
 export function toDatetimeLocalString(isoString?: string | null): string {
   if (!isoString) return '';
   try {
     const d = parseDate(isoString);
     if (isNaN(d.getTime())) return '';
+    const { gy, gm, gd, hour, minute } = getTehranWallClockParts(d);
     const pad = (n: number) => String(n).padStart(2, '0');
-    const YYYY = d.getFullYear();
-    const MM = pad(d.getMonth() + 1);
-    const DD = pad(d.getDate());
-    const hh = pad(d.getHours());
-    const mm = pad(d.getMinutes());
-    return `${YYYY}-${MM}-${DD}T${hh}:${mm}`;
+    return `${gy}-${pad(gm)}-${pad(gd)}T${pad(hour)}:${pad(minute)}`;
   } catch {
     return '';
   }
 }
 
 /**
- * Converts a local datetime-local value (YYYY-MM-DDTHH:mm) back into UTC ISO string for backend
+ * Converts a Tehran datetime-local value (YYYY-MM-DDTHH:mm) back into UTC ISO string for backend.
  */
 export function fromDatetimeLocalString(localValue?: string | null): string | null {
   if (!localValue) return null;
   try {
-    const d = new Date(localValue);
+    const trimmed = localValue.trim();
+    const withTz = /[+-]\d{2}:?\d{2}$|Z$/.test(trimmed)
+      ? trimmed
+      : `${trimmed.length === 16 ? `${trimmed}:00` : trimmed}+03:30`;
+    const d = new Date(withTz);
     if (isNaN(d.getTime())) return null;
     return d.toISOString();
   } catch {
@@ -152,10 +209,9 @@ export const membershipColors: Record<string, { bg: string; text: string; badge:
   پلاتینیومی: { bg: 'bg-cyan-100', text: 'text-cyan-800', badge: 'bg-cyan-600' },
 };
 
-
 /**
  * Pure TypeScript Jalali (Shamsi) Calendar Conversion and Formatting Utility
- * Zero external dependencies. Fully resilient against null, undefined, empty, or malformed inputs.
+ * Zero external dependencies. Strictly anchored to GMT+03:30 (Asia/Tehran).
  */
 
 export const JALALI_MONTH_NAMES = [
@@ -271,9 +327,9 @@ export function toJalaliParts(date?: Date | string | null): {
 } {
   try {
     if (!date) {
-      const now = new Date();
-      const [jy, jm, jd] = gregorianToJalali(now.getFullYear(), now.getMonth() + 1, now.getDate());
-      return { jy, jm, jd, hour: now.getHours(), minute: now.getMinutes(), second: now.getSeconds() };
+      const { gy, gm, gd, hour, minute, second } = getTehranWallClockParts(new Date());
+      const [jy, jm, jd] = gregorianToJalali(gy, gm, gd);
+      return { jy, jm, jd, hour, minute, second };
     }
 
     let d: Date;
@@ -282,21 +338,32 @@ export function toJalaliParts(date?: Date | string | null): {
     } else if (typeof date === 'string') {
       const s = date.trim();
       if (!s) {
-        const now = new Date();
-        const [jy, jm, jd] = gregorianToJalali(now.getFullYear(), now.getMonth() + 1, now.getDate());
-        return { jy, jm, jd, hour: now.getHours(), minute: now.getMinutes(), second: now.getSeconds() };
+        const { gy, gm, gd, hour, minute, second } = getTehranWallClockParts(new Date());
+        const [jy, jm, jd] = gregorianToJalali(gy, gm, gd);
+        return { jy, jm, jd, hour, minute, second };
       }
-      const m = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
-      if (m && Number(m[1]) > 1300 && Number(m[1]) < 1500) {
+      // 1. Check if already a Jalali YYYY/MM/DD or YYYY-MM-DD string
+      const mJalali = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
+      if (mJalali && Number(mJalali[1]) > 1300 && Number(mJalali[1]) < 1500) {
         return {
-          jy: Number(m[1]),
-          jm: Number(m[2]),
-          jd: Number(m[3]),
+          jy: Number(mJalali[1]),
+          jm: Number(mJalali[2]),
+          jd: Number(mJalali[3]),
           hour: 12,
           minute: 0,
           second: 0,
         };
       }
+      // 2. Check if a pure Gregorian date-only string YYYY-MM-DD (avoid UTC midnight shift!)
+      const mGregDateOnly = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (mGregDateOnly && Number(mGregDateOnly[1]) >= 1900) {
+        const gy = Number(mGregDateOnly[1]);
+        const gm = Number(mGregDateOnly[2]);
+        const gd = Number(mGregDateOnly[3]);
+        const [jy, jm, jd] = gregorianToJalali(gy, gm, gd);
+        return { jy, jm, jd, hour: 12, minute: 0, second: 0 };
+      }
+
       let iso = s;
       if (iso.includes(' ') && !iso.includes('T')) {
         iso = iso.replace(' ', 'T');
@@ -315,22 +382,26 @@ export function toJalaliParts(date?: Date | string | null): {
       d = new Date();
     }
 
-    const [jy, jm, jd] = gregorianToJalali(d.getFullYear(), d.getMonth() + 1, d.getDate());
+    const { gy, gm, gd, hour, minute, second } = getTehranWallClockParts(d);
+    const [jy, jm, jd] = gregorianToJalali(gy, gm, gd);
     return {
       jy,
       jm,
       jd,
-      hour: d.getHours(),
-      minute: d.getMinutes(),
-      second: d.getSeconds(),
+      hour,
+      minute,
+      second,
     };
   } catch {
-    const now = new Date();
-    const [jy, jm, jd] = gregorianToJalali(now.getFullYear(), now.getMonth() + 1, now.getDate());
-    return { jy, jm, jd, hour: now.getHours(), minute: now.getMinutes(), second: now.getSeconds() };
+    const { gy, gm, gd, hour, minute, second } = getTehranWallClockParts(new Date());
+    const [jy, jm, jd] = gregorianToJalali(gy, gm, gd);
+    return { jy, jm, jd, hour, minute, second };
   }
 }
 
+/**
+ * Converts Jalali (jy, jm, jd, hour, minute) in GMT+03:30 (Tehran) into a Date object.
+ */
 export function fromJalaliParts(
   jy: number,
   jm: number,
@@ -346,7 +417,8 @@ export function fromJalaliParts(
     const safeHour = isNaN(hour) ? 0 : Math.max(0, Math.min(23, hour));
     const safeMinute = isNaN(minute) ? 0 : Math.max(0, Math.min(59, minute));
     const [gy, gm, gd] = jalaliToGregorian(safeJy, safeJm, safeJd);
-    return new Date(gy, gm - 1, gd, safeHour, safeMinute, 0, 0);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return new Date(`${gy}-${pad(gm)}-${pad(gd)}T${pad(safeHour)}:${pad(safeMinute)}:00+03:30`);
   } catch {
     return new Date();
   }

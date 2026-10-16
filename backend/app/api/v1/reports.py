@@ -236,11 +236,13 @@ def get_dashboard_stats(
     boardgame_team_share = round((boardgame_cafe_sales * cafe_share_rate) + (today_game_sales * game_share_rate))
     non_boardgame_tables = db.query(CafeTable).filter(CafeTable.status.in_(["Non-boardgame", "غیر بردگیم"])).count()
 
-    # Active/confirmed reservations for today
+    # Active/confirmed reservations for today (in Tehran GMT+03:30)
+    from app.services.reservation_service import now_tehran_naive
+    tehran_today = now_tehran_naive().date()
     today_reservations = (
         db.query(Reservation)
         .filter(
-            Reservation.reservation_date == now.date(),
+            Reservation.reservation_date == tehran_today,
             Reservation.status.in_(["Confirmed", "Active", "Pending"])
         )
         .count()
