@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { toPersianDigits, toJalaliDateString } from '@/lib/utils';
+import { toPersianDigits, toJalaliDateString, getTehranDateString } from '@/lib/utils';
 import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 
 export interface ShamsiDateFilterProps {
@@ -14,10 +14,7 @@ export interface ShamsiDateFilterProps {
 }
 
 function formatDateISOString(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getTehranDateString(d);
 }
 
 export default function ShamsiDateFilter({

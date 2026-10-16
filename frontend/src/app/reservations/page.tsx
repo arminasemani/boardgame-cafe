@@ -3,7 +3,14 @@
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { Reservation, CafeTable, Boardgame } from '@/types';
-import { toPersianDigits, reservationStatusLabels, toJalaliDisplay } from '@/lib/utils';
+import {
+  toPersianDigits,
+  reservationStatusLabels,
+  toJalaliDisplay,
+  getTehranDateString,
+  getTehranTimeString,
+  getTehranWallClockParts,
+} from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 
@@ -18,13 +25,54 @@ const TIME_OPTIONS = [
   '00:00'
 ];
 
+/**
+ * Extracts HH:mm in Tehran time (GMT+03:30).
+ * - If the ISO string carries a UTC ('Z' or '+00:00') or other explicit timezone offset,
+ *   converts it to GMT+03:30 (Tehran) before formatting.
+ * - If the ISO string is a naive Tehran wall-clock string (YYYY-MM-DDTHH:mm:ss),
+ *   returns the HH:mm portion directly.
+ */
 function extractTime(isoString: string): string {
   if (!isoString) return '';
-  if (isoString.includes('T')) {
-    const timePart = isoString.split('T')[1];
+  const trimmed = isoString.trim();
+  if (trimmed.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+    const d = new Date(trimmed);
+    if (!isNaN(d.getTime())) {
+      return getTehranTimeString(d, false);
+    }
+  }
+  if (trimmed.includes('T')) {
+    const timePart = trimmed.split('T')[1];
     return timePart.slice(0, 5);
   }
-  return isoString;
+  return trimmed;
+}
+
+/**
+ * Computes default start & end reservation slot based on current Tehran time (GMT+03:30).
+ */
+function getDefaultTehranSlot(now: Date = new Date()): { start: string; end: string } {
+  const { hour, minute } = getTehranWallClockParts(now);
+  let totalMin = hour * 60 + minute;
+  // Round up to the nearest 30-minute boundary
+  const rem = totalMin % 30;
+  if (rem > 0) {
+    totalMin += 30 - rem;
+  }
+  // Clamp within cafe reservation hours (10:00 to 22:00 start)
+  if (totalMin < 10 * 60 || totalMin >= 23 * 60) {
+    return { start: '18:00', end: '20:30' };
+  }
+  const startH = Math.floor(totalMin / 60);
+  const startM = totalMin % 60;
+  const endTotalMin = Math.min(24 * 60, totalMin + 120);
+  const endH = endTotalMin === 24 * 60 ? 0 : Math.floor(endTotalMin / 60);
+  const endM = endTotalMin % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    start: `${pad(startH)}:${pad(startM)}`,
+    end: `${pad(endH)}:${pad(endM)}`,
+  };
 }
 
 export default function ReservationsPage() {
@@ -32,6 +80,21 @@ export default function ReservationsPage() {
   const [tables, setTables] = useState<CafeTable[]>([]);
   const [boardgames, setBoardgames] = useState<Boardgame[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Live Tehran Clock (GMT+03:30)
+  const [tehranClock, setTehranClock] = useState<string>(() => getTehranTimeString(new Date(), true));
+  const [tehranTodayStr, setTehranTodayStr] = useState<string>(() => getTehranDateString(new Date()));
+
+  useEffect(() => {
+    const updateClock = () => {
+      const now = new Date();
+      setTehranClock(getTehranTimeString(now, true));
+      setTehranTodayStr(getTehranDateString(now));
+    };
+    updateClock();
+    const timer = setInterval(updateClock, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState('');
@@ -44,9 +107,9 @@ export default function ReservationsPage() {
   const [tableId, setTableId] = useState<number | ''>('');
   const [boardgameId, setBoardgameId] = useState<number | ''>('');
   const [peopleCount, setPeopleCount] = useState(4);
-  const [resDate, setResDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [resStartTime, setResStartTime] = useState('18:00');
-  const [resEndTime, setResEndTime] = useState('20:30');
+  const [resDate, setResDate] = useState(() => getTehranDateString(new Date()));
+  const [resStartTime, setResStartTime] = useState(() => getDefaultTehranSlot(new Date()).start);
+  const [resEndTime, setResEndTime] = useState(() => getDefaultTehranSlot(new Date()).end);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -78,6 +141,23 @@ export default function ReservationsPage() {
     }
   }
 
+  function openAddModal() {
+    const now = new Date();
+    setResDate(getTehranDateString(now));
+    const slot = getDefaultTehranSlot(now);
+    setResStartTime(slot.start);
+    setResEndTime(slot.end);
+    setIsAddOpen(true);
+  }
+
+  function handleSyncToTehranNow() {
+    const now = new Date();
+    setResDate(getTehranDateString(now));
+    const slot = getDefaultTehranSlot(now);
+    setResStartTime(slot.start);
+    setResEndTime(slot.end);
+  }
+
   async function handleCreateReservation(e: React.FormEvent) {
     e.preventDefault();
     if (!tableId) {
@@ -92,14 +172,15 @@ export default function ReservationsPage() {
 
     setSubmitting(true);
     try {
-      const startIso = `${resDate}T${resStartTime}:00`;
+      // Anchor reservation start & end explicitly to GMT+03:30 (Tehran)
+      const startIso = `${resDate}T${resStartTime}:00+03:30`;
       let endDateStr = resDate;
       if (resEndTime === '00:00') {
         const dObj = new Date(`${resDate}T12:00:00Z`);
         dObj.setUTCDate(dObj.getUTCDate() + 1);
         endDateStr = dObj.toISOString().slice(0, 10);
       }
-      const endIso = `${endDateStr}T${resEndTime}:00`;
+      const endIso = `${endDateStr}T${resEndTime}:00+03:30`;
 
       await api.reservations.create({
         customer_name: custName,
@@ -114,7 +195,7 @@ export default function ReservationsPage() {
         status: 'Confirmed',
       });
 
-      showToast(`رزرو برای ${custName} با موفقیت ثبت شد`, 'success');
+      showToast(`رزرو برای ${custName} با موفقیت ثبت شد (به وقت تهران GMT+3:30)`, 'success');
       setIsAddOpen(false);
       setCustName('');
       setCustPhone('');
@@ -156,12 +237,25 @@ export default function ReservationsPage() {
           <h2 className="text-xl font-extrabold text-slate-800">سامانه رزرواسیون میز و بردگیم</h2>
           <p className="text-xs text-slate-500 mt-1">مدیریت نوبت‌ها با جلوگیری هوشمند از تداخل زمانی میز و نسخه‌های فیزیکی بردگیم</p>
         </div>
-        <button
-          onClick={() => setIsAddOpen(true)}
-          className="py-2.5 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
-        >
-          <span>➕</span> ثبت رزرو جدید
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2 px-3.5 py-2 bg-amber-50 border border-amber-200/80 rounded-xl text-xs">
+            <span>🕒</span>
+            <span className="text-slate-600 font-medium">ساعت تهران (GMT+3:30):</span>
+            <span className="font-mono font-extrabold text-amber-900 tracking-wider" dir="ltr">
+              {toPersianDigits(tehranClock)}
+            </span>
+            <span className="text-slate-300">|</span>
+            <span className="font-bold text-slate-700">
+              {toPersianDigits(toJalaliDisplay(tehranTodayStr, false))}
+            </span>
+          </div>
+          <button
+            onClick={openAddModal}
+            className="py-2.5 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
+          >
+            <span>➕</span> ثبت رزرو جدید
+          </button>
+        </div>
       </div>
 
       {/* Filter Tabs */}
@@ -201,7 +295,7 @@ export default function ReservationsPage() {
                 <tr>
                   <th className="py-3.5 px-4">مشتری</th>
                   <th className="py-3.5 px-4">میز</th>
-                  <th className="py-3.5 px-4">تاریخ و بازه زمانی</th>
+                  <th className="py-3.5 px-4">تاریخ و بازه زمانی (تهران GMT+3:30)</th>
                   <th className="py-3.5 px-4">تعداد نفرات</th>
                   <th className="py-3.5 px-4">بردگیم درخواستی</th>
                   <th className="py-3.5 px-4">وضعیت</th>
@@ -224,7 +318,7 @@ export default function ReservationsPage() {
                         {r.table?.name ? `${r.table.name} (میز ${toPersianDigits(r.table.table_number)})` : `میز ${toPersianDigits(r.table?.table_number || r.table_id)}`}
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-slate-800">{toJalaliDisplay(r.reservation_date, false) || r.reservation_date}</div>
+                        <div className="font-bold text-slate-800">{toPersianDigits(toJalaliDisplay(r.reservation_date, false) || r.reservation_date)}</div>
                         <div className="text-[11px] text-amber-950 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200/60 inline-block mt-0.5">
                           از ساعت {toPersianDigits(sTime)} تا ساعت {toPersianDigits(eTime)}
                         </div>
@@ -275,8 +369,15 @@ export default function ReservationsPage() {
       {isAddOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
           <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-100 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <h3 className="font-extrabold text-base text-slate-900">ثبت رزرو میز و بردگیم کافه</h3>
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
+              <div>
+                <h3 className="font-extrabold text-base text-slate-900">ثبت رزرو میز و بردگیم کافه</h3>
+                <div className="text-[11px] text-amber-800 font-bold mt-0.5 flex items-center gap-1">
+                  <span>🕒</span>
+                  <span>ساعت فعلی تهران (GMT+3:30):</span>
+                  <span className="font-mono" dir="ltr">{toPersianDigits(tehranClock)}</span>
+                </div>
+              </div>
               <button onClick={() => setIsAddOpen(false)} className="text-slate-400 hover:text-slate-700">✕</button>
             </div>
 
@@ -354,7 +455,7 @@ export default function ReservationsPage() {
 
               <div>
                 <ShamsiDateTimePicker
-                  label="تاریخ رزرو (شمسی):"
+                  label="تاریخ رزرو (شمسی - به وقت تهران):"
                   required
                   includeTime={false}
                   value={resDate}
@@ -364,39 +465,51 @@ export default function ReservationsPage() {
                 />
               </div>
 
-              {/* Touch-Friendly Time Picker (Requirement 7 & Section 14) */}
-              <div className="grid grid-cols-2 gap-3 p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl">
-                <div>
-                  <label className="block font-bold text-amber-950 mb-1 flex items-center gap-1">
-                    <span>⏱️</span> ساعت شروع:
-                  </label>
-                  <select
-                    value={resStartTime}
-                    onChange={(e) => setResStartTime(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl font-bold font-mono text-center text-sm shadow-2xs"
+              {/* Touch-Friendly Time Picker (Tehran GMT+03:30) */}
+              <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-amber-950">بازه زمانی رزرو (به وقت تهران GMT+3:30)</span>
+                  <button
+                    type="button"
+                    onClick={handleSyncToTehranNow}
+                    className="text-[10px] font-bold text-amber-800 hover:text-amber-950 underline"
                   >
-                    {TIME_OPTIONS.slice(0, -1).map((t) => (
-                      <option key={t} value={t}>
-                        ساعت {toPersianDigits(t)}
-                      </option>
-                    ))}
-                  </select>
+                    ⏱️ تنظیم نزدیک‌ترین نوبت به ساعت فعلی تهران
+                  </button>
                 </div>
-                <div>
-                  <label className="block font-bold text-amber-950 mb-1 flex items-center gap-1">
-                    <span>⏱️</span> ساعت پایان:
-                  </label>
-                  <select
-                    value={resEndTime}
-                    onChange={(e) => setResEndTime(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl font-bold font-mono text-center text-sm shadow-2xs"
-                  >
-                    {TIME_OPTIONS.slice(1).map((t) => (
-                      <option key={t} value={t}>
-                        ساعت {toPersianDigits(t)}
-                      </option>
-                    ))}
-                  </select>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-amber-950 mb-1 flex items-center gap-1">
+                      <span>⏱️</span> ساعت شروع:
+                    </label>
+                    <select
+                      value={resStartTime}
+                      onChange={(e) => setResStartTime(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl font-bold font-mono text-center text-sm shadow-2xs"
+                    >
+                      {TIME_OPTIONS.slice(0, -1).map((t) => (
+                        <option key={t} value={t}>
+                          ساعت {toPersianDigits(t)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-amber-950 mb-1 flex items-center gap-1">
+                      <span>⏱️</span> ساعت پایان:
+                    </label>
+                    <select
+                      value={resEndTime}
+                      onChange={(e) => setResEndTime(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl font-bold font-mono text-center text-sm shadow-2xs"
+                    >
+                      {TIME_OPTIONS.slice(1).map((t) => (
+                        <option key={t} value={t}>
+                          ساعت {toPersianDigits(t)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -424,7 +537,7 @@ export default function ReservationsPage() {
                   disabled={submitting}
                   className="flex-1 py-2.5 font-bold text-white bg-amber-800 hover:bg-amber-900 rounded-xl shadow-xs disabled:opacity-50"
                 >
-                  {submitting ? 'در حال بررسی تداخل...' : 'ثبت رزرو'}
+                  {submitting ? 'در حال ثبت و بررسی تداخل...' : 'ثبت قطعی رزرو'}
                 </button>
               </div>
             </form>

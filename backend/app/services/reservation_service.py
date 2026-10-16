@@ -1,10 +1,30 @@
-from app.services.session_service import to_utc_naive
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any
 from sqlalchemy.orm import Session
 from app.models.reservation import Reservation
 from app.models.boardgame import Boardgame
 from app.models.session import GameSession
+
+# Iran Standard Time (Asia/Tehran) is permanently GMT+03:30
+TEHRAN_TZ = timezone(timedelta(hours=3, minutes=30))
+
+
+def now_tehran_naive() -> datetime:
+    """Returns current wall-clock time in Tehran (GMT+03:30) as a naive datetime."""
+    return datetime.now(TEHRAN_TZ).replace(tzinfo=None)
+
+
+def to_tehran_naive(dt: Optional[datetime]) -> Optional[datetime]:
+    """
+    Converts any timezone-aware datetime to Tehran time (GMT+03:30) naive datetime.
+    If the datetime is already naive, it is preserved as Tehran wall-clock time (GMT+03:30).
+    """
+    if dt is None:
+        return None
+    if getattr(dt, "tzinfo", None) is not None:
+        return dt.astimezone(TEHRAN_TZ).replace(tzinfo=None)
+    return dt
+
 
 def find_reservation_conflicts(
     db: Session,
@@ -16,13 +36,13 @@ def find_reservation_conflicts(
 ) -> Dict[str, Any]:
     """
     Checks for:
-    1. Table double-booking conflicts within [start_time, end_time].
+    1. Table double-booking conflicts within [start_time, end_time] (in GMT+03:30 Tehran time).
     2. Boardgame physical inventory conflicts:
        If boardgame_id is provided, counts overlapping reservations and active table sessions.
        If active/reserved copies >= boardgame.total_copies, reports conflict.
     """
-    start_time = to_utc_naive(start_time)
-    end_time = to_utc_naive(end_time)
+    start_time = to_tehran_naive(start_time)
+    end_time = to_tehran_naive(end_time)
     # 1. Table conflict
     tbl_query = db.query(Reservation).filter(
         Reservation.table_id == table_id,
@@ -49,7 +69,8 @@ def find_reservation_conflicts(
                 bg_res_query = bg_res_query.filter(Reservation.id != exclude_id)
             bg_reservations_count = bg_res_query.count()
 
-            now = datetime.utcnow()
+            # Compare against current Tehran time (GMT+03:30), NOT UTC (GMT+00:00)
+            now = now_tehran_naive()
             active_playing_count = 0
             if start_time <= now <= end_time:
                 active_playing_count = db.query(GameSession).filter(

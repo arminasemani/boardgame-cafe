@@ -91,11 +91,13 @@ def get_visual_tables(
         # Check if table has an active/confirmed reservation for right now
         table_status = t.status
         if table_status == "Available":
+            from app.services.reservation_service import now_tehran_naive
+            now_tehran = now_tehran_naive()
             active_res = db.query(Reservation).filter(
                 Reservation.table_id == t.id,
                 Reservation.status.in_(["Confirmed", "Active"]),
-                Reservation.start_time <= now,
-                Reservation.end_time >= now
+                Reservation.start_time <= now_tehran,
+                Reservation.end_time >= now_tehran
             ).first()
             if active_res:
                 table_status = "Reserved"
