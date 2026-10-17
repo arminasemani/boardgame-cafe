@@ -388,8 +388,126 @@ def update_invoice(
             )
             db.add(new_it)
 
-    # 3. Update Player Numbers and Time if provided
-    if inv_in.player_numbers is not None or inv_in.game_duration_minutes is not None or inv_in.game_service_items is not None:
+    # 3. Update Per-Player Boardgame Entry (players array) or Legacy Aggregate Player Fields
+    if inv_in.players is not None:
+        import json
+        from app.services.billing_service import (
+            calculate_single_player_entry,
+            get_member_hourly_rate,
+            get_non_member_hourly_rate,
+        )
+        if len(inv_in.players) == 0 and not invoice.is_non_boardgame:
+            raise HTTPException(status_code=400, detail="حداقل یک بازیکن باید تعریف شده باشد")
+
+        existing_gs = [it for it in invoice.items if it.item_type == "game_service"]
+        for it in existing_gs:
+            db.delete(it)
+        db.flush()
+
+        normalized_players = []
+        total_game_fee = 0.0
+        max_dur_mins = 0.0
+
+        for idx, p_in in enumerate(inv_in.players):
+            if p_in.duration is None or float(p_in.duration) <= 0:
+                raise HTTPException(status_code=400, detail=f"مدت بازی برای ردیف بازیکن {idx + 1} باید بزرگتر از صفر باشد")
+            if p_in.hourlyRate is None or float(p_in.hourlyRate) < 0:
+                raise HTTPException(status_code=400, detail=f"نرخ ساعتی برای ردیف بازیکن {idx + 1} نمی‌تواند خالی باشد")
+
+            calc_res = calculate_single_player_entry(
+                duration=float(p_in.duration),
+                duration_unit=p_in.durationUnit or "minutes",
+                hourly_rate=float(p_in.hourlyRate),
+                discount_type=p_in.discountType or "percent",
+                discount=float(p_in.discount or 0.0),
+            )
+            dur_mins = calc_res["duration_minutes"]
+            max_dur_mins = max(max_dur_mins, dur_mins)
+            final_amt = calc_res["final_amount"]
+            total_game_fee += final_amt
+
+            clean_name = (p_in.name or "").strip() or f"بازیکن {idx + 1}"
+            normalized_players.append({
+                "name": clean_name,
+                "membershipStatus": p_in.membershipStatus or "non_member",
+                "membershipId": (p_in.membershipId or "").strip(),
+                "duration": float(p_in.duration),
+                "durationUnit": p_in.durationUnit or "minutes",
+                "durationMinutes": dur_mins,
+                "hourlyRate": float(p_in.hourlyRate),
+                "discountType": p_in.discountType or "percent",
+                "discount": float(p_in.discount or 0.0),
+                "discountAmount": calc_res["discount_amount"],
+                "finalAmount": final_amt,
+            })
+
+        try:
+            from sqlalchemy import text
+            if db.bind and db.bind.dialect.name == "postgresql":
+                with db.begin_nested():
+                    db.execute(text("ALTER TABLE invoice_items ALTER COLUMN notes TYPE TEXT"))
+        except Exception:
+            pass
+
+        player_count = len(normalized_players)
+        if player_count > 0:
+            avg_unit_price = round(total_game_fee / player_count)
+            summary_gs = InvoiceItem(
+                invoice_id=invoice.id,
+                item_type="game_service",
+                title="ورودی بردگیم",
+                quantity=float(player_count),
+                unit_price=float(avg_unit_price),
+                total_price=float(total_game_fee),
+                actual_minutes=float(max_dur_mins),
+                billable_minutes=float(max_dur_mins),
+                notes=json.dumps({"players": normalized_players}, ensure_ascii=False),
+            )
+            db.add(summary_gs)
+
+        if invoice.session and player_count > 0:
+            sess = invoice.session
+            sess.number_of_players = player_count
+            sess.duration_minutes = max_dur_mins
+            if sess.start_time:
+                sess.end_time = to_utc_naive(sess.start_time) + timedelta(minutes=max_dur_mins)
+            if sess.status == "cancelled":
+                sess.status = "completed"
+
+            part_list = list(sess.participants)
+            for idx in range(min(len(part_list), player_count)):
+                p = part_list[idx]
+                p_data = normalized_players[idx]
+                p.name = p_data["name"]
+                p.is_club_member = (p_data["membershipStatus"] == "member")
+                p.actual_minutes = p_data["durationMinutes"]
+                p.billable_minutes = p_data["durationMinutes"]
+                p.applied_hourly_rate = p_data["hourlyRate"]
+                p.total_charge = p_data["finalAmount"]
+                if p.status == "cancelled":
+                    p.status = "completed"
+                db.add(p)
+            for idx in range(len(part_list), player_count):
+                p_data = normalized_players[idx]
+                new_p = SessionParticipant(
+                    session_id=sess.id,
+                    name=p_data["name"],
+                    is_club_member=(p_data["membershipStatus"] == "member"),
+                    status="completed",
+                    join_time=sess.start_time or invoice.created_at,
+                    leave_time=sess.end_time or invoice.created_at,
+                    actual_minutes=p_data["durationMinutes"],
+                    billable_minutes=p_data["durationMinutes"],
+                    applied_hourly_rate=p_data["hourlyRate"],
+                    total_charge=p_data["finalAmount"],
+                )
+                db.add(new_p)
+            if len(part_list) > player_count:
+                for extra_p in part_list[player_count:]:
+                    db.delete(extra_p)
+            db.add(sess)
+
+    elif inv_in.player_numbers is not None or inv_in.game_duration_minutes is not None or inv_in.game_service_items is not None:
         interval = get_billing_interval_minutes(db)
         grace = get_billing_grace_period_minutes(db)
         max_h = get_max_billable_hours(db)
@@ -1093,13 +1211,63 @@ def print_invoice_html(
 
     items_html = ""
     if invoice.items:
-        for idx, it in enumerate(invoice.items, start=1):
-            duration_str = f"{_to_persian_digits_str(int(it.billable_minutes))} دقیقه" if (it.item_type == "game_service" and it.billable_minutes) else f"{_to_persian_digits_str(int(it.quantity or 1))} عدد"
+        gs_items = [it for it in invoice.items if it.item_type == "game_service"]
+        prod_items = [it for it in invoice.items if it.item_type != "game_service"]
+        row_idx = 0
+
+        if gs_items:
+            row_idx += 1
+            total_gs_fee = sum(float(it.total_price or 0.0) for it in gs_items)
+            players_list = invoice.players or []
+            p_count = len(players_list) if players_list else len(gs_items)
+            qty_str = f"{_to_persian_digits_str(p_count)} نفر"
+            avg_unit = round(total_gs_fee / max(1, p_count))
+
+            subtable_html = ""
+            if 1 <= len(players_list) <= 5:
+                sub_rows = ""
+                for p_idx, pl in enumerate(players_list, start=1):
+                    p_name = html.escape(str(pl.get("name") or f"بازیکن {_to_persian_digits_str(p_idx)}"))
+                    p_mem = "عضو" if pl.get("membershipStatus") == "member" else "غیرعضو"
+                    p_dur = pl.get("duration", 0)
+                    p_unit = "ساعت" if pl.get("durationUnit") == "hours" else "دقیقه"
+                    p_dur_str = f"{_to_persian_digits_str(p_dur)} {p_unit}"
+                    p_amt = _fmt_price_persian(pl.get("finalAmount", 0))
+                    sub_rows += f"<tr><td>{p_name} ({p_mem})</td><td>{p_dur_str}</td><td style='text-align:left;font-weight:700;'>{p_amt}</td></tr>"
+                subtable_html = f"""
+                <table style="width:100%; border-collapse:collapse; margin-top:3px; font-size:7.5pt; border-top:1px dashed #64748b;">
+                    <thead>
+                        <tr style="color:#334155;">
+                            <th style="border:none; padding:1px 2px; text-align:right;">بازیکن</th>
+                            <th style="border:none; padding:1px 2px; text-align:center;">مدت</th>
+                            <th style="border:none; padding:1px 2px; text-align:left;">مبلغ</th>
+                        </tr>
+                    </thead>
+                    <tbody>{sub_rows}</tbody>
+                </table>
+                """
+
+            items_html += f"""
+            <tr>
+                <td class="col-idx">{_to_persian_digits_str(row_idx)}</td>
+                <td class="col-title">
+                    <div style="font-weight:800;">ورودی بردگیم</div>
+                    {subtable_html}
+                </td>
+                <td class="col-qty">{qty_str}</td>
+                <td class="col-num">{_fmt_price_persian(avg_unit)}</td>
+                <td class="col-num col-total">{_fmt_price_persian(total_gs_fee)}</td>
+            </tr>
+            """
+
+        for it in prod_items:
+            row_idx += 1
+            duration_str = f"{_to_persian_digits_str(int(it.quantity or 1))} عدد"
             unit_p = it.unit_price if (it.unit_price and float(it.unit_price) > 0) else (float(it.total_price or 0) / max(1.0, float(it.quantity or 1)))
             safe_title = html.escape(str(it.title or ""))
             items_html += f"""
             <tr>
-                <td class="col-idx">{_to_persian_digits_str(idx)}</td>
+                <td class="col-idx">{_to_persian_digits_str(row_idx)}</td>
                 <td class="col-title">{safe_title}</td>
                 <td class="col-qty">{duration_str}</td>
                 <td class="col-num">{_fmt_price_persian(unit_p)}</td>

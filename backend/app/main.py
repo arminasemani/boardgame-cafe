@@ -8,6 +8,13 @@ import app.models  # ensure models are registered with Base.metadata
 
 # Create tables on startup if not already created (useful for quick local dev / SQLite)
 Base.metadata.create_all(bind=engine)
+try:
+    from sqlalchemy import text
+    with engine.begin() as _conn:
+        if engine.dialect.name == "postgresql":
+            _conn.execute(text("ALTER TABLE invoice_items ALTER COLUMN notes TYPE TEXT"))
+except Exception:
+    pass
 
 app = FastAPI(
     title=settings.PROJECT_NAME,

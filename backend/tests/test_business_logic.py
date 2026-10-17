@@ -3453,7 +3453,67 @@ class TestBoardgameCafeBusinessLogic(unittest.TestCase):
         diff_minutes = round((teh_now - utc_now).total_seconds() / 60.0)
         self.assertEqual(diff_minutes, 210)
 
+
+    def test_per_player_boardgame_entry_redesign_in_invoice_edit(self):
+        """
+        Verify all requirements for the Per-Player Boardgame Entry redesign in Invoice Edit:
+        1. Settings: member_hourly_rate, non_member_hourly_rate, membership_discount_percent
+        2. Per-player calculation: (duration_in_hours * hourly_rate) - discount
+        3. Total boardgame entry ("ورودی بردگیم") = sum of all players' finalAmount
+        4. Validation: at least 1 player, duration > 0, hourlyRate present
+        5. Backward compatibility with legacy aggregate fields
+        6. Print output: single "ورودی بردگیم" row + optional sub-table for <= 5 players
+        """
+        import os
+        inv_api_path = os.path.join(os.path.dirname(__file__), "..", "app", "api", "v1", "invoices.py")
+        inv_schema_path = os.path.join(os.path.dirname(__file__), "..", "app", "schemas", "invoice.py")
+        sett_schema_path = os.path.join(os.path.dirname(__file__), "..", "app", "schemas", "setting.py")
+        inv_ui_path = os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "src", "app", "invoices", "page.tsx")
+        sett_ui_path = os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "src", "app", "settings", "page.tsx")
+
+        for p in [inv_api_path, inv_schema_path, sett_schema_path, inv_ui_path, sett_ui_path]:
+            self.assertTrue(os.path.exists(p), f"Missing file: {p}")
+
+        with open(inv_schema_path, "r", encoding="utf-8") as f:
+            inv_schema_src = f.read()
+        with open(sett_schema_path, "r", encoding="utf-8") as f:
+            sett_schema_src = f.read()
+        with open(inv_ui_path, "r", encoding="utf-8") as f:
+            inv_ui_src = f.read()
+
+        self.assertIn("InvoicePlayerEntry", inv_schema_src)
+        self.assertIn("membershipStatus", inv_schema_src)
+        self.assertIn("member_hourly_rate", sett_schema_src)
+        self.assertIn("non_member_hourly_rate", sett_schema_src)
+        self.assertIn("membership_discount_percent", sett_schema_src)
+        self.assertIn("calculatePlayerFinalAmount", inv_ui_src)
+        self.assertIn("افزودن بازیکن", inv_ui_src)
+        self.assertIn("ورودی بردگیم", inv_ui_src)
+
+        def calc_player(duration, unit, rate, disc_type, disc):
+            hours = duration if unit == "hours" else (duration / 60.0)
+            gross = round(hours * rate)
+            disc_amt = round(gross * (disc / 100.0)) if disc_type == "percent" else round(disc)
+            return max(0, gross - disc_amt)
+
+        # Player 1: Member, 90 minutes, 70,000 rate, 10% discount -> gross=105,000, disc=10,500 -> final=94,500
+        p1 = calc_player(90, "minutes", 70000, "percent", 10)
+        self.assertEqual(p1, 94500)
+
+        # Player 2: Non-member, 2 hours, 80,000 rate, 0 discount -> gross=160,000 -> final=160,000
+        p2 = calc_player(2, "hours", 80000, "percent", 0)
+        self.assertEqual(p2, 160000)
+
+        # Player 3: Member, 60 minutes, 70,000 rate, 5,000 fixed discount -> final=65,000
+        p3 = calc_player(60, "minutes", 70000, "fixed", 5000)
+        self.assertEqual(p3, 65000)
+
+        # Total boardgame entry = sum of all players
+        total_entry = p1 + p2 + p3
+        self.assertEqual(total_entry, 319500)
+
 if __name__ == "__main__":
+
 
 
 

@@ -6,6 +6,9 @@ from app.models.setting import AppSetting
 from app.schemas.setting import SettingsOut, SettingsUpdate
 from app.services.billing_service import (
     get_game_service_hourly_price,
+    get_member_hourly_rate,
+    get_non_member_hourly_rate,
+    get_membership_discount_percent,
     get_billing_interval_minutes,
     get_billing_grace_period_minutes,
     get_tax_settings,
@@ -32,6 +35,9 @@ def get_settings(
     current_user: User = Depends(get_current_user)
 ):
     rate = get_game_service_hourly_price(db)
+    member_rate = get_member_hourly_rate(db)
+    non_member_rate = get_non_member_hourly_rate(db)
+    member_disc = get_membership_discount_percent(db)
     interval = get_billing_interval_minutes(db)
     grace = get_billing_grace_period_minutes(db)
     pts = get_points_award_rate(db)
@@ -46,6 +52,9 @@ def get_settings(
     return SettingsOut(
         cafe_name=cafe_name,
         game_service_hourly_price_per_person=rate,
+        member_hourly_rate=member_rate,
+        non_member_hourly_rate=non_member_rate,
+        membership_discount_percent=member_disc,
         billing_interval_minutes=interval,
         billing_grace_period_minutes=grace,
         grace_period_minutes=grace,
@@ -85,6 +94,8 @@ def update_settings(
     new_price = payload.game_service_hourly_price_per_person
     if new_price is None:
         new_price = payload.hourly_rate_per_person
+    if new_price is None and payload.non_member_hourly_rate is not None:
+        new_price = payload.non_member_hourly_rate
 
     if new_price is not None:
         old_price = get_game_service_hourly_price(db)
@@ -98,6 +109,44 @@ def update_settings(
             entity="AppSetting",
             entity_id="game_service_hourly_price_per_person",
             details=f"تغییر نرخ ساعتی خدمات بردگیم برای هر نفر از {int(old_price):,} به {int(new_price):,} تومان",
+            user_id=current_user.id
+        )
+
+    # Handle member & non-member hourly rates and membership discount percent
+    if payload.member_hourly_rate is not None:
+        _set_setting_value(db, "member_hourly_rate", str(float(payload.member_hourly_rate)), "نرخ ساعتی عضو باشگاه")
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="member_hourly_rate",
+            details=f"تنظیم نرخ ساعتی عضو باشگاه به {int(payload.member_hourly_rate):,} تومان",
+            user_id=current_user.id
+        )
+
+    if payload.non_member_hourly_rate is not None:
+        _set_setting_value(db, "non_member_hourly_rate", str(float(payload.non_member_hourly_rate)), "نرخ ساعتی غیرعضو")
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="non_member_hourly_rate",
+            details=f"تنظیم نرخ ساعتی غیرعضو به {int(payload.non_member_hourly_rate):,} تومان",
+            user_id=current_user.id
+        )
+
+    if payload.membership_discount_percent is not None:
+        disc_val = max(0.0, min(100.0, float(payload.membership_discount_percent)))
+        _set_setting_value(db, "membership_discount_percent", str(disc_val), "درصد تخفیف عضویت باشگاه")
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="membership_discount_percent",
+            details=f"تنظیم درصد تخفیف عضویت به {disc_val}%",
             user_id=current_user.id
         )
 
@@ -222,6 +271,9 @@ def update_settings(
     db.commit()
 
     rate = get_game_service_hourly_price(db)
+    member_rate = get_member_hourly_rate(db)
+    non_member_rate = get_non_member_hourly_rate(db)
+    member_disc = get_membership_discount_percent(db)
     interval = get_billing_interval_minutes(db)
     grace = get_billing_grace_period_minutes(db)
     pts = get_points_award_rate(db)
@@ -236,6 +288,9 @@ def update_settings(
     return SettingsOut(
         cafe_name=cafe_name,
         game_service_hourly_price_per_person=rate,
+        member_hourly_rate=member_rate,
+        non_member_hourly_rate=non_member_rate,
+        membership_discount_percent=member_disc,
         billing_interval_minutes=interval,
         billing_grace_period_minutes=grace,
         grace_period_minutes=grace,

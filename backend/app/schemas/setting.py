@@ -4,6 +4,9 @@ from pydantic import BaseModel, Field, validator
 class SettingsOut(BaseModel):
     cafe_name: str = "کافه بردگیم"
     game_service_hourly_price_per_person: float = 80000.0
+    member_hourly_rate: float = 80000.0
+    non_member_hourly_rate: float = 80000.0
+    membership_discount_percent: float = 0.0
     billing_interval_minutes: int = 30
     billing_grace_period_minutes: int = 0
     grace_period_minutes: int = 0
@@ -28,6 +31,9 @@ class SettingsOut(BaseModel):
 class SettingsUpdate(BaseModel):
     cafe_name: Optional[str] = None
     game_service_hourly_price_per_person: Optional[float] = Field(None, ge=0.0, le=100000000.0)
+    member_hourly_rate: Optional[float] = Field(None, ge=0.0, le=100000000.0)
+    non_member_hourly_rate: Optional[float] = Field(None, ge=0.0, le=100000000.0)
+    membership_discount_percent: Optional[float] = Field(None, ge=0.0, le=100.0)
     billing_interval_minutes: Optional[int] = Field(None, ge=1, le=1440)
     billing_grace_period_minutes: Optional[int] = Field(None, ge=0, le=1440)
     grace_period_minutes: Optional[int] = Field(None, ge=0, le=1440)
