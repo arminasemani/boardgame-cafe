@@ -9,7 +9,7 @@ from app.api.deps import get_db, get_current_user, require_manager_or_admin, req
 from app.models.user import User
 from app.models.table import CafeTable
 from app.models.boardgame import Boardgame
-from app.models.session import GameSession, SessionParticipant, GameSessionSegment
+from app.models.session import GameSession, SessionParticipant, GameSessionSegment, Checkout
 from app.models.order import Order
 from app.models.reservation import Reservation
 from app.models.invoice import Invoice, InvoiceItem, Payment
@@ -120,7 +120,25 @@ def get_visual_tables(
         )
         if t.current_session_id:
             session = db.query(GameSession).filter(GameSession.id == t.current_session_id).first()
-            if session and session.status == "active":
+            if not session or session.status != "active":
+                # Self-heal table if its pointed session is already completed, cancelled, or missing
+                t.current_session_id = None
+                if t.status == "Occupied":
+                    t.status = "Available"
+                    table_status = "Available"
+                card.status = table_status
+                card.current_session_id = None
+                try:
+                    db.commit()
+                except Exception:
+                    db.rollback()
+            elif session and session.status == "active":
+                if session.table_id != t.id:
+                    session.table_id = t.id
+                    try:
+                        db.commit()
+                    except Exception:
+                        db.rollback()
                 active_segs = [s for s in session.segments if s.end_time is None]
                 if active_segs:
                     active_names = [s.boardgame.persian_name for s in active_segs if s.boardgame and s.boardgame.persian_name]
@@ -388,15 +406,12 @@ def cancel_table_session(
     if sess_id:
         sess = db.query(GameSession).filter(GameSession.id == sess_id).first()
         if sess:
-            if sess.boardgame:
+            if sess.boardgame and sess.boardgame.status == "In Use":
                 sess.boardgame.status = "Available"
             for seg in sess.segments:
                 bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
                 if bg and bg.status == "In Use":
                     bg.status = "Available"
-
-            for inv in list(sess.invoices):
-                db.delete(inv)
 
             # Free any tables pointing to this session (including previously transferred tables)
             tables_to_free = db.query(CafeTable).filter(
@@ -406,7 +421,19 @@ def cancel_table_session(
                 tbl.status = "Available"
                 tbl.current_session_id = None
 
-            db.delete(sess)
+            has_paid_inv = any(
+                not inv.is_deleted and not inv.is_voided and inv.status not in ["VOID", "CANCELLED"] and inv.payment_status in ["paid", "PAID"]
+                for inv in sess.invoices
+            )
+            if not (sess.status == "completed" and has_paid_inv):
+                if sess.checkout:
+                    db.delete(sess.checkout)
+                db.query(Checkout).filter(Checkout.session_id == sess.id).delete(synchronize_session=False)
+                db.query(SessionGameService).filter(SessionGameService.session_id == sess.id).delete(synchronize_session=False)
+                for inv in list(sess.invoices):
+                    db.delete(inv)
+                db.flush()
+                db.delete(sess)
 
     # ALWAYS delete any unpaid/cancelled/pending orders for this table (even if there was no session)
     orders_to_del = db.query(Order).filter(
@@ -643,12 +670,20 @@ def transfer_table(
         for o in orders:
             o.table_id = target_table.id
 
+        game_services = db.query(SessionGameService).filter(
+            SessionGameService.session_id == session.id
+        ).all()
+        for gs in game_services:
+            gs.table_id = target_table.id
+
         invoices = db.query(Invoice).filter(
             (Invoice.session_id == session.id) & (Invoice.is_deleted == False)
         ).all()
         for inv in invoices:
             inv.table_id = target_table.id
-        db.refresh(session)
+
+        if session.checkout:
+            session.checkout.table_id = target_table.id
     else:
         # Non-boardgame table transfer!
         source_table.status = "Available"
@@ -671,6 +706,8 @@ def transfer_table(
         v.table_id = target_table.id
 
     db.commit()
+    if sess_id_result:
+        db.refresh(session)
     db.refresh(source_table)
     db.refresh(target_table)
 

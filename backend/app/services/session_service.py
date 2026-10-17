@@ -428,7 +428,14 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
     session = db.query(GameSession).filter(GameSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
-    
+
+    # Sync session.table_id if a table transfer updated CafeTable.current_session_id
+    holder_table = db.query(CafeTable).filter(CafeTable.current_session_id == session.id).first()
+    if holder_table and session.table_id != holder_table.id:
+        session.table_id = holder_table.id
+        session.table = holder_table
+        db.flush()
+
     now = datetime.utcnow()
     interval_minutes = get_billing_interval_minutes(db)
     grace_minutes = get_billing_grace_period_minutes(db)
@@ -1002,16 +1009,16 @@ def settle_individual_participant(
     if session and session.number_of_players > 1:
         session.number_of_players -= 1
 
-    # Check remaining active participants in the session
+    # Check remaining unsettled (active or paused) participants in the session
     remaining_active = db.query(SessionParticipant).filter(
         SessionParticipant.session_id == session_id,
-        SessionParticipant.status == "active",
+        SessionParticipant.status.in_(["active", "paused"]),
         SessionParticipant.id != participant.id
     ).count()
 
     is_session_closed = False
     if remaining_active == 0 and session:
-        # Last participant checked out! Close session and release table/boardgame
+        # Last participant checked out! Close session and release all associated tables/boardgames
         session.status = "completed"
         session.end_time = now
         calc_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(session.start_time)).total_seconds() / 60.0)
@@ -1026,7 +1033,13 @@ def settle_individual_participant(
         for seg in session.segments:
             if seg.end_time is None:
                 seg.end_time = now
-                
+
+        tables_to_free = db.query(CafeTable).filter(
+            (CafeTable.current_session_id == session.id) | (CafeTable.id == session.table_id)
+        ).all()
+        for tbl in tables_to_free:
+            tbl.status = "Available"
+            tbl.current_session_id = None
         if session.table:
             session.table.status = "Available"
             session.table.current_session_id = None
@@ -1217,12 +1230,22 @@ def complete_session_checkout(
         raise HTTPException(status_code=400, detail="این نشست بازی قبلاً تسویه یا لغو شده است")
     payment_method = validate_payment_method(db, payment_method)
 
+    # Ensure session.table_id is synced with the actual table holding current_session_id (in case of table transfer)
+    holder_table = db.query(CafeTable).filter(CafeTable.current_session_id == session.id).first()
+    if holder_table and session.table_id != holder_table.id:
+        session.table_id = holder_table.id
+        session.table = holder_table
+        db.flush()
+    effective_table = holder_table or session.table or db.query(CafeTable).filter(CafeTable.id == session.table_id).first()
+    effective_table_id = effective_table.id if effective_table else session.table_id
+    effective_table_number = effective_table.table_number if effective_table else 0
+
     now = datetime.utcnow()
     interval_minutes = get_billing_interval_minutes(db)
     grace_minutes = get_billing_grace_period_minutes(db)
     current_hourly_rate = get_game_service_hourly_price(db)
     max_hours = get_max_billable_hours(db)
-    tbl_rate = getattr(session.table, 'custom_hourly_rate', None) if session.table else None
+    tbl_rate = getattr(effective_table, 'custom_hourly_rate', None) if effective_table else None
     table_effective_rate = float(tbl_rate) if (tbl_rate is not None and tbl_rate >= 0) else current_hourly_rate
 
     # 1. Identify which participants to bill
@@ -1234,13 +1257,24 @@ def complete_session_checkout(
             Invoice.is_deleted == False,
             Invoice.status.in_(["PAID", "paid"])
         ).first()
-        if not indiv_inv:
+        if not indiv_inv and p.status not in ("completed", "cancelled"):
             all_unsettled_participants.append(p)
 
     if selected_participant_ids is not None:
         active_participants_billed = [p for p in all_unsettled_participants if p.id in selected_participant_ids]
+        # When game was paused (stop_game_session), participants have status='paused'.
+        # If full settlement is requested (not is_early_settlement) and selected_participant_ids was empty,
+        # include all unsettled participants so paused players are properly billed and closed.
+        if not active_participants_billed and not is_early_settlement and all_unsettled_participants:
+            active_participants_billed = [
+                p for p in all_unsettled_participants
+                if p.status in ("active", "paused") or (p.leave_time is not None and p.status not in ("completed", "cancelled"))
+            ]
     else:
-        active_participants_billed = [p for p in all_unsettled_participants if p.status == "active" or (p.leave_time is not None and p.status != "cancelled")]
+        active_participants_billed = [
+            p for p in all_unsettled_participants
+            if p.status in ("active", "paused") or (p.leave_time is not None and p.status not in ("completed", "cancelled"))
+        ]
 
     # 2. Identify which order items to bill
     orders = db.query(Order).filter(
@@ -1347,19 +1381,28 @@ def complete_session_checkout(
             p.points_earned = points_distribution[p.customer_id]
 
     # 6. Check if this is full checkout closing the table or partial early checkout
-    remaining_active_p = [p for p in session.participants if p not in active_participants_billed and p.status == "active"]
+    remaining_active_p = [
+        p for p in all_unsettled_participants
+        if p not in active_participants_billed and p.status in ("active", "paused")
+    ]
     remaining_unpaid_items = [it for it in all_unpaid_items if it not in order_items_billed]
     remaining_unpaid_services = [gs for gs in unpaid_game_services if gs not in services_to_bill]
 
     is_full_close = (not remaining_active_p and not remaining_unpaid_items and not remaining_unpaid_services) and not is_early_settlement
 
     if is_full_close:
-        # Full close: close session and release table and boardgames
+        # Full close: close session and release all associated tables and boardgames
         session.status = "completed"
         session.end_time = now
         total_dur = max(0.0, (to_utc_naive(now) - to_utc_naive(session.start_time)).total_seconds() / 60.0)
         max_p_dur = max([float(p.actual_minutes or 0.0) for p in session.participants if p.actual_minutes] + [total_dur])
         session.duration_minutes = round(max_p_dur, 1)
+
+        for p in session.participants:
+            if p.status == "paused":
+                p.status = "completed"
+                if p.leave_time is None:
+                    p.leave_time = now
 
         # Close all open segments and free boardgames
         for seg in session.segments:
@@ -1371,9 +1414,25 @@ def complete_session_checkout(
                     bg.times_played += 1
                     bg.total_play_minutes += seg_dur
 
+        tables_to_free = db.query(CafeTable).filter(
+            (CafeTable.current_session_id == session.id) | (CafeTable.id == session.table_id) | (CafeTable.id == effective_table_id)
+        ).all()
+        freed_t_ids = [tbl.id for tbl in tables_to_free]
+        for tbl in tables_to_free:
+            tbl.status = "Available"
+            tbl.current_session_id = None
         if session.table:
             session.table.status = "Available"
             session.table.current_session_id = None
+
+        if freed_t_ids:
+            open_visits = db.query(CustomerVisit).filter(
+                CustomerVisit.table_id.in_(freed_t_ids),
+                CustomerVisit.departure_time.is_(None)
+            ).all()
+            for v in open_visits:
+                v.departure_time = now
+
         for seg in session.segments:
             bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
             if bg:
@@ -1404,7 +1463,7 @@ def complete_session_checkout(
     inv = Invoice(
         invoice_number=inv_num,
         session_id=session.id,
-        table_id=session.table_id,
+        table_id=effective_table_id,
         customer_id=inv_cust_id,
         participant_id=inv_part_id,
         created_by_id=staff_user_id,
@@ -1500,7 +1559,7 @@ def complete_session_checkout(
         if not co:
             co = Checkout(
                 session_id=session.id,
-                table_id=session.table_id,
+                table_id=effective_table_id,
                 customer_id=customer_id or session.customer_id,
                 start_time=session.start_time,
                 end_time=now,
@@ -1538,7 +1597,7 @@ def complete_session_checkout(
         action=action_name,
         entity="GameSession",
         entity_id=str(session.id),
-        details=f"تسویه {'نهایی' if is_full_close else 'زودهنگام'} میز {session.table.table_number if session.table else ''} به مبلغ {int(final_amount):,} تومان (فاکتور {inv.invoice_number})",
+        details=f"تسویه {'نهایی' if is_full_close else 'زودهنگام'} میز {effective_table_number or (session.table.table_number if session.table else '')} به مبلغ {int(final_amount):,} تومان (فاکتور {inv.invoice_number})",
         user_id=staff_user_id
     )
 

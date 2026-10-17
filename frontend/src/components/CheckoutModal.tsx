@@ -132,7 +132,7 @@ export default function CheckoutModal({
       }
       setPreview(data);
       const activeUnsettledPIds = (data.participants || [])
-        .filter((p: any) => !p.is_settled && p.status === 'active')
+        .filter((p: any) => !p.is_settled && p.status !== 'completed' && p.status !== 'cancelled')
         .map((p: any) => p.id);
       const unpaidItemIds = (data.orders_items || (data as any).orders || [])
         .filter((it: any) => !it.is_paid)
@@ -213,7 +213,7 @@ export default function CheckoutModal({
   function selectAll() {
     if (!preview) return;
     const activeUnsettledPIds = (preview.participants || [])
-      .filter((p: any) => !p.is_settled && p.status === 'active')
+      .filter((p: any) => !p.is_settled && p.status !== 'completed' && p.status !== 'cancelled')
       .map((p: any) => p.id);
     const unpaidItemIds = (preview.orders_items || (preview as any).orders || [])
       .filter((it: any) => !it.is_paid)
@@ -589,7 +589,7 @@ export default function CheckoutModal({
     );
   }
 
-    const allActivePlayers = (preview?.participants || []).filter((p: any) => !p.is_settled && p.status === 'active');
+    const allActivePlayers = (preview?.participants || []).filter((p: any) => !p.is_settled && p.status !== 'completed' && p.status !== 'cancelled');
   const allUnpaidOrders = (preview?.orders_items || (preview as any)?.orders || []).filter((it: any) => !it.is_paid);
   const allUnpaidGameServices = (preview?.game_services_items || []).filter((gs: any) => !gs.is_paid);
 
