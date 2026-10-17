@@ -339,6 +339,18 @@ export interface InvoicePayment {
   created_at: string;
 }
 
+export interface InvoicePlayerEntry {
+  name?: string;
+  membershipStatus: 'member' | 'non_member';
+  membershipId?: string;
+  duration: number;
+  durationUnit: 'minutes' | 'hours';
+  hourlyRate: number | '';
+  discountType: 'percent' | 'fixed';
+  discount: number;
+  finalAmount: number;
+}
+
 export interface Invoice {
   id: number;
   invoice_number: string;
@@ -372,6 +384,12 @@ export interface Invoice {
   is_non_boardgame?: boolean;
   items?: InvoiceItem[];
   payments?: InvoicePayment[];
+  players?: InvoicePlayerEntry[];
+  tax_enabled?: boolean;
+  tax_rate?: number;
+  taxable_base?: number;
+  tax_amount?: number;
+  tax_label?: string;
 }
 
 export type Checkout = Invoice;
@@ -379,6 +397,9 @@ export type Checkout = Invoice;
 export interface CafeSettings {
   cafe_name?: string;
   game_service_hourly_price_per_person: number;
+  member_hourly_rate?: number;
+  non_member_hourly_rate?: number;
+  membership_discount_percent?: number;
   billing_interval_minutes: number;
   points_award_rate: number;
   hourly_rate_per_person?: number;

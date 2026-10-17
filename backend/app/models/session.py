@@ -100,9 +100,22 @@ class SessionParticipant(Base):
 
     @property
     def is_club_member(self) -> bool:
+        if hasattr(self, "_is_club_member_override") and self._is_club_member_override is not None:
+            return bool(self._is_club_member_override)
+        if self.notes and "[MEMBER]" in self.notes:
+            return True
+        if self.notes and "[NON_MEMBER]" in self.notes:
+            return False
         if self.customer_id and self.customer:
             return getattr(self.customer, 'is_club_member', True)
         return False
+
+    @is_club_member.setter
+    def is_club_member(self, val: bool):
+        self._is_club_member_override = bool(val)
+        base_notes = (self.notes or "").replace("[MEMBER]", "").replace("[NON_MEMBER]", "").strip()
+        tag = "[MEMBER]" if val else "[NON_MEMBER]"
+        self.notes = (f"{tag} {base_notes}".strip())[:250]
 
     # Backward compatibility properties with SessionPlayer
     @property

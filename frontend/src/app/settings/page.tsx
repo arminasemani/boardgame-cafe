@@ -16,6 +16,9 @@ export default function SettingsPage() {
 
   // Global Cafe Settings
   const [hourlyRate, setHourlyRate] = useState<number>(80000);
+  const [memberHourlyRate, setMemberHourlyRate] = useState<number>(80000);
+  const [nonMemberHourlyRate, setNonMemberHourlyRate] = useState<number>(80000);
+  const [membershipDiscountPercent, setMembershipDiscountPercent] = useState<number>(0);
   const [roundingMinutes, setRoundingMinutes] = useState<number>(30);
   const [gracePeriodMinutes, setGracePeriodMinutes] = useState<number>(0);
   const [taxEnabled, setTaxEnabled] = useState<boolean>(false);
@@ -101,7 +104,11 @@ export default function SettingsPage() {
             localStorage.setItem('cafe_name', settingsData.cafe_name);
           } catch (_) {}
         }
-        setHourlyRate(settingsData.game_service_hourly_price_per_person || settingsData.hourly_rate_per_person || 80000);
+        const baseRate = settingsData.game_service_hourly_price_per_person || settingsData.hourly_rate_per_person || 80000;
+        setHourlyRate(baseRate);
+        setMemberHourlyRate(settingsData.member_hourly_rate ?? baseRate);
+        setNonMemberHourlyRate(settingsData.non_member_hourly_rate ?? baseRate);
+        setMembershipDiscountPercent(settingsData.membership_discount_percent ?? 0);
         setRoundingMinutes(settingsData.billing_interval_minutes || settingsData.rounding_minutes || 30);
         setGracePeriodMinutes(settingsData.billing_grace_period_minutes ?? settingsData.grace_period_minutes ?? 0);
         setTaxEnabled(Boolean(settingsData.tax_enabled));
@@ -154,8 +161,11 @@ export default function SettingsPage() {
     setSavingSettings(true);
     try {
       const payload: any = {
-        hourly_rate_per_person: Number(hourlyRate),
-        game_service_hourly_price_per_person: Number(hourlyRate),
+        hourly_rate_per_person: Number(nonMemberHourlyRate || hourlyRate),
+        game_service_hourly_price_per_person: Number(nonMemberHourlyRate || hourlyRate),
+        member_hourly_rate: Number(memberHourlyRate),
+        non_member_hourly_rate: Number(nonMemberHourlyRate),
+        membership_discount_percent: Number(membershipDiscountPercent),
         rounding_minutes: Number(roundingMinutes),
         billing_interval_minutes: Number(roundingMinutes),
         billing_grace_period_minutes: Number(gracePeriodMinutes),
@@ -617,17 +627,48 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        <form onSubmit={handleSaveRates} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs items-end">
+        <form onSubmit={handleSaveRates} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs items-end">
           <div>
-            <label className="block font-bold text-slate-700 mb-1">نرخ هر ساعت بازی هر نفر (تومان):</label>
+            <label className="block font-bold text-slate-700 mb-1">نرخ ساعتی غیرعضو / عادی (تومان):</label>
             <input
               type="number"
-              step="5000"
+              step="any"
               min="0"
               required
-              value={hourlyRate}
-              onChange={(e) => setHourlyRate(Number(e.target.value))}
+              value={nonMemberHourlyRate}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setNonMemberHourlyRate(v);
+                setHourlyRate(v);
+              }}
               className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm font-bold text-slate-900 text-left"
+            />
+          </div>
+
+          <div>
+            <label className="block font-bold text-emerald-800 mb-1">نرخ ساعتی عضو باشگاه (تومان):</label>
+            <input
+              type="number"
+              step="any"
+              min="0"
+              required
+              value={memberHourlyRate}
+              onChange={(e) => setMemberHourlyRate(Number(e.target.value))}
+              className="w-full px-3 py-2 bg-emerald-50/50 border border-emerald-200 rounded-xl font-mono text-sm font-bold text-emerald-950 text-left"
+            />
+          </div>
+
+          <div>
+            <label className="block font-bold text-amber-900 mb-1">درصد تخفیف عضویت باشگاه (٪):</label>
+            <input
+              type="number"
+              step="1"
+              min="0"
+              max="100"
+              required
+              value={membershipDiscountPercent}
+              onChange={(e) => setMembershipDiscountPercent(Math.max(0, Math.min(100, Number(e.target.value))))}
+              className="w-full px-3 py-2 bg-amber-50/50 border border-amber-200 rounded-xl font-mono text-sm font-bold text-amber-950 text-left"
             />
           </div>
 
@@ -664,7 +705,7 @@ export default function SettingsPage() {
             <label className="block font-bold text-slate-700 mb-1">سقف ساعت بازی هر نفر (ساعت):</label>
             <input
               type="number"
-              step="0.5"
+              step="any"
               min="0"
               placeholder="خالی = بدون سقف"
               value={maxBillableHours}
@@ -722,7 +763,7 @@ export default function SettingsPage() {
             <label className="block font-bold text-slate-700 mb-1">درصد مالیات (درصد):</label>
             <input
               type="number"
-              step="0.1"
+              step="any"
               min="0"
               max="100"
               required
@@ -777,7 +818,7 @@ export default function SettingsPage() {
             <label className="block font-bold text-slate-700 mb-1">ضریب سهم از فروش سفارشات کافه:</label>
             <input
               type="number"
-              step="0.01"
+              step="any"
               min="0"
               max="1"
               required
@@ -790,7 +831,7 @@ export default function SettingsPage() {
             <label className="block font-bold text-slate-700 mb-1">ضریب سهم از خدمات بازی بردگیم:</label>
             <input
               type="number"
-              step="0.01"
+              step="any"
               min="0"
               max="1"
               required
@@ -1512,7 +1553,7 @@ export default function SettingsPage() {
                     <input
                       type="number"
                       min="0"
-                      step="5000"
+                      step="any"
                       required
                       value={tierForm.min_spend}
                       onChange={(e) => setTierForm({ ...tierForm, min_spend: Number(e.target.value) })}

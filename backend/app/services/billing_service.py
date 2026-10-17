@@ -10,7 +10,7 @@ from app.models.invoice import Invoice, InvoiceItem
 from app.core.config import settings
 
 def get_game_service_hourly_price(db: Session) -> float:
-    for key in ["game_service_hourly_price_per_person", "hourly_rate_per_person"]:
+    for key in ["game_service_hourly_price_per_person", "hourly_rate_per_person", "non_member_hourly_rate"]:
         row = db.query(AppSetting).filter(AppSetting.key == key).first()
         if row and row.value:
             try:
@@ -18,6 +18,66 @@ def get_game_service_hourly_price(db: Session) -> float:
             except ValueError:
                 pass
     return float(getattr(settings, "DEFAULT_HOURLY_RATE_PER_PERSON", 80000.0))
+
+def get_member_hourly_rate(db: Session) -> float:
+    row = db.query(AppSetting).filter(AppSetting.key == "member_hourly_rate").first()
+    if row and row.value:
+        try:
+            return float(row.value)
+        except ValueError:
+            pass
+    return get_game_service_hourly_price(db)
+
+def get_non_member_hourly_rate(db: Session) -> float:
+    row = db.query(AppSetting).filter(AppSetting.key == "non_member_hourly_rate").first()
+    if row and row.value:
+        try:
+            return float(row.value)
+        except ValueError:
+            pass
+    return get_game_service_hourly_price(db)
+
+def get_membership_discount_percent(db: Session) -> float:
+    row = db.query(AppSetting).filter(AppSetting.key == "membership_discount_percent").first()
+    if row and row.value:
+        try:
+            return max(0.0, min(100.0, float(row.value)))
+        except ValueError:
+            pass
+    return 0.0
+
+def calculate_single_player_entry(
+    duration: float,
+    duration_unit: str,
+    hourly_rate: float,
+    discount_type: str = "percent",
+    discount: float = 0.0
+) -> Dict[str, float]:
+    dur_val = max(0.0, float(duration or 0.0))
+    if duration_unit == "hours":
+        duration_minutes = round(dur_val * 60.0, 2)
+        duration_hours = dur_val
+    else:
+        duration_minutes = dur_val
+        duration_hours = dur_val / 60.0
+
+    rate_val = max(0.0, float(hourly_rate or 0.0))
+    gross_amount = round(duration_hours * rate_val)
+    disc_val = max(0.0, float(discount or 0.0))
+    if discount_type == "percent":
+        disc_pct = min(100.0, disc_val)
+        discount_amount = round(gross_amount * (disc_pct / 100.0))
+    else:
+        discount_amount = round(disc_val)
+
+    final_amount = float(max(0, gross_amount - discount_amount))
+    return {
+        "duration_minutes": float(duration_minutes),
+        "duration_hours": float(duration_hours),
+        "gross_amount": float(gross_amount),
+        "discount_amount": float(discount_amount),
+        "final_amount": final_amount,
+    }
 
 def get_billing_interval_minutes(db: Session) -> int:
     for key in ["billing_interval_minutes", "rounding_minutes"]:

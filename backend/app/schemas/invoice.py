@@ -1,9 +1,32 @@
 from typing import Optional, List, Any, Literal
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, validator
 from app.schemas.customer import CustomerOut
 from app.schemas.table import TableOut
 from app.schemas.user import UserOut
+
+class InvoicePlayerEntry(BaseModel):
+    name: Optional[str] = ""
+    membershipStatus: Literal["member", "non_member"] = "non_member"
+    membershipId: Optional[str] = ""
+    duration: float = Field(..., gt=0, description="مدت بازی (بزرگتر از صفر)")
+    durationUnit: Literal["minutes", "hours"] = "minutes"
+    hourlyRate: float = Field(..., ge=0, description="نرخ ساعتی بازیکن")
+    discountType: Literal["percent", "fixed"] = "percent"
+    discount: float = Field(0.0, ge=0.0, description="تخفیف عضویت (درصد یا مبلغ ثابت)")
+    finalAmount: Optional[float] = None
+
+    @validator("duration")
+    def validate_duration_positive(cls, v):
+        if v is None or float(v) <= 0:
+            raise ValueError("مدت بازی باید بزرگتر از صفر باشد")
+        return float(v)
+
+    @validator("hourlyRate")
+    def validate_hourly_rate_present(cls, v):
+        if v is None or float(v) < 0:
+            raise ValueError("نرخ ساعتی نمی‌تواند خالی یا منفی باشد")
+        return float(v)
 
 class InvoiceItemOut(BaseModel):
     id: int
@@ -84,6 +107,7 @@ class InvoiceOut(BaseModel):
     boardgame_name: Optional[str] = None
     is_non_boardgame: bool = False
     items: List[InvoiceItemOut] = []
+    players: List[Any] = []
 
     class Config:
         from_attributes = True
@@ -94,6 +118,7 @@ class InvoiceDetailOut(InvoiceOut):
     payments: List[InvoicePaymentOut] = []
     game_segments: List[Any] = []
     participants: List[Any] = []
+    players: List[Any] = []
 
     class Config:
         from_attributes = True
@@ -129,6 +154,9 @@ class InvoiceUpdate(BaseModel):
     tax_label: Optional[str] = None
 
     cafe_items: Optional[List[InvoiceItemInput]] = None
+    # New per-player boardgame entry array
+    players: Optional[List[InvoicePlayerEntry]] = None
+    # Legacy aggregate fields preserved for backward compatibility
     player_numbers: Optional[int] = None
     game_duration_minutes: Optional[float] = None
     hourly_rate: Optional[float] = None

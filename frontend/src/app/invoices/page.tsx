@@ -2,12 +2,104 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { Invoice, CafeTable, Boardgame, Product, PaymentMethod } from '@/types';
+import { Invoice, InvoicePlayerEntry, CafeTable, Boardgame, Product, PaymentMethod } from '@/types';
 import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 import { toPersianDigits, formatPrice, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay, toJalaliDateString } from '@/lib/utils';
 import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 import { showToast } from '@/components/Toast';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
+
+function calculatePlayerFinalAmount(p: {
+  duration: number;
+  durationUnit: 'minutes' | 'hours';
+  hourlyRate: number | '';
+  discountType: 'percent' | 'fixed';
+  discount: number;
+}): number {
+  const dur = Math.max(0, Number(p.duration || 0));
+  const hours = p.durationUnit === 'hours' ? dur : dur / 60;
+  const rate = Math.max(0, Number(p.hourlyRate === '' ? 0 : p.hourlyRate));
+  const gross = Math.round(hours * rate);
+  const discVal = Math.max(0, Number(p.discount || 0));
+  const discAmt =
+    p.discountType === 'percent'
+      ? Math.round(gross * (Math.min(100, discVal) / 100))
+      : Math.round(discVal);
+  return Math.max(0, gross - discAmt);
+}
+
+function extractPlayersFromInvoice(inv: Invoice, defaultNonMemberRate: number = 80000): InvoicePlayerEntry[] {
+  if (Array.isArray(inv.players) && inv.players.length > 0) {
+    return inv.players.map((p: any, idx: number) => {
+      const entry: InvoicePlayerEntry = {
+        name: p.name ?? `بازیکن ${idx + 1}`,
+        membershipStatus: p.membershipStatus === 'member' ? 'member' : 'non_member',
+        membershipId: p.membershipId || '',
+        duration: Number(p.duration || 60),
+        durationUnit: p.durationUnit === 'hours' ? 'hours' : 'minutes',
+        hourlyRate: p.hourlyRate !== undefined && p.hourlyRate !== null ? Number(p.hourlyRate) : defaultNonMemberRate,
+        discountType: p.discountType === 'fixed' ? 'fixed' : 'percent',
+        discount: Number(p.discount || 0),
+        finalAmount: 0,
+      };
+      entry.finalAmount =
+        p.finalAmount !== undefined && p.finalAmount !== null
+          ? Number(p.finalAmount)
+          : calculatePlayerFinalAmount(entry);
+      return entry;
+    });
+  }
+
+  const gsItems = (inv.items || []).filter((it) => it.item_type === 'game_service');
+  for (const it of gsItems) {
+    if (it.notes && (it.notes.trim().startsWith('{') || it.notes.trim().startsWith('['))) {
+      try {
+        const parsed = JSON.parse(it.notes);
+        const list = Array.isArray(parsed) ? parsed : parsed?.players;
+        if (Array.isArray(list) && list.length > 0) {
+          return list.map((p: any, idx: number) => {
+            const entry: InvoicePlayerEntry = {
+              name: p.name ?? `بازیکن ${idx + 1}`,
+              membershipStatus: p.membershipStatus === 'member' ? 'member' : 'non_member',
+              membershipId: p.membershipId || '',
+              duration: Number(p.duration || 60),
+              durationUnit: p.durationUnit === 'hours' ? 'hours' : 'minutes',
+              hourlyRate: p.hourlyRate !== undefined && p.hourlyRate !== null ? Number(p.hourlyRate) : defaultNonMemberRate,
+              discountType: p.discountType === 'fixed' ? 'fixed' : 'percent',
+              discount: Number(p.discount || 0),
+              finalAmount: 0,
+            };
+            entry.finalAmount =
+              p.finalAmount !== undefined && p.finalAmount !== null
+                ? Number(p.finalAmount)
+                : calculatePlayerFinalAmount(entry);
+            return entry;
+          });
+        }
+      } catch {}
+    }
+  }
+
+  if (gsItems.length > 0) {
+    return gsItems.map((it, idx) => {
+      const dur = Number(it.actual_minutes || it.billable_minutes || 60);
+      const rate = Number(it.unit_price || defaultNonMemberRate);
+      return {
+        name: (it.title || '').replace('سرویس بازی', '').replace('ورودی بردگیم', '').replace(/[()-]/g, '').trim() || `بازیکن ${idx + 1}`,
+        membershipStatus: 'non_member',
+        membershipId: '',
+        duration: dur,
+        durationUnit: 'minutes',
+        hourlyRate: rate,
+        discountType: 'percent',
+        discount: 0,
+        finalAmount: Number(it.total_price || Math.round((dur / 60) * rate)),
+      };
+    });
+  }
+
+  return [];
+}
 
 function getTableDisplayName(table?: CafeTable | null) {
   if (!table) return 'سفارش ثبت‌شده قبلی (بدون میز)';
@@ -59,9 +151,7 @@ export default function InvoicesPage() {
     unit_price: number;
     total_price: number;
   }>>([]);
-  const [editPlayerNumbers, setEditPlayerNumbers] = useState<number>(0);
-  const [editGameDuration, setEditGameDuration] = useState<number>(60);
-  const [editHourlyRate, setEditHourlyRate] = useState<number>(80000);
+  const [editPlayers, setEditPlayers] = useState<InvoicePlayerEntry[]>([]);
   const [newCafeProductId, setNewCafeProductId] = useState<number | ''>('');
   const [newCafeQuantity, setNewCafeQuantity] = useState<number>(1);
 
@@ -345,15 +435,33 @@ function safeIsoString(val?: any): string {
         }))
       );
 
-      const pCount = gsItems.length > 0 ? gsItems.length : ((detailedInv.session as any)?.number_of_players || (detailedInv.is_non_boardgame ? 0 : 1));
-      setEditPlayerNumbers(pCount || 0);
+      const defaultNonMemberRate =
+        settings?.non_member_hourly_rate ??
+        settings?.game_service_hourly_price_per_person ??
+        settings?.hourly_rate_per_person ??
+        80000;
 
-      const firstGs = gsItems[0];
-      const dur = firstGs?.actual_minutes || firstGs?.billable_minutes || (detailedInv.session as any)?.duration_minutes || 60;
-      setEditGameDuration(dur || 60);
-
-      const rate = firstGs?.unit_price || settings?.game_service_hourly_price_per_person || 80000;
-      setEditHourlyRate(rate || 80000);
+      const extractedPlayers = extractPlayersFromInvoice(detailedInv, defaultNonMemberRate);
+      if (extractedPlayers.length > 0) {
+        setEditPlayers(extractedPlayers);
+      } else if (!detailedInv.is_non_boardgame) {
+        const dur = Number((detailedInv.session as any)?.duration_minutes || 60);
+        setEditPlayers([
+          {
+            name: 'بازیکن ۱',
+            membershipStatus: 'non_member',
+            membershipId: '',
+            duration: dur > 0 ? dur : 60,
+            durationUnit: 'minutes',
+            hourlyRate: defaultNonMemberRate,
+            discountType: 'percent',
+            discount: 0,
+            finalAmount: Math.round(((dur > 0 ? dur : 60) / 60) * defaultNonMemberRate),
+          },
+        ]);
+      } else {
+        setEditPlayers([]);
+      }
 
       setNewCafeProductId('');
       setNewCafeQuantity(1);
@@ -455,9 +563,92 @@ function safeIsoString(val?: any): string {
     return diffs;
   }
 
+  function getSettingsRates() {
+    const baseRate =
+      settings?.game_service_hourly_price_per_person ??
+      settings?.hourly_rate_per_person ??
+      80000;
+    const memberRate = settings?.member_hourly_rate ?? baseRate;
+    const nonMemberRate = settings?.non_member_hourly_rate ?? baseRate;
+    const memberDiscountPct = settings?.membership_discount_percent ?? 0;
+    return { memberRate, nonMemberRate, memberDiscountPct };
+  }
+
+  function handleAddPlayerRow() {
+    const { nonMemberRate } = getSettingsRates();
+    setEditPlayers((prev) => {
+      const nextIdx = prev.length + 1;
+      const newRow: InvoicePlayerEntry = {
+        name: `بازیکن ${toPersianDigits(nextIdx)}`,
+        membershipStatus: 'non_member',
+        membershipId: '',
+        duration: 60,
+        durationUnit: 'minutes',
+        hourlyRate: nonMemberRate,
+        discountType: 'percent',
+        discount: 0,
+        finalAmount: nonMemberRate,
+      };
+      newRow.finalAmount = calculatePlayerFinalAmount(newRow);
+      return [...prev, newRow];
+    });
+  }
+
+  function handleRemovePlayerRow(index: number) {
+    setEditPlayers((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  function handleUpdatePlayerRow(index: number, patch: Partial<InvoicePlayerEntry>) {
+    const { memberRate, nonMemberRate, memberDiscountPct } = getSettingsRates();
+    setEditPlayers((prev) => {
+      const copy = [...prev];
+      const current = { ...copy[index], ...patch };
+
+      // Automatically update hourlyRate and membership discount when membershipStatus changes
+      if (patch.membershipStatus !== undefined && patch.membershipStatus !== copy[index].membershipStatus) {
+        if (patch.membershipStatus === 'member') {
+          current.hourlyRate = memberRate;
+          current.discountType = 'percent';
+          current.discount = memberDiscountPct;
+        } else {
+          current.hourlyRate = nonMemberRate;
+          current.discountType = 'percent';
+          current.discount = 0;
+        }
+      }
+
+      current.finalAmount = calculatePlayerFinalAmount(current);
+      copy[index] = current;
+      return copy;
+    });
+  }
+
+  function validateEditPlayers(): boolean {
+    if (!editInvoice) return false;
+    if (!editInvoice.is_non_boardgame && editPlayers.length === 0) {
+      showToast('حداقل یک بازیکن باید برای محاسبه ورودی بردگیم تعریف شده باشد', 'error');
+      return false;
+    }
+    for (let i = 0; i < editPlayers.length; i++) {
+      const p = editPlayers[i];
+      const rowNum = toPersianDigits(i + 1);
+      if (p.duration === undefined || p.duration === null || Number(p.duration) <= 0) {
+        showToast(`مدت بازی برای بازیکن ردیف ${rowNum} باید بزرگتر از صفر باشد`, 'error');
+        return false;
+      }
+      if (p.hourlyRate === '' || p.hourlyRate === undefined || p.hourlyRate === null || isNaN(Number(p.hourlyRate)) || Number(p.hourlyRate) < 0) {
+        showToast(`نرخ ساعتی برای بازیکن ردیف ${rowNum} نمی‌تواند خالی باشد`, 'error');
+        return false;
+      }
+    }
+    return true;
+  }
+
   async function handleSaveEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!editInvoice) return;
+
+    if (!validateEditPlayers()) return;
 
     const diffs = computeInvoiceKitchenDiffs(editInvoice, editCafeItems);
     if (diffs.length > 0) {
@@ -474,6 +665,7 @@ function safeIsoString(val?: any): string {
 
   async function executeSaveInvoiceEdit(dispatchToKitchen: boolean) {
     if (!editInvoice) return;
+    if (!validateEditPlayers()) return;
 
     setSavingEdit(true);
     setKitchenConfirmModal((prev) => ({ ...prev, dispatching: true }));
@@ -490,9 +682,17 @@ function safeIsoString(val?: any): string {
           unit_price: Number(it.unit_price),
           total_price: Number(it.quantity) * Number(it.unit_price),
         })),
-        player_numbers: Number(editPlayerNumbers),
-        game_duration_minutes: Number(editGameDuration),
-        hourly_rate: Number(editHourlyRate),
+        players: editPlayers.map((p, idx) => ({
+          name: (p.name || '').trim() || `بازیکن ${idx + 1}`,
+          membershipStatus: p.membershipStatus,
+          membershipId: (p.membershipId || '').trim(),
+          duration: Number(p.duration),
+          durationUnit: p.durationUnit,
+          hourlyRate: Number(p.hourlyRate),
+          discountType: p.discountType,
+          discount: Number(p.discount || 0),
+          finalAmount: calculatePlayerFinalAmount(p),
+        })),
       });
 
       if (dispatchToKitchen) {
@@ -1524,23 +1724,79 @@ function safeIsoString(val?: any): string {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 print:divide-black">
-                      {inv.items && inv.items.length > 0 ? (
-                        inv.items.map((it, itemIdx) => {
-                          const unitP = it.unit_price || (it.quantity ? Math.round((it.total_price || 0) / it.quantity) : it.total_price);
-                          return (
-                            <tr key={it.id || itemIdx}>
-                              <td className="p-1 border-l border-slate-300 print:border-black break-words">{it.title}</td>
-                              <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">
-                                {it.item_type === 'game_service' && it.billable_minutes
-                                  ? `${toPersianDigits(it.billable_minutes)}د`
-                                  : toPersianDigits(it.quantity)}
-                              </td>
-                              <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(unitP || 0).toLocaleString('fa-IR')}</td>
-                              <td className="p-1 text-left font-mono font-bold">{Math.round(it.total_price || 0).toLocaleString('fa-IR')}</td>
-                            </tr>
-                          );
-                        })
-                      ) : (
+                      {inv.items && inv.items.length > 0 ? (() => {
+                        const gsItems = inv.items.filter((it) => it.item_type === 'game_service');
+                        const prodItems = inv.items.filter((it) => it.item_type !== 'game_service');
+                        const invPlayers = extractPlayersFromInvoice(inv, settings?.non_member_hourly_rate || 80000);
+                        const totalGsFee = gsItems.reduce((acc, it) => acc + Number(it.total_price || 0), 0);
+                        const playerCount = invPlayers.length > 0 ? invPlayers.length : gsItems.length;
+                        const avgGsUnit = playerCount > 0 ? Math.round(totalGsFee / playerCount) : totalGsFee;
+
+                        return (
+                          <>
+                            {gsItems.length > 0 && (
+                              <tr>
+                                <td className="p-1 border-l border-slate-300 print:border-black break-words">
+                                  <div className="font-extrabold">ورودی بردگیم</div>
+                                  {invPlayers.length >= 1 && invPlayers.length <= 5 && (
+                                    <table className="w-full mt-1 border-t border-dashed border-slate-300 print:border-black text-[8.5px]">
+                                      <thead>
+                                        <tr className="text-slate-600 print:text-black">
+                                          <th className="py-0.5 text-right font-bold">بازیکن</th>
+                                          <th className="py-0.5 text-center font-bold">مدت</th>
+                                          <th className="py-0.5 text-left font-bold">مبلغ</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {invPlayers.map((pl, pIdx) => (
+                                          <tr key={pIdx} className="border-t border-slate-100 print:border-black/30">
+                                            <td className="py-0.5">
+                                              {pl.name || `بازیکن ${toPersianDigits(pIdx + 1)}`}{' '}
+                                              <span className="text-[8px]">({pl.membershipStatus === 'member' ? 'عضو' : 'غیرعضو'})</span>
+                                            </td>
+                                            <td className="py-0.5 text-center font-mono">
+                                              {toPersianDigits(pl.duration)} {pl.durationUnit === 'hours' ? 'س' : 'د'}
+                                            </td>
+                                            <td className="py-0.5 text-left font-mono font-bold">
+                                              {Math.round(pl.finalAmount || 0).toLocaleString('fa-IR')}
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  )}
+                                </td>
+                                <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">
+                                  {toPersianDigits(playerCount)} نفر
+                                </td>
+                                <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">
+                                  {Math.round(avgGsUnit || 0).toLocaleString('fa-IR')}
+                                </td>
+                                <td className="p-1 text-left font-mono font-bold">
+                                  {Math.round(totalGsFee || 0).toLocaleString('fa-IR')}
+                                </td>
+                              </tr>
+                            )}
+                            {prodItems.map((it, itemIdx) => {
+                              const unitP = it.unit_price || (it.quantity ? Math.round((it.total_price || 0) / it.quantity) : it.total_price);
+                              return (
+                                <tr key={it.id || `prod-${itemIdx}`}>
+                                  <td className="p-1 border-l border-slate-300 print:border-black break-words">{it.title}</td>
+                                  <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">
+                                    {toPersianDigits(it.quantity)}
+                                  </td>
+                                  <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">
+                                    {Math.round(unitP || 0).toLocaleString('fa-IR')}
+                                  </td>
+                                  <td className="p-1 text-left font-mono font-bold">
+                                    {Math.round(it.total_price || 0).toLocaleString('fa-IR')}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </>
+                        );
+                      })() : (
                         <tr>
                           <td className="p-1 border-l border-slate-300 print:border-black">خدمات بازی بردگیم</td>
                           <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">۱</td>
@@ -1755,19 +2011,10 @@ function safeIsoString(val?: any): string {
 
       {/* Edit Modal */}
       {editInvoice && (() => {
-        const calcInterval = settings?.billing_interval_minutes || 30;
-        const calcGrace = settings?.billing_grace_period_minutes || settings?.grace_period_minutes || 0;
-        const calcLower = Math.floor(editGameDuration / calcInterval) * calcInterval;
-        const calcRem = editGameDuration - calcLower;
-        let calcBillableMins = 0;
-        if (editGameDuration <= 0) calcBillableMins = 0;
-        else if (calcRem === 0) calcBillableMins = editGameDuration;
-        else if (calcLower > 0 && calcRem <= calcGrace) calcBillableMins = calcLower;
-        else calcBillableMins = (Math.floor(editGameDuration / calcInterval) + 1) * calcInterval;
-        if (editGameDuration > 0 && calcBillableMins === 0) calcBillableMins = calcInterval;
-
-        const calcBillableHours = calcBillableMins / 60;
-        const calcGameServiceFee = editPlayerNumbers > 0 ? editPlayerNumbers * Math.round(calcBillableHours * editHourlyRate) : 0;
+        const calcGameServiceFee = (editPlayers || []).reduce(
+          (acc, p) => acc + calculatePlayerFinalAmount(p),
+          0
+        );
         const calcOrdersFee = (editCafeItems || []).reduce((acc, it) => acc + (it.total_price || ((it.quantity || 1) * (it.unit_price || 0)) || 0), 0);
         const calcSubtotal = calcGameServiceFee + calcOrdersFee;
         const calcTaxableBase = Math.max(0, calcSubtotal - (editDiscount || 0));
@@ -1777,7 +2024,7 @@ function safeIsoString(val?: any): string {
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-            <form onSubmit={handleSaveEdit} className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-5 sm:p-6 border border-slate-100 text-xs space-y-4 max-h-[92vh] overflow-y-auto">
+            <form onSubmit={handleSaveEdit} noValidate className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full p-5 sm:p-6 border border-slate-100 text-xs space-y-4 max-h-[92vh] overflow-y-auto">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <div>
                   <div className="font-black text-sm text-slate-900 flex items-center gap-2">
@@ -1845,6 +2092,7 @@ function safeIsoString(val?: any): string {
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       value={editDiscount}
                       onChange={(e) => setEditDiscount(Number(e.target.value))}
                       className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono"
@@ -1863,58 +2111,203 @@ function safeIsoString(val?: any): string {
                 </div>
               </div>
 
-              {/* 2. Boardgame Players & Time */}
-              <div className="bg-amber-50/50 p-3.5 rounded-xl border border-amber-200/70 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="font-bold text-amber-900 text-[11px] flex items-center gap-1.5">
-                    <span>🎲 خدمات بازی بردگیم و مدت زمان حضور</span>
-                  </div>
-                  <span className="text-[10px] text-amber-800 font-mono font-bold">
-                    سهم بازی: {formatPrice(calcGameServiceFee)}
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {/* 2. Per-Player Boardgame Entry Calculation (محاسبه ورودی بردگیم به تفکیک هر بازیکن) */}
+              <div className="bg-amber-50/50 p-3.5 rounded-xl border border-amber-200/70 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">تعداد بازیکنان (نفر):</label>
-                    <input
-                      type="number"
-                      min="0"
-                      max="50"
-                      value={editPlayerNumbers}
-                      onChange={(e) => setEditPlayerNumbers(Math.max(0, Number(e.target.value)))}
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono font-bold"
-                    />
+                    <div className="font-extrabold text-amber-950 text-xs flex items-center gap-1.5">
+                      <span>🎲 محاسبه ورودی بردگیم (به تفکیک هر بازیکن)</span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
+                        {toPersianDigits(editPlayers.length)} بازیکن
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-amber-800/80 mt-0.5">
+                      نرخ ساعتی و تخفیف عضویت بر اساس وضعیت باشگاه از تنظیمات خوانده می‌شود و به صورت دستی نیز قابل تغییر است.
+                    </p>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      مدت زمان بازی (دقیقه):
-                      {editGameDuration > 0 && (
-                        <span className="text-amber-800 text-[10px] font-normal mr-1">
-                          ({toPersianDigits(Math.floor(editGameDuration / 60))}س و {toPersianDigits(Math.round(editGameDuration % 60))}د)
-                        </span>
-                      )}
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="5"
-                      value={editGameDuration}
-                      onChange={(e) => setEditGameDuration(Math.max(0, Number(e.target.value)))}
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">نرخ ساعتی هر نفر (تومان):</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1000"
-                      value={editHourlyRate}
-                      onChange={(e) => setEditHourlyRate(Math.max(0, Number(e.target.value)))}
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono"
-                    />
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-amber-950 font-mono font-extrabold bg-white px-2.5 py-1 rounded-lg border border-amber-200">
+                      جمع کل ورودی بردگیم: {formatPrice(calcGameServiceFee)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAddPlayerRow}
+                      className="py-1.5 px-3 bg-amber-800 hover:bg-amber-900 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 shadow-2xs transition-all"
+                    >
+                      <span>➕</span> افزودن بازیکن
+                    </button>
                   </div>
                 </div>
+
+                {editPlayers.length === 0 ? (
+                  <div className="py-4 text-center text-slate-500 bg-white rounded-xl border border-dashed border-amber-300 text-[11px] space-y-2">
+                    <div>هیچ بازیکنی برای ورودی بردگیم تعریف نشده است.</div>
+                    <button
+                      type="button"
+                      onClick={handleAddPlayerRow}
+                      className="py-1.5 px-4 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-lg font-bold text-[11px]"
+                    >
+                      + افزودن اولین بازیکن
+                    </button>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto bg-white rounded-xl border border-amber-200/80 shadow-2xs">
+                    <table className="w-full text-right text-[11px]">
+                      <thead className="bg-amber-100/60 text-amber-950 font-extrabold border-b border-amber-200/80">
+                        <tr>
+                          <th className="py-2 px-2 text-center w-8">#</th>
+                          <th className="py-2 px-2 min-w-28">نام بازیکن (اختیاری)</th>
+                          <th className="py-2 px-2 min-w-40">وضعیت عضویت / شماره عضویت</th>
+                          <th className="py-2 px-2 min-w-32">مدت بازی</th>
+                          <th className="py-2 px-2 min-w-28">نرخ ساعتی (تومان)</th>
+                          <th className="py-2 px-2 min-w-32">تخفیف عضویت</th>
+                          <th className="py-2 px-2 min-w-28 text-left">مبلغ نهایی بازیکن</th>
+                          <th className="py-2 px-2 text-center w-12">حذف</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {editPlayers.map((player, idx) => {
+                          const rowFinal = calculatePlayerFinalAmount(player);
+                          return (
+                            <tr key={idx} className="hover:bg-amber-50/30 transition-colors align-middle">
+                              <td className="py-2 px-2 text-center font-mono font-bold text-slate-500">
+                                {toPersianDigits(idx + 1)}
+                              </td>
+                              <td className="py-2 px-2">
+                                <input
+                                  type="text"
+                                  value={player.name || ''}
+                                  onChange={(e) => handleUpdatePlayerRow(idx, { name: e.target.value })}
+                                  placeholder={`بازیکن ${toPersianDigits(idx + 1)}`}
+                                  className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px]"
+                                />
+                              </td>
+                              <td className="py-2 px-2">
+                                <div className="flex flex-col gap-1">
+                                  <select
+                                    value={player.membershipStatus}
+                                    onChange={(e) =>
+                                      handleUpdatePlayerRow(idx, {
+                                        membershipStatus: e.target.value as 'member' | 'non_member',
+                                      })
+                                    }
+                                    className={`w-full px-2 py-1 border rounded-lg font-bold text-[11px] ${
+                                      player.membershipStatus === 'member'
+                                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                                        : 'bg-slate-50 border-slate-200 text-slate-700'
+                                    }`}
+                                  >
+                                    <option value="non_member">غیرعضو (عادی)</option>
+                                    <option value="member">⭐ عضو باشگاه</option>
+                                  </select>
+                                  {player.membershipStatus === 'member' && (
+                                    <input
+                                      type="text"
+                                      value={player.membershipId || ''}
+                                      onChange={(e) => handleUpdatePlayerRow(idx, { membershipId: e.target.value })}
+                                      placeholder="شماره عضویت / موبایل..."
+                                      className="w-full px-2 py-1 bg-white border border-emerald-200 rounded-lg text-[10px] font-mono text-left"
+                                    />
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2 px-2">
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    required
+                                    value={player.duration}
+                                    onChange={(e) =>
+                                      handleUpdatePlayerRow(idx, {
+                                        duration: Number(e.target.value),
+                                      })
+                                    }
+                                    className="w-16 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-left font-mono font-bold"
+                                  />
+                                  <select
+                                    value={player.durationUnit}
+                                    onChange={(e) => {
+                                      const newUnit = e.target.value as 'minutes' | 'hours';
+                                      let newDur = player.duration;
+                                      if (player.durationUnit === 'minutes' && newUnit === 'hours') {
+                                        newDur = Math.round((player.duration / 60) * 100) / 100;
+                                      } else if (player.durationUnit === 'hours' && newUnit === 'minutes') {
+                                        newDur = Math.round(player.duration * 60);
+                                      }
+                                      handleUpdatePlayerRow(idx, { durationUnit: newUnit, duration: newDur });
+                                    }}
+                                    className="px-1.5 py-1 bg-slate-100 border border-slate-200 rounded-lg text-[10px] font-bold"
+                                  >
+                                    <option value="minutes">دقیقه</option>
+                                    <option value="hours">ساعت</option>
+                                  </select>
+                                </div>
+                              </td>
+                              <td className="py-2 px-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  required
+                                  value={player.hourlyRate}
+                                  onChange={(e) =>
+                                    handleUpdatePlayerRow(idx, {
+                                      hourlyRate: e.target.value === '' ? '' : Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-24 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-left font-mono font-bold"
+                                />
+                              </td>
+                              <td className="py-2 px-2">
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    value={player.discount}
+                                    onChange={(e) =>
+                                      handleUpdatePlayerRow(idx, {
+                                        discount: Math.max(0, Number(e.target.value)),
+                                      })
+                                    }
+                                    className="w-16 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-left font-mono"
+                                  />
+                                  <select
+                                    value={player.discountType}
+                                    onChange={(e) =>
+                                      handleUpdatePlayerRow(idx, {
+                                        discountType: e.target.value as 'percent' | 'fixed',
+                                      })
+                                    }
+                                    className="px-1.5 py-1 bg-slate-100 border border-slate-200 rounded-lg text-[10px] font-bold"
+                                  >
+                                    <option value="percent">٪ درصد</option>
+                                    <option value="fixed">تومان</option>
+                                  </select>
+                                </div>
+                              </td>
+                              <td className="py-2 px-2 text-left font-mono font-extrabold text-amber-950">
+                                {formatPrice(rowFinal)}
+                              </td>
+                              <td className="py-2 px-2 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemovePlayerRow(idx)}
+                                  className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg font-bold transition-colors"
+                                  title="حذف بازیکن"
+                                >
+                                  🗑️
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
 
               {/* 3. Cafe Items */}

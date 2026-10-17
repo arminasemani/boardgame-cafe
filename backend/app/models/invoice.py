@@ -1,4 +1,6 @@
 import datetime
+import json
+from typing import List, Dict, Any
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Boolean, Text
 from sqlalchemy.orm import relationship
 from app.core.database import Base
@@ -69,11 +71,88 @@ class Invoice(Base):
 
     @property
     def is_non_boardgame(self) -> bool:
-        if self.session_id is None:
+        if self.session_id is None and float(self.game_service_fee or 0.0) <= 0.0:
             return True
         if self.notes and ("غیر بردگیم" in self.notes or "non_boardgame" in self.notes):
             return True
         return False
+
+    @property
+    def players(self) -> List[Dict[str, Any]]:
+        """
+        Returns the structured per-player boardgame entry array:
+        [{ name, membershipStatus, membershipId, duration, durationUnit, hourlyRate, discountType, discount, finalAmount }]
+        - First checks if a structured players JSON array is stored in game_service InvoiceItem.notes.
+        - Otherwise synthesizes player entries from legacy game_service InvoiceItems or SessionParticipants
+          to preserve 100% backward compatibility with older invoices.
+        """
+        gs_items = [it for it in (self.items or []) if it.item_type == "game_service"]
+        for it in gs_items:
+            if it.notes:
+                raw = it.notes.strip()
+                if raw.startswith("{") or raw.startswith("["):
+                    try:
+                        parsed = json.loads(raw)
+                        if isinstance(parsed, dict) and isinstance(parsed.get("players"), list):
+                            return parsed["players"]
+                        if isinstance(parsed, list):
+                            return parsed
+                    except Exception:
+                        pass
+
+        # Backward compatibility: build player rows from legacy game_service items
+        if gs_items:
+            legacy_players: List[Dict[str, Any]] = []
+            for idx, it in enumerate(gs_items):
+                part = it.participant
+                is_member = bool(part and (getattr(part, "is_club_member", False) or getattr(part, "customer_id", None)))
+                mem_id = ""
+                if part and getattr(part, "customer", None) and getattr(part.customer, "phone", None):
+                    mem_id = str(part.customer.phone)
+                dur_min = float(it.actual_minutes or it.billable_minutes or (self.session.duration_minutes if self.session else 60.0) or 60.0)
+                rate = float(it.unit_price or 80000.0)
+                final_amt = float(it.total_price or 0.0)
+                clean_name = (part.name if part and part.name else None) or (
+                    it.title.replace("سرویس بازی", "").replace("ورودی بردگیم", "").strip(" ()-")
+                    if it.title else ""
+                ) or f"بازیکن {idx + 1}"
+                legacy_players.append({
+                    "name": clean_name,
+                    "membershipStatus": "member" if is_member else "non_member",
+                    "membershipId": mem_id,
+                    "duration": dur_min,
+                    "durationUnit": "minutes",
+                    "hourlyRate": rate,
+                    "discountType": "fixed",
+                    "discount": 0.0,
+                    "finalAmount": final_amt,
+                })
+            return legacy_players
+
+        # Secondary fallback if session participants exist on a boardgame invoice
+        if self.session and self.session.participants and not self.is_non_boardgame:
+            sess_players: List[Dict[str, Any]] = []
+            for idx, p in enumerate(self.session.participants):
+                if p.status == "cancelled":
+                    continue
+                is_member = bool(getattr(p, "is_club_member", False) or getattr(p, "customer_id", None))
+                dur_min = float(p.actual_minutes or p.billable_minutes or self.session.duration_minutes or 60.0)
+                rate = float(p.applied_hourly_rate or 80000.0)
+                final_amt = float(p.total_charge or 0.0)
+                sess_players.append({
+                    "name": p.name or f"بازیکن {idx + 1}",
+                    "membershipStatus": "member" if is_member else "non_member",
+                    "membershipId": str(p.customer.phone) if getattr(p, "customer", None) and getattr(p.customer, "phone", None) else "",
+                    "duration": dur_min,
+                    "durationUnit": "minutes",
+                    "hourlyRate": rate,
+                    "discountType": "fixed",
+                    "discount": 0.0,
+                    "finalAmount": final_amt,
+                })
+            return sess_players
+
+        return []
 
 
 class InvoiceItem(Base):
@@ -93,7 +172,7 @@ class InvoiceItem(Base):
 
     actual_minutes = Column(Float, nullable=True)
     billable_minutes = Column(Float, nullable=True)
-    notes = Column(String(255), nullable=True)
+    notes = Column(Text, nullable=True)
 
     @property
     def unit_price_at_purchase(self):
