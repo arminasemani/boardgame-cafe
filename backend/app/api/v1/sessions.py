@@ -312,18 +312,23 @@ def cancel_session(
         raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
 
     bg_name = session.boardgame.persian_name if session.boardgame else ""
-    table_num = session.table.table_number if session.table else ""
+    holder_table = db.query(CafeTable).filter(CafeTable.current_session_id == session.id).first()
+    effective_table = holder_table or session.table
+    table_num = effective_table.table_number if effective_table else ""
 
-    # Release any tables associated with this session (including all transferred tables)
+    # 1. Release any tables associated with this session (including all transferred tables)
     tables_to_free = db.query(CafeTable).filter(
         (CafeTable.current_session_id == session.id) | (CafeTable.id == session.table_id)
     ).all()
+    freed_table_ids = [tbl.id for tbl in tables_to_free]
+    if session.table_id and session.table_id not in freed_table_ids:
+        freed_table_ids.append(session.table_id)
     for tbl in tables_to_free:
         tbl.status = "Available"
         tbl.current_session_id = None
 
-    # Release boardgame
-    if session.boardgame:
+    # 2. Release boardgames
+    if session.boardgame and session.boardgame.status == "In Use":
         session.boardgame.status = "Available"
 
     for seg in session.segments:
@@ -331,26 +336,63 @@ def cancel_session(
         if bg and bg.status == "In Use":
             bg.status = "Available"
 
-    # Delete all associated open/cancelled invoices
+    # 3. If this session was already completed and has a valid PAID invoice, only release the stuck table(s)
+    # without destroying historical financial records (paid Invoice & Checkout)
+    has_paid_invoice = any(
+        not inv.is_deleted and not inv.is_voided and inv.status not in ["VOID", "CANCELLED"] and inv.payment_status in ["paid", "PAID"]
+        for inv in session.invoices
+    )
+    if session.status == "completed" and has_paid_invoice:
+        if holder_table and session.table_id != holder_table.id:
+            session.table_id = holder_table.id
+            if session.checkout:
+                session.checkout.table_id = holder_table.id
+            for inv in session.invoices:
+                if not inv.is_deleted:
+                    inv.table_id = holder_table.id
+        db.commit()
+        log_action(
+            db,
+            username=current_user.username,
+            action="RELEASE_STUCK_TABLE",
+            entity="GameSession",
+            entity_id=str(session_id),
+            details=f"آزادسازی میز {table_num} برای نشست تسویه‌شده #{session_id}",
+            user_id=current_user.id
+        )
+        return {"message": "میز با موفقیت آزاد شد (این نشست قبلاً تسویه شده بود)"}
+
+    # 4. Explicitly delete associated Checkout record(s) to prevent NotNullViolation on checkouts.session_id
+    if session.checkout:
+        db.delete(session.checkout)
+    db.query(Checkout).filter(Checkout.session_id == session.id).delete(synchronize_session=False)
+
+    # 5. Clean up session game services
+    db.query(SessionGameService).filter(SessionGameService.session_id == session.id).delete(synchronize_session=False)
+
+    # 6. Delete all associated invoices
     for inv in list(session.invoices):
         db.delete(inv)
 
-    # Delete all unpaid orders of this cancelled session and table
+    # 7. Delete all unpaid/cancelled orders of this cancelled session and associated tables
     orders_to_delete = db.query(Order).filter(
         (Order.session_id == session.id) |
-        ((Order.table_id == session.table_id) & (Order.payment_status.in_(["unpaid", "cancelled"])))
+        ((Order.table_id.in_(freed_table_ids)) & (Order.payment_status.in_(["unpaid", "cancelled", "pending"])))
     ).all()
     for ord_obj in orders_to_delete:
         db.delete(ord_obj)
 
-    # Clean up customer visits
-    visits = db.query(CustomerVisit).filter(
-        (CustomerVisit.table_id == session.table_id) & (CustomerVisit.departure_time.is_(None))
-    ).all()
-    for v in visits:
-        db.delete(v)
+    # 8. Clean up customer visits
+    if freed_table_ids:
+        visits = db.query(CustomerVisit).filter(
+            (CustomerVisit.table_id.in_(freed_table_ids)) & (CustomerVisit.departure_time.is_(None))
+        ).all()
+        for v in visits:
+            db.delete(v)
 
-    # Delete the session itself so it is completely removed and never counted in reports
+    db.flush()
+
+    # 9. Delete the session itself so it is completely removed and never counted in reports
     db.delete(session)
     db.commit()
 

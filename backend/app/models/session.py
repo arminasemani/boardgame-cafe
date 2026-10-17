@@ -26,7 +26,13 @@ class GameSession(Base):
     boardgame = relationship("Boardgame", back_populates="sessions")
     customer = relationship("Customer", back_populates="sessions")
     staff = relationship("User", foreign_keys=[staff_user_id])
-    checkout = relationship("Checkout", back_populates="session", uselist=False)
+    checkout = relationship(
+        "Checkout",
+        back_populates="session",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True
+    )
     invoices = relationship("Invoice", back_populates="session")
     orders = relationship("Order", back_populates="session")
     
@@ -34,12 +40,14 @@ class GameSession(Base):
         "GameSessionSegment",
         back_populates="session",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="GameSessionSegment.start_time"
     )
     participants = relationship(
         "SessionParticipant",
         back_populates="session",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="SessionParticipant.join_time"
     )
 
