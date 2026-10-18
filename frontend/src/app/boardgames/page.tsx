@@ -132,7 +132,9 @@ export default function BoardgamesPage() {
         }
       }
       for (const emp of empData || []) {
-        const targetId = Number(emp.user_id || emp.id);
+        const uid = emp.user_id ? Number(emp.user_id) : null;
+        if (uid && mergedMap.has(uid)) continue;
+        const targetId = uid || (mergedMap.has(Number(emp.id)) ? -Number(emp.id) : Number(emp.id));
         if (targetId && !mergedMap.has(targetId)) {
           mergedMap.set(targetId, {
             id: targetId,
@@ -905,7 +907,7 @@ export default function BoardgamesPage() {
                     onChange={(e) => setFormCategory(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
                   >
-                    <option value="انتزاعی و کلاسیک">انتزاعی و کلاسیک</option>
+                    <option value="استراتژی">استراتژی</option>
                     <option value="خانوادگی">خانوادگی</option>
                     <option value="دورهمی">دورهمی</option>
                     <option value="کارتی">کارتی</option>

@@ -121,7 +121,14 @@ def serialize_val(val: Any) -> Any:
     return val
 
 def row_to_dict(row: Any) -> Dict[str, Any]:
-    return {col.name: serialize_val(getattr(row, col.name)) for col in row.__table__.columns}
+    d = {col.name: serialize_val(getattr(row, col.name)) for col in row.__table__.columns}
+    if isinstance(row, Boardgame):
+        p_list = list(row.personnel or [])
+        p_ids = list(row.personnel_ids or [])
+        d["personnel_ids"] = p_ids
+        d["personnel"] = p_list
+        d["personnel_json"] = json.dumps(p_list, ensure_ascii=False)
+    return d
 
 def deserialize_val(col: Any, val: Any) -> Any:
     if val is None:
@@ -180,6 +187,33 @@ def dump_all_data(db: Session) -> Dict[str, Any]:
         rows = db.query(model_cls).all()
         backup_data[tbl_name] = [row_to_dict(r) for r in rows]
         counts[tbl_name] = len(rows)
+
+    # تضمین حضور کامل پرسنل آموزش‌دهنده بازی‌ها در جدول boardgame_personnel فایل پشتیبان
+    existing_bp_pairs = {
+        (bp.get("boardgame_id"), bp.get("user_id"), bp.get("employee_id"))
+        for bp in backup_data.get("boardgame_personnel", [])
+    }
+    next_bp_id = max([int(bp.get("id") or 0) for bp in backup_data.get("boardgame_personnel", [])] + [0]) + 1
+    for bg_dict in backup_data.get("boardgames", []):
+        bg_id = bg_dict.get("id")
+        for p_item in (bg_dict.get("personnel") or []):
+            if not isinstance(p_item, dict):
+                continue
+            uid = p_item.get("user_id")
+            eid = p_item.get("employee_id")
+            if (bg_id, uid, eid) not in existing_bp_pairs:
+                backup_data.setdefault("boardgame_personnel", []).append({
+                    "id": next_bp_id,
+                    "boardgame_id": bg_id,
+                    "user_id": uid,
+                    "employee_id": eid,
+                    "personnel_name": p_item.get("full_name") or p_item.get("username") or "",
+                    "role_note": "آموزش‌دهنده (Game Master)",
+                    "created_at": datetime.utcnow().isoformat() + "Z",
+                })
+                existing_bp_pairs.add((bg_id, uid, eid))
+                next_bp_id += 1
+    counts["boardgame_personnel"] = len(backup_data.get("boardgame_personnel", []))
 
     return {
         "version": "1.0",
@@ -274,6 +308,13 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
     db.expunge_all()
 
     try:
+        if db.bind is not None:
+            BoardgamePersonnel.__table__.create(bind=db.bind, checkfirst=True)
+            GoogleSheetsSyncQueue.__table__.create(bind=db.bind, checkfirst=True)
+    except Exception:
+        db.rollback()
+
+    try:
         db.execute(text("SET session_replication_role = 'replica';"))
     except Exception:
         db.rollback()
@@ -331,6 +372,7 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
         table_session_links: Dict[Any, Any] = {}
         tx_orig_links: Dict[Any, Any] = {}
         alloc_reversal_links: Dict[Any, Any] = {}
+        seen_bg_personnel_pairs: Set[Tuple[Any, Any, Any]] = set()
 
         for tbl_name, model_cls in MODELS_IN_ORDER:
             records = data_section.get(tbl_name, [])
@@ -429,6 +471,13 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
                             rec_copy[col_name] = emp_id_to_user_id[fk_val]
                             continue
 
+                        # 1b. Special handling for boardgame_personnel: if user_id is actually an employee.id, move it to employee_id
+                        if tbl_name == "boardgame_personnel" and col_name == "user_id":
+                            if fk_val in valid_ids_by_table.get("employees", set()) and not rec_copy.get("employee_id"):
+                                rec_copy["employee_id"] = fk_val
+                            rec_copy["user_id"] = None
+                            continue
+
                         # 2. If the foreign key column is nullable, nullify the dangling reference (e.g. deleted user/order/invoice/table)
                         if is_nullable:
                             rec_copy[col_name] = None
@@ -448,6 +497,29 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
                 if skip_row:
                     continue
 
+                if tbl_name == "boardgame_personnel":
+                    bg_id_val = _normalize_id(rec_copy.get("boardgame_id"))
+                    uid_val = _normalize_id(rec_copy.get("user_id"))
+                    eid_val = _normalize_id(rec_copy.get("employee_id"))
+                    p_name_val = str(rec_copy.get("personnel_name") or "").strip()
+
+                    # If both user_id and employee_id are None, try matching by personnel_name
+                    if uid_val is None and eid_val is None and p_name_val:
+                        matched_u = db.query(User).filter((User.full_name == p_name_val) | (User.username == p_name_val)).first()
+                        if matched_u:
+                            uid_val = matched_u.id
+                            rec_copy["user_id"] = uid_val
+                        else:
+                            matched_e = db.query(Employee).filter(Employee.name == p_name_val).first()
+                            if matched_e:
+                                eid_val = matched_e.id
+                                rec_copy["employee_id"] = eid_val
+
+                    pair_key = (bg_id_val, uid_val, eid_val if uid_val is None else None)
+                    if pair_key in seen_bg_personnel_pairs:
+                        continue
+                    seen_bg_personnel_pairs.add(pair_key)
+
                 row = dict_to_row(model_cls, rec_copy)
                 db.add(row)
                 inserted_for_table += 1
@@ -459,6 +531,128 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
             if hasattr(model_cls, "id") and inserted_for_table > 0 and len(valid_ids_by_table[tbl_name]) < inserted_for_table:
                 valid_ids_by_table[tbl_name] = {r[0] for r in db.query(model_cls.id).all()}
             restored_counts[tbl_name] = inserted_for_table
+
+        # بازیابی خودکار پرسنل آموزش‌دهنده بردگیم‌ها از فیلدهای درون boardgames (در صورتی که جدول boardgame_personnel در بک‌آپ خالی بوده یا مستقیم روی بازی ذخیره شده باشد)
+        valid_user_set = valid_ids_by_table.get("users", set())
+        valid_emp_set = valid_ids_by_table.get("employees", set())
+        extra_bp_inserted = 0
+
+        for bg_rec in (data_section.get("boardgames") or []):
+            if not isinstance(bg_rec, dict):
+                continue
+            bg_id = _normalize_id(bg_rec.get("id"))
+            if not bg_id or bg_id not in valid_ids_by_table.get("boardgames", set()):
+                continue
+
+            raw_p_list = bg_rec.get("personnel") or []
+            if not raw_p_list and bg_rec.get("personnel_json"):
+                try:
+                    parsed_pj = json.loads(bg_rec["personnel_json"])
+                    if isinstance(parsed_pj, list):
+                        raw_p_list = parsed_pj
+                except Exception:
+                    raw_p_list = []
+
+            raw_p_ids = bg_rec.get("personnel_ids") or []
+
+            # ۱. بازیابی از لیست آبجکت‌های personnel / personnel_json
+            for p_obj in raw_p_list:
+                if not isinstance(p_obj, dict):
+                    continue
+                uid = _normalize_id(p_obj.get("user_id") or p_obj.get("id"))
+                eid = _normalize_id(p_obj.get("employee_id"))
+                p_name = str(p_obj.get("full_name") or p_obj.get("username") or "").strip()
+
+                if uid not in valid_user_set:
+                    if uid in emp_id_to_user_id and emp_id_to_user_id[uid] in valid_user_set:
+                        uid = emp_id_to_user_id[uid]
+                    elif uid in valid_emp_set and not eid:
+                        eid = uid
+                        uid = None
+                    else:
+                        uid = None
+                if eid not in valid_emp_set:
+                    eid = None
+
+                if uid is None and eid is None and p_name:
+                    mu = db.query(User).filter((User.full_name == p_name) | (User.username == p_name)).first()
+                    if mu:
+                        uid = mu.id
+                    else:
+                        me = db.query(Employee).filter(Employee.name == p_name).first()
+                        if me:
+                            eid = me.id
+
+                if uid is None and eid is None and not p_name:
+                    continue
+
+                pair_key = (bg_id, uid, eid if uid is None else None)
+                if pair_key in seen_bg_personnel_pairs:
+                    continue
+                seen_bg_personnel_pairs.add(pair_key)
+                db.add(
+                    BoardgamePersonnel(
+                        boardgame_id=bg_id,
+                        user_id=uid,
+                        employee_id=eid,
+                        personnel_name=p_name or None,
+                    )
+                )
+                extra_bp_inserted += 1
+
+            # ۲. بازیابی از آرایه personnel_ids
+            for raw_pid in raw_p_ids:
+                pid = _normalize_id(raw_pid)
+                if not pid:
+                    continue
+                uid = None
+                eid = None
+                p_name = None
+                if isinstance(pid, int) and pid < 0 and abs(pid) in valid_emp_set:
+                    eid = abs(pid)
+                    emp_row = db.query(Employee).filter(Employee.id == eid).first()
+                    if emp_row:
+                        p_name = emp_row.name
+                        if emp_row.user_id and emp_row.user_id in valid_user_set:
+                            uid = emp_row.user_id
+                elif pid in valid_user_set:
+                    uid = pid
+                    u_row = db.query(User).filter(User.id == uid).first()
+                    if u_row:
+                        p_name = u_row.full_name or u_row.username
+                elif pid in valid_emp_set:
+                    eid = pid
+                    emp_row = db.query(Employee).filter(Employee.id == eid).first()
+                    if emp_row:
+                        p_name = emp_row.name
+                        if emp_row.user_id and emp_row.user_id in valid_user_set:
+                            uid = emp_row.user_id
+
+                if uid is None and eid is None:
+                    continue
+                pair_key = (bg_id, uid, eid if uid is None else None)
+                if pair_key in seen_bg_personnel_pairs:
+                    continue
+                seen_bg_personnel_pairs.add(pair_key)
+                db.add(
+                    BoardgamePersonnel(
+                        boardgame_id=bg_id,
+                        user_id=uid,
+                        employee_id=eid,
+                        personnel_name=p_name,
+                    )
+                )
+                extra_bp_inserted += 1
+
+        if extra_bp_inserted > 0:
+            db.flush()
+            restored_counts["boardgame_personnel"] = restored_counts.get("boardgame_personnel", 0) + extra_bp_inserted
+
+        # همگام‌سازی ستون personnel_json روی تمام بازی‌ها پس از بازیابی
+        for bg_obj in db.query(Boardgame).all():
+            if hasattr(bg_obj, "personnel_json"):
+                bg_obj.personnel_json = json.dumps(bg_obj.personnel or [], ensure_ascii=False)
+        db.flush()
 
         if table_session_links:
             valid_session_ids = valid_ids_by_table.get("game_sessions", set())

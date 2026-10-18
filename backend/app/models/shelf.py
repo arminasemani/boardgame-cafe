@@ -11,7 +11,12 @@ class Shelf(Base):
     description = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 
-    positions = relationship("ShelfPosition", back_populates="shelf", cascade="all, delete-orphan")
+    positions = relationship(
+        "ShelfPosition",
+        back_populates="shelf",
+        cascade="all, delete-orphan",
+        order_by="ShelfPosition.level.asc(), ShelfPosition.position.asc()"
+    )
 
 
 class ShelfPosition(Base):
@@ -21,7 +26,7 @@ class ShelfPosition(Base):
     shelf_id = Column(Integer, ForeignKey("shelves.id", ondelete="CASCADE"), nullable=False, index=True)
     level = Column(Integer, nullable=False)        # 1, 2, 3
     position = Column(Integer, nullable=False)     # 1, 2, 3, 4, 5
-    label = Column(String(100), nullable=False)    # e.g., "قفسه A - طبقه ۲ - جایگاه ۵"
+    label = Column(String(100), nullable=False)    # e.g., "قفسه A ← طبقه ۲ ← جایگاه ۵"
     is_occupied = Column(Boolean, default=False, nullable=False)
 
     __table_args__ = (

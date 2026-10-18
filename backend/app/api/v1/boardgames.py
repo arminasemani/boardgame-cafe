@@ -1,4 +1,5 @@
 import io
+import json
 import base64
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -8,7 +9,7 @@ from sqlalchemy import or_, func
 from app.api.deps import get_db, get_current_user, require_manager_or_admin, require_staff_or_above
 from app.models.user import User
 from app.models.employee import Employee
-from app.models.boardgame import Boardgame, BoardgamePersonnel, GoogleSheetsSyncQueue
+from app.models.boardgame import Boardgame, BoardgamePersonnel, GoogleSheetsSyncQueue, strip_slot_from_position_label
 from app.models.shelf import ShelfPosition
 from app.models.setting import AppSetting
 from app.schemas.boardgame import (
@@ -206,12 +207,16 @@ except ImportError:
                             game.name = str(row[1]).strip()
                         game.is_original = str(row[2]).strip().lower() in ("yes", "true", "1", "بله")
                         game.owner_name = str(row[3] or "کافه").strip()
-                        game.custom_position_text = str(row[4] or "نامشخص").strip()
+                        pos_in = strip_slot_from_position_label(str(row[4] or "نامشخص").strip())
+                        if pos_in and pos_in != game.sheet_position_display:
+                            game.custom_position_text = pos_in
                         game.category = str(row[5] or "استراتژی").strip()
                     else:
                         game.is_original = str(row[1]).strip().lower() in ("yes", "true", "1", "بله")
                         game.owner_name = str(row[2] or "کافه").strip()
-                        game.custom_position_text = str(row[3] or "نامشخص").strip()
+                        pos_in = strip_slot_from_position_label(str(row[3] or "نامشخص").strip())
+                        if pos_in and pos_in != game.sheet_position_display:
+                            game.custom_position_text = pos_in
                         game.category = str(row[4] or "استراتژی").strip()
                     updated.append(gid)
                 _set_gs_setting(db, "google_sheets_last_pull_at", _datetime.utcnow().isoformat())
@@ -239,8 +244,8 @@ router = APIRouter()
 
 def _sync_boardgame_personnel(db: Session, game: Boardgame, personnel_ids: Optional[List[int]]) -> None:
     """
-    همگام‌سازی رابطه چند به چند (Many-to-Many) بین بازی و پرسنل/کاربران (`BoardgamePersonnel`).
-    شناسه ورودی می‌تواند `User.id` یا `Employee.id` باشد.
+    همگام‌سازی رابطه چند به چند (Many-to-Many) بین بازی و پرسنل/کاربران (`BoardgamePersonnel`)
+    و ذخیره همزمان اسنپ‌شات JSON روی ستون `personnel_json` جدول `boardgames` برای ماندگاری کامل در فایل پشتیبان (Backup).
     """
     if personnel_ids is None:
         return
@@ -251,17 +256,28 @@ def _sync_boardgame_personnel(db: Session, game: Boardgame, personnel_ids: Optio
     db.flush()
 
     seen_keys = set()
+    snapshot_list: List[Dict[str, Any]] = []
+
     for raw_id in personnel_ids:
         if not raw_id:
             continue
         pid = int(raw_id)
 
-        user_obj = db.query(User).filter(User.id == pid).first()
-        emp_obj = db.query(Employee).filter(Employee.id == pid).first()
-        if not user_obj and emp_obj and emp_obj.user_id:
-            user_obj = db.query(User).filter(User.id == emp_obj.user_id).first()
-        if user_obj and not emp_obj:
-            emp_obj = db.query(Employee).filter(Employee.user_id == user_obj.id).first()
+        user_obj = None
+        emp_obj = None
+
+        if pid < 0:
+            emp_obj = db.query(Employee).filter(Employee.id == abs(pid)).first()
+            if emp_obj and emp_obj.user_id:
+                user_obj = db.query(User).filter(User.id == emp_obj.user_id).first()
+        else:
+            user_obj = db.query(User).filter(User.id == pid).first()
+            if user_obj:
+                emp_obj = db.query(Employee).filter(Employee.user_id == user_obj.id).first()
+            else:
+                emp_obj = db.query(Employee).filter(Employee.id == pid).first()
+                if emp_obj and emp_obj.user_id:
+                    user_obj = db.query(User).filter(User.id == emp_obj.user_id).first()
 
         if not user_obj and not emp_obj:
             continue
@@ -280,6 +296,18 @@ def _sync_boardgame_personnel(db: Session, game: Boardgame, personnel_ids: Optio
                 personnel_name=p_name,
             )
         )
+        snapshot_list.append({
+            "id": user_obj.id if user_obj else (emp_obj.user_id or emp_obj.id),
+            "user_id": user_obj.id if user_obj else None,
+            "employee_id": emp_obj.id if emp_obj else None,
+            "full_name": p_name,
+            "username": user_obj.username if user_obj else (emp_obj.username or ""),
+            "role": user_obj.role if user_obj else (emp_obj.role or "staff"),
+            "is_active": bool(user_obj.is_active if user_obj else emp_obj.is_active),
+        })
+
+    if hasattr(game, "personnel_json"):
+        game.personnel_json = json.dumps(snapshot_list, ensure_ascii=False)
     db.flush()
 
 
@@ -566,7 +594,7 @@ def update_boardgame(
     boardgame_id: int,
     game_in: BoardgameUpdate,
     db: Session = Depends(get_db),
-    manager: User = Depends(require_manager_or_admin),
+    manager: User = Depends(require_staff_or_above),
 ):
     game = db.query(Boardgame).filter(Boardgame.id == boardgame_id).first()
     if not game:
@@ -582,7 +610,13 @@ def update_boardgame(
             if old_pos_id:
                 old_pos = db.query(ShelfPosition).filter(ShelfPosition.id == old_pos_id).first()
                 if old_pos:
-                    old_pos.is_occupied = False
+                    other_holding = (
+                        db.query(Boardgame)
+                        .filter(Boardgame.shelf_position_id == old_pos_id, Boardgame.id != game.id)
+                        .count()
+                    )
+                    if other_holding == 0:
+                        old_pos.is_occupied = False
             if new_pos_id:
                 new_pos = db.query(ShelfPosition).filter(ShelfPosition.id == new_pos_id).first()
                 if not new_pos:

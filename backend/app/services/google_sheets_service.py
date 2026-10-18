@@ -11,7 +11,7 @@
 
 ویژگی‌های معماری:
 1. ستون‌های دقیق و استاندارد شیت به ترتیب درخواستی:
-   Number(int), Original(yes/no), Owener(string), Position(string),
+   Number(int), Name(string), Original(yes/no), Owener(string), Position(string - فقط قفسه و طبقه),
    Genre(string), total playtime(minute), session count(int), is playing(yes/no)
 2. مدیریت Rate Limit و Debounce:
    - تجمیع آپدیت‌های مکرر (Coalescing & Debouncing) در حافظه و ارسال دسته‌ای در یک درخواست واحد
@@ -32,9 +32,10 @@ import urllib.error
 from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional, Tuple
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
 from app.core.database import SessionLocal
-from app.models.boardgame import Boardgame, GoogleSheetsSyncQueue
+from app.models.boardgame import Boardgame, GoogleSheetsSyncQueue, strip_slot_from_position_label
 from app.models.shelf import Shelf, ShelfPosition
 from app.models.setting import AppSetting
 
@@ -54,6 +55,12 @@ SHEET_HEADERS: List[str] = [
 ]
 
 GOOGLE_SHEETS_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
+
+_PERSIAN_TO_EN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def _normalize_digits(s: str) -> str:
+    return (s or "").translate(_PERSIAN_TO_EN_DIGITS)
 
 
 def is_apps_script_webapp_url(url_or_id: Optional[str]) -> bool:
@@ -207,11 +214,6 @@ def _parse_creds_str(raw: str) -> Optional[Dict[str, Any]]:
 class GoogleAppsScriptWebAppClient:
     """
     کلاینت ارتباط مستقیم با Google Apps Script Web App (`https://script.google.com/macros/s/.../exec`).
-    مزایا:
-    - بدون نیاز به دسترسی به Google Cloud Console
-    - بدون نیاز به ساخت Service Account یا فایل `credentials.json`
-    - بدون نیاز به نصب هیچ پکیج خارجی (استفاده از کتابخانه استاندارد `urllib.request` پایتون)
-    - پشتیبانی کامل از خواندن (Pull) و نوشتن/آپدیت دسته‌ای (Push) حتی روی سرورهای Localhost
     """
 
     def __init__(self, webapp_url: str, sheet_name: str = "Sheet1", secret_token: str = ""):
@@ -357,7 +359,7 @@ class GoogleSheetsApiClient:
 def format_boardgame_to_sheet_row(game: Boardgame, db: Optional[Session] = None) -> List[Any]:
     """
     تبدیل رکورد بازی دیتابیس به آرایه ۹ ستونی استاندارد گوگل شیت:
-    [Number, Name, Original, Owener, Position, Genre, total playtime, session count, is playing]
+    [Number, Name, Original, Owener, Position (صرفاً قفسه و طبقه), Genre, total playtime, session count, is playing]
     """
     is_playing_now = game.is_playing
     if db is not None and not is_playing_now:
@@ -375,12 +377,14 @@ def format_boardgame_to_sheet_row(game: Boardgame, db: Optional[Session] = None)
         if active_seg is not None:
             is_playing_now = True
 
+    pos_for_sheet = getattr(game, "sheet_position_display", None) or strip_slot_from_position_label(game.position_display) or "نامشخص"
+
     return [
         int(game.id),
         str(getattr(game, "persian_name", None) or getattr(game, "name", None) or ""),
         "yes" if bool(getattr(game, "is_original", True)) else "no",
         str(getattr(game, "owner_name", None) or "کافه"),
-        str(game.position_display),
+        str(pos_for_sheet),
         str(game.category or "استراتژی"),
         int(round(float(game.total_play_minutes or 0.0))),
         int(game.times_played or 0),
@@ -406,7 +410,6 @@ def parse_sheet_row_to_boardgame_dict(row: List[Any]) -> Optional[Dict[str, Any]
     def _get_col(idx: int, default: str = "") -> str:
         return str(row[idx]).strip() if idx < len(row) and row[idx] is not None else default
 
-    # تشخیص خودکار فرمت ۸ ستونی قدیمی در برابر ۹ ستونی جدید (که ستون دوم Name است)
     col1_lower = _get_col(1, "").lower()
     is_legacy_8col = (len(row) == 8 and col1_lower in ("yes", "no", "true", "false", "بله", "خیر"))
 
@@ -456,6 +459,99 @@ def parse_sheet_row_to_boardgame_dict(row: List[Any]) -> Optional[Dict[str, Any]
     }
 
 
+def apply_sheet_position_to_game(db: Session, game: Boardgame, pos_text: str) -> bool:
+    """
+    اعمال هوشمند موقعیت خوانده‌شده از گوگل شیت (که به فرمت «قفسه X ← طبقه Y» است) روی بازی:
+    - اگر قفسه و طبقه بازی همان قفسه و طبقه فعلی باشد، جایگاه دقیق فعلی بازی در طبقه حفظ می‌شود.
+    - اگر قفسه یا طبقه تغییر کرده باشد، بازی در اولین جایگاه خالی آن قفسه و طبقه قرار می‌گیرد.
+    """
+    clean_pos = (pos_text or "").strip()
+    if not clean_pos:
+        return False
+
+    current_sheet_pos = getattr(game, "sheet_position_display", "") or ""
+    current_full_pos = getattr(game, "position_display", "") or ""
+    if clean_pos in (current_sheet_pos, current_full_pos):
+        return False
+
+    # ۱. بررسی تطابق با برچسب کامل جایگاه
+    matched_exact = db.query(ShelfPosition).filter(ShelfPosition.label == clean_pos).first()
+    if matched_exact:
+        if game.shelf_position_id != matched_exact.id:
+            if game.shelf_position:
+                game.shelf_position.is_occupied = False
+            game.shelf_position_id = matched_exact.id
+            matched_exact.is_occupied = True
+            game.custom_position_text = None
+            return True
+        return False
+
+    # ۲. بررسی فرمت «قفسه X ← طبقه Y» (بدون شماره جایگاه)
+    stripped_pos = strip_slot_from_position_label(clean_pos)
+    m_lvl = re.match(r"^(.*?)\s*(?:←|->|-|–|—|/|\|)\s*طبقه\s*([۰-۹٠-٩0-9]+)\s*$", stripped_pos)
+    if m_lvl:
+        shelf_name = m_lvl.group(1).strip()
+        try:
+            lvl_num = int(_normalize_digits(m_lvl.group(2).strip()))
+        except ValueError:
+            lvl_num = None
+
+        if shelf_name and lvl_num is not None:
+            shelf_obj = db.query(Shelf).filter(Shelf.name == shelf_name).first()
+            if shelf_obj:
+                # اگر بازی هم‌اکنون در همین قفسه و طبقه قرار دارد، جایگاهش را تغییر نده
+                if (
+                    game.shelf_position
+                    and game.shelf_position.shelf_id == shelf_obj.id
+                    and game.shelf_position.level == lvl_num
+                ):
+                    return False
+
+                avail_slot = (
+                    db.query(ShelfPosition)
+                    .filter(
+                        ShelfPosition.shelf_id == shelf_obj.id,
+                        ShelfPosition.level == lvl_num,
+                        ShelfPosition.is_occupied == False,
+                    )
+                    .order_by(ShelfPosition.position.asc())
+                    .first()
+                )
+                if not avail_slot:
+                    max_p = (
+                        db.query(func.max(ShelfPosition.position))
+                        .filter(ShelfPosition.shelf_id == shelf_obj.id, ShelfPosition.level == lvl_num)
+                        .scalar()
+                    )
+                    next_p = (max_p + 1) if max_p is not None else 1
+                    avail_slot = ShelfPosition(
+                        shelf_id=shelf_obj.id,
+                        level=lvl_num,
+                        position=next_p,
+                        label=f"{shelf_obj.name} ← طبقه {lvl_num} ← جایگاه {next_p}",
+                        is_occupied=True,
+                    )
+                    db.add(avail_slot)
+                    db.flush()
+
+                if game.shelf_position:
+                    game.shelf_position.is_occupied = False
+                game.shelf_position_id = avail_slot.id
+                avail_slot.is_occupied = True
+                game.custom_position_text = None
+                return True
+
+    # ۳. متن موقعیت سفارشی
+    if game.custom_position_text != stripped_pos:
+        if game.shelf_position:
+            game.shelf_position.is_occupied = False
+        game.shelf_position_id = None
+        game.custom_position_text = stripped_pos
+        return True
+
+    return False
+
+
 class RateLimitedSheetSyncManager:
     """
     مدیر همگام‌سازی لحظه‌ای و دوطرفه با پشتیبانی خودکار از هر دو روش:
@@ -483,7 +579,6 @@ class RateLimitedSheetSyncManager:
         if not cfg["sync_enabled"] or not cfg["spreadsheet_url"]:
             return None
 
-        # اگر کاربر لینک Web App از Google Apps Script وارد کرده باشد، مستقیماً بدون نیاز به Cloud متصل شو!
         if is_apps_script_webapp_url(cfg["spreadsheet_url"]):
             token_row = db.query(AppSetting).filter(AppSetting.key == "google_sheets_credentials_json").first()
             secret_tok = token_row.value.strip() if (token_row and token_row.value and not token_row.value.strip().startswith("{")) else ""
@@ -608,7 +703,6 @@ class RateLimitedSheetSyncManager:
 
             self._respect_rate_limit()
 
-            # اگر کلاینت از نوع GoogleAppsScriptWebAppClient است، مستقیماً متد upsert_rows را صدا می‌زنیم (۱ درخواست به جای ۲ درخواست!)
             if hasattr(client, "upsert_rows"):
                 rows_to_upsert: List[List[Any]] = []
                 processed_records: List[GoogleSheetsSyncQueue] = []
@@ -634,7 +728,6 @@ class RateLimitedSheetSyncManager:
                 db.commit()
                 return {"flushed": len(processed_records), "status": "success"}
 
-            # مسیر استاندارد Google Sheets API v4
             existing_rows = client.read_all_rows()
             id_to_row_num: Dict[int, int] = {}
             for r_idx, row in enumerate(existing_rows):
@@ -829,23 +922,8 @@ class RateLimitedSheetSyncManager:
                     changed = True
 
                 pos_text = parsed["position"].strip()
-                if pos_text and pos_text != game.position_display:
-                    matched_pos = db.query(ShelfPosition).filter(ShelfPosition.label == pos_text).first()
-                    if matched_pos:
-                        if game.shelf_position_id != matched_pos.id:
-                            if game.shelf_position:
-                                game.shelf_position.is_occupied = False
-                            game.shelf_position_id = matched_pos.id
-                            matched_pos.is_occupied = True
-                            game.custom_position_text = None
-                            changed = True
-                    else:
-                        if game.custom_position_text != pos_text:
-                            game.custom_position_text = pos_text
-                            if game.shelf_position:
-                                game.shelf_position.is_occupied = False
-                            game.shelf_position_id = None
-                            changed = True
+                if pos_text and apply_sheet_position_to_game(db, game, pos_text):
+                    changed = True
 
                 if abs(float(game.total_play_minutes or 0.0) - float(parsed["total_play_minutes"])) >= 1.0:
                     game.total_play_minutes = float(parsed["total_play_minutes"])

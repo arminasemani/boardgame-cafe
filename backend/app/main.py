@@ -22,11 +22,12 @@ try:
             _conn.execute(text("ALTER TABLE checkouts ADD COLUMN IF NOT EXISTS checkout_time TIMESTAMP WITHOUT TIME ZONE"))
             _conn.execute(text("ALTER TABLE checkouts ADD COLUMN IF NOT EXISTS is_manual BOOLEAN NOT NULL DEFAULT FALSE"))
             _conn.execute(text("ALTER TABLE checkouts ADD COLUMN IF NOT EXISTS is_historical BOOLEAN NOT NULL DEFAULT FALSE"))
-            # Boardgame Ownership & Google Sheets Sync Columns
+            # Boardgame Ownership, Personnel Snapshot & Google Sheets Sync Columns
             _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS owner_name VARCHAR(100) NOT NULL DEFAULT 'کافه'"))
             _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS ownership_type VARCHAR(30) NOT NULL DEFAULT 'cafe'"))
             _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS is_original BOOLEAN NOT NULL DEFAULT TRUE"))
             _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS custom_position_text VARCHAR(100)"))
+            _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS personnel_json TEXT"))
         elif engine.dialect.name == "sqlite":
             for stmt in [
                 "ALTER TABLE invoices ADD COLUMN is_manual BOOLEAN NOT NULL DEFAULT 0",
@@ -42,6 +43,7 @@ try:
                 "ALTER TABLE boardgames ADD COLUMN ownership_type VARCHAR(30) NOT NULL DEFAULT 'cafe'",
                 "ALTER TABLE boardgames ADD COLUMN is_original BOOLEAN NOT NULL DEFAULT 1",
                 "ALTER TABLE boardgames ADD COLUMN custom_position_text VARCHAR(100)",
+                "ALTER TABLE boardgames ADD COLUMN personnel_json TEXT",
             ]:
                 try:
                     _conn.execute(text(stmt))
