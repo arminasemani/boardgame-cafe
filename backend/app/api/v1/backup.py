@@ -1,12 +1,12 @@
 import os
 import json
 from datetime import datetime, date, timezone
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple, Set
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Response, Body, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from sqlalchemy import text
+from sqlalchemy import text, inspect as sa_inspect
 
 from app.api.deps import get_db, require_admin
 from app.core.security import decode_access_token
@@ -16,7 +16,7 @@ from app.models.employee import Employee, EmployeeShift
 from app.models.customer import MembershipLevel, Customer, CustomerPointsTransaction, CustomerVisit
 from app.models.table import CafeTable, TableGroup
 from app.models.shelf import Shelf, ShelfPosition
-from app.models.boardgame import Boardgame
+from app.models.boardgame import Boardgame, BoardgamePersonnel, GoogleSheetsSyncQueue
 from app.models.session import GameSession, GameSessionSegment, SessionParticipant, Checkout
 from app.models.reservation import Reservation
 from app.models.order import Product, Order, OrderItem
@@ -47,7 +47,6 @@ def _resolve_safe_backup_path(raw_path: str) -> str:
     if ".." in cleaned.replace("\\", "/").split("/"):
         raise HTTPException(status_code=400, detail="مسیر فایل غیرمجاز است (Path Traversal مجاز نیست)")
     os.makedirs(SAFE_BACKUP_DIR, exist_ok=True)
-    # If relative filename provided, place inside SAFE_BACKUP_DIR; if absolute, must reside inside SAFE_BACKUP_DIR
     if os.path.isabs(cleaned):
         candidate = os.path.realpath(cleaned)
     else:
@@ -70,11 +69,12 @@ MODELS_IN_ORDER = [
     ("table_groups", TableGroup),
     ("cafe_tables", CafeTable),
     ("customers", Customer),
-    ("customer_points_transactions", CustomerPointsTransaction),
     ("customer_visits", CustomerVisit),
     ("shelves", Shelf),
     ("shelf_positions", ShelfPosition),
     ("boardgames", Boardgame),
+    ("boardgame_personnel", BoardgamePersonnel),
+    ("google_sheets_sync_queue", GoogleSheetsSyncQueue),
     ("game_sessions", GameSession),
     ("game_session_segments", GameSessionSegment),
     ("session_participants", SessionParticipant),
@@ -94,6 +94,7 @@ MODELS_IN_ORDER = [
     ("order_items", OrderItem),
     ("invoices", Invoice),
     ("invoice_items", InvoiceItem),
+    ("customer_points_transactions", CustomerPointsTransaction),
     ("invoice_inventory_processings", InvoiceInventoryProcessing),
     ("inventory_transactions", InventoryTransaction),
     ("inventory_batch_allocations", InventoryBatchAllocation),
@@ -114,7 +115,7 @@ def serialize_val(val: Any) -> Any:
         if getattr(val, "tzinfo", None) is not None:
             val = val.astimezone(timezone.utc).replace(tzinfo=None)
         iso = val.isoformat()
-        return iso if (iso.endswith("Z") or "+" in iso) else iso + "Z" 
+        return iso if (iso.endswith("Z") or "+" in iso) else iso + "Z"
     elif isinstance(val, date):
         return val.isoformat()
     return val
@@ -217,6 +218,54 @@ def extract_data_section(bundle: Any) -> Dict[str, Any]:
 
     raise ValueError(f"ساختار فایل پشتیبان نامعتبر است (کلیدهای موجود: {list(bundle.keys())})")
 
+
+def _collect_fk_rules_for_table(model_cls: Any, tbl_name: str, db_inspector: Any = None) -> List[Tuple[str, str, bool]]:
+    """
+    بازگرداندن لیست قوانین کلید خارجی به فرمت `(col_name, target_table_name, is_nullable)`
+    با ترکیب تعریف مدل‌های SQLAlchemy و محدودیت‌های واقعی دیتابیس PostgreSQL.
+    """
+    rules_map: Dict[str, Tuple[str, str, bool]] = {}
+    cols_by_name = {col.name: col for col in model_cls.__table__.columns}
+
+    for col in model_cls.__table__.columns:
+        if col.foreign_keys:
+            fk = next(iter(col.foreign_keys))
+            target_tbl = fk.column.table.name
+            rules_map[col.name] = (col.name, target_tbl, bool(col.nullable))
+
+    if db_inspector is not None:
+        try:
+            for fk_info in db_inspector.get_foreign_keys(tbl_name):
+                referred_tbl = fk_info.get("referred_table")
+                constrained_cols = fk_info.get("constrained_columns") or []
+                if referred_tbl and len(constrained_cols) == 1:
+                    c_name = constrained_cols[0]
+                    if c_name not in rules_map and c_name in cols_by_name:
+                        is_null = bool(cols_by_name[c_name].nullable)
+                        rules_map[c_name] = (c_name, referred_tbl, is_null)
+        except Exception:
+            pass
+
+    if tbl_name == "customer_points_transactions":
+        if "session_id" not in rules_map and "session_id" in cols_by_name:
+            rules_map["session_id"] = ("session_id", "game_sessions", True)
+        if "order_id" not in rules_map and "order_id" in cols_by_name:
+            rules_map["order_id"] = ("order_id", "orders", True)
+
+    return list(rules_map.values())
+
+
+def _normalize_id(val: Any) -> Any:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    try:
+        return int(float(str(val).strip()))
+    except Exception:
+        return val
+
+
 def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -> Dict[str, int]:
     data_section = extract_data_section(raw_bundle)
     if wipe_existing and not data_section.get("users"):
@@ -226,55 +275,216 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
 
     try:
         db.execute(text("SET session_replication_role = 'replica';"))
-        db.commit()
     except Exception:
         db.rollback()
 
     try:
-        # IMPORTANT: Do NOT commit TRUNCATE/DELETE separately before inserting backup rows!
-        # Keeping wipe + insert in a single atomic transaction ensures that if any insert fails,
-        # db.rollback() restores the previous database state intact instead of leaving tables empty.
-        if wipe_existing:
-            for tbl, model in reversed(MODELS_IN_ORDER):
-                db.query(model).delete()
-            db.flush()
+        db_inspector = None
+        try:
+            if db.bind is not None:
+                db_inspector = sa_inspect(db.bind)
+        except Exception:
+            db_inspector = None
 
-        restored_counts = {}
-        table_session_links = {}
-        tx_orig_links = {}
+        # IMPORTANT: Keep wipe + insert in a single atomic transaction so if any unexpected error occurs,
+        # db.rollback() restores the previous database state intact.
+        if wipe_existing:
+            try:
+                db.query(CafeTable).update({CafeTable.current_session_id: None}, synchronize_session=False)
+                db.query(InventoryTransaction).update({InventoryTransaction.original_transaction_id: None}, synchronize_session=False)
+                db.query(InventoryBatchAllocation).update({InventoryBatchAllocation.reversal_transaction_id: None}, synchronize_session=False)
+                db.flush()
+            except Exception:
+                pass
+
+            for tbl, model in reversed(MODELS_IN_ORDER):
+                db.query(model).delete(synchronize_session=False)
+            db.flush()
+            db.expunge_all()
+
+        # Build employee_id -> user_id fallback map from backup data in case historical records stored employee_id in user FK columns
+        backup_user_ids: Set[Any] = {
+            _normalize_id(u.get("id"))
+            for u in (data_section.get("users") or [])
+            if isinstance(u, dict) and _normalize_id(u.get("id")) is not None
+        }
+        emp_id_to_user_id: Dict[Any, Any] = {}
+        for emp_rec in (data_section.get("employees") or []):
+            if isinstance(emp_rec, dict):
+                eid = _normalize_id(emp_rec.get("id"))
+                uid = _normalize_id(emp_rec.get("user_id"))
+                if eid is not None and uid is not None and uid in backup_user_ids:
+                    emp_id_to_user_id[eid] = uid
+
+        valid_ids_by_table: Dict[str, Set[Any]] = {}
+        if not wipe_existing:
+            for tbl_name, model_cls in MODELS_IN_ORDER:
+                if hasattr(model_cls, "id"):
+                    valid_ids_by_table[tbl_name] = {r[0] for r in db.query(model_cls.id).all()}
+                else:
+                    valid_ids_by_table[tbl_name] = set()
+        else:
+            for tbl_name, _ in MODELS_IN_ORDER:
+                valid_ids_by_table[tbl_name] = set()
+
+        restored_counts: Dict[str, int] = {}
+        table_session_links: Dict[Any, Any] = {}
+        tx_orig_links: Dict[Any, Any] = {}
+        alloc_reversal_links: Dict[Any, Any] = {}
 
         for tbl_name, model_cls in MODELS_IN_ORDER:
             records = data_section.get(tbl_name, [])
+            if not isinstance(records, list):
+                restored_counts[tbl_name] = 0
+                continue
+
+            fk_rules = _collect_fk_rules_for_table(model_cls, tbl_name, db_inspector=db_inspector)
+            seen_pks: Set[Any] = set(valid_ids_by_table.get(tbl_name, set()))
+            seen_unique_vals: Dict[str, Set[Any]] = {
+                "key": set(),
+                "username": set(),
+                "email": set(),
+                "phone": set(),
+                "qr_code_identifier": set(),
+                "code": set(),
+                "ticket_number": set(),
+                "invoice_number": set(),
+                "receipt_number": set(),
+                "batch_number": set(),
+                "transaction_number": set(),
+            }
+            inserted_for_table = 0
+
             for rec in records:
-                if tbl_name == "cafe_tables" and "current_session_id" in rec and rec["current_session_id"]:
-                    table_session_links[rec["id"]] = rec["current_session_id"]
-                    rec_copy = dict(rec)
+                if not isinstance(rec, dict):
+                    continue
+                rec_copy = dict(rec)
+
+                # Normalize primary key and skip duplicate primary keys
+                pk_val = _normalize_id(rec_copy.get("id")) if "id" in rec_copy else None
+                if pk_val is not None:
+                    if pk_val in seen_pks:
+                        continue
+                    rec_copy["id"] = pk_val
+
+                # Sanitize empty strings in nullable unique columns (e.g. customers.phone, users.email)
+                if tbl_name == "customers" and "phone" in rec_copy:
+                    p_str = str(rec_copy["phone"]).strip() if rec_copy["phone"] is not None else ""
+                    if not p_str or p_str in seen_unique_vals["phone"]:
+                        rec_copy["phone"] = None
+                    else:
+                        seen_unique_vals["phone"].add(p_str)
+                elif tbl_name == "users" and "email" in rec_copy:
+                    e_str = str(rec_copy["email"]).strip() if rec_copy["email"] is not None else ""
+                    if not e_str or e_str in seen_unique_vals["email"]:
+                        rec_copy["email"] = None
+                    else:
+                        seen_unique_vals["email"].add(e_str)
+                elif tbl_name == "settings" and "key" in rec_copy:
+                    k_str = str(rec_copy.get("key") or "").strip()
+                    if not k_str or k_str in seen_unique_vals["key"]:
+                        continue
+                    seen_unique_vals["key"].add(k_str)
+
+                # Defer circular / self-referential foreign keys until after target rows are inserted
+                if tbl_name == "cafe_tables" and rec_copy.get("current_session_id"):
+                    if pk_val is not None:
+                        table_session_links[pk_val] = _normalize_id(rec_copy["current_session_id"])
                     rec_copy["current_session_id"] = None
-                    row = dict_to_row(model_cls, rec_copy)
-                elif tbl_name == "inventory_transactions" and "original_transaction_id" in rec and rec["original_transaction_id"]:
-                    tx_orig_links[rec["id"]] = rec["original_transaction_id"]
-                    rec_copy = dict(rec)
+                elif tbl_name == "inventory_transactions" and rec_copy.get("original_transaction_id"):
+                    if pk_val is not None:
+                        tx_orig_links[pk_val] = _normalize_id(rec_copy["original_transaction_id"])
                     rec_copy["original_transaction_id"] = None
-                    row = dict_to_row(model_cls, rec_copy)
-                else:
-                    row = dict_to_row(model_cls, rec)
+                elif tbl_name == "inventory_batch_allocations" and rec_copy.get("reversal_transaction_id"):
+                    rev_id = _normalize_id(rec_copy["reversal_transaction_id"])
+                    if rev_id not in valid_ids_by_table.get("inventory_transactions", set()):
+                        if pk_val is not None and rev_id is not None:
+                            alloc_reversal_links[pk_val] = rev_id
+                        rec_copy["reversal_transaction_id"] = None
+
+                # Validate and self-heal all foreign key references on this row
+                skip_row = False
+                for col_name, target_tbl, is_nullable in fk_rules:
+                    if col_name not in rec_copy:
+                        continue
+                    raw_fk_val = rec_copy.get(col_name)
+                    if raw_fk_val is None or (isinstance(raw_fk_val, str) and not raw_fk_val.strip()):
+                        rec_copy[col_name] = None
+                        if not is_nullable:
+                            target_ids = valid_ids_by_table.get(target_tbl, set())
+                            if target_tbl in ("cafe_tables", "boardgames", "users") and target_ids:
+                                rec_copy[col_name] = min(target_ids)
+                            else:
+                                skip_row = True
+                                break
+                        continue
+
+                    fk_val = _normalize_id(raw_fk_val)
+                    rec_copy[col_name] = fk_val
+                    target_ids = valid_ids_by_table.get(target_tbl, set())
+
+                    if fk_val not in target_ids:
+                        # 1. If referencing users.id, check if fk_val was an employee.id that maps to a valid user.id
+                        if target_tbl == "users" and fk_val in emp_id_to_user_id and emp_id_to_user_id[fk_val] in target_ids:
+                            rec_copy[col_name] = emp_id_to_user_id[fk_val]
+                            continue
+
+                        # 2. If the foreign key column is nullable, nullify the dangling reference (e.g. deleted user/order/invoice/table)
+                        if is_nullable:
+                            rec_copy[col_name] = None
+                            continue
+
+                        # 3. If the foreign key column is NOT nullable:
+                        # Preserve core session/reservation history by falling back to an existing table/boardgame/user if available
+                        if tbl_name in ("game_sessions", "reservations", "game_session_segments") and target_tbl in ("cafe_tables", "boardgames") and target_ids:
+                            rec_copy[col_name] = min(target_ids)
+                        elif target_tbl == "users" and target_ids:
+                            rec_copy[col_name] = min(target_ids)
+                        else:
+                            # Orphaned child record whose required parent no longer exists in the backup
+                            skip_row = True
+                            break
+
+                if skip_row:
+                    continue
+
+                row = dict_to_row(model_cls, rec_copy)
                 db.add(row)
+                inserted_for_table += 1
+                if pk_val is not None:
+                    seen_pks.add(pk_val)
+                    valid_ids_by_table[tbl_name].add(pk_val)
 
             db.flush()
-            restored_counts[tbl_name] = len(records)
+            if hasattr(model_cls, "id") and inserted_for_table > 0 and len(valid_ids_by_table[tbl_name]) < inserted_for_table:
+                valid_ids_by_table[tbl_name] = {r[0] for r in db.query(model_cls.id).all()}
+            restored_counts[tbl_name] = inserted_for_table
 
         if table_session_links:
+            valid_session_ids = valid_ids_by_table.get("game_sessions", set())
             for t_id, s_id in table_session_links.items():
-                t_row = db.query(CafeTable).filter(CafeTable.id == t_id).first()
-                if t_row:
-                    t_row.current_session_id = s_id
+                if s_id in valid_session_ids:
+                    t_row = db.query(CafeTable).filter(CafeTable.id == t_id).first()
+                    if t_row:
+                        t_row.current_session_id = s_id
             db.flush()
 
         if tx_orig_links:
+            valid_tx_ids = valid_ids_by_table.get("inventory_transactions", set())
             for tx_id, orig_id in tx_orig_links.items():
-                tx_row = db.query(InventoryTransaction).filter(InventoryTransaction.id == tx_id).first()
-                if tx_row:
-                    tx_row.original_transaction_id = orig_id
+                if orig_id in valid_tx_ids:
+                    tx_row = db.query(InventoryTransaction).filter(InventoryTransaction.id == tx_id).first()
+                    if tx_row:
+                        tx_row.original_transaction_id = orig_id
+            db.flush()
+
+        if alloc_reversal_links:
+            valid_tx_ids = valid_ids_by_table.get("inventory_transactions", set())
+            for alloc_id, rev_id in alloc_reversal_links.items():
+                if rev_id in valid_tx_ids:
+                    a_row = db.query(InventoryBatchAllocation).filter(InventoryBatchAllocation.id == alloc_id).first()
+                    if a_row:
+                        a_row.reversal_transaction_id = rev_id
             db.flush()
 
         db.commit()

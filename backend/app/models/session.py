@@ -97,9 +97,16 @@ class SessionParticipant(Base):
     actual_minutes = Column(Float, default=0.0, nullable=False)
     billable_minutes = Column(Float, default=0.0, nullable=False)
     applied_hourly_rate = Column(Float, default=80000.0, nullable=False)
+    price_at_time_of_invoice = Column(Float, nullable=True)
     total_charge = Column(Float, default=0.0, nullable=False)
     points_earned = Column(Integer, default=0, nullable=False)
     notes = Column(String(255), nullable=True)
+
+    def __init__(self, **kwargs):
+        if "price_at_time_of_invoice" not in kwargs or kwargs["price_at_time_of_invoice"] is None:
+            if "applied_hourly_rate" in kwargs and kwargs["applied_hourly_rate"] is not None:
+                kwargs["price_at_time_of_invoice"] = kwargs["applied_hourly_rate"]
+        super().__init__(**kwargs)
 
     # Relationships
     session = relationship("GameSession", back_populates="participants")
@@ -188,6 +195,7 @@ class Checkout(Base):
     
     start_time = Column(DateTime, nullable=False)
     end_time = Column(DateTime, nullable=False)
+    checkout_time = Column(DateTime, nullable=True)
     duration_minutes = Column(Float, nullable=False)
     
     game_fee = Column(Float, default=0.0, nullable=False)
@@ -197,6 +205,8 @@ class Checkout(Base):
     final_amount = Column(Float, default=0.0, nullable=False)
     points_earned = Column(Integer, default=0, nullable=False)
     
+    is_manual = Column(Boolean, default=False, nullable=False)
+    is_historical = Column(Boolean, default=False, nullable=False)
     payment_method = Column(String(50), default="card", nullable=False)  # card, cash, points
     staff_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     notes = Column(String(255), nullable=True)

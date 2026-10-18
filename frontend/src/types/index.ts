@@ -89,6 +89,18 @@ export interface Shelf {
   created_at: string;
 }
 
+export interface BoardgamePersonnel {
+  id: number;
+  user_id?: number;
+  employee_id?: number;
+  full_name: string;
+  username?: string;
+  role?: string;
+  is_active: boolean;
+}
+
+export type OwnershipType = 'cafe' | 'personnel' | 'club_member' | 'external';
+
 export interface Boardgame {
   id: number;
   name: string;
@@ -101,6 +113,8 @@ export interface Boardgame {
   category: string;
   difficulty: string;
   shelf_position_id?: number;
+  custom_position_text?: string;
+  position_display?: string;
   shelf_position?: ShelfPosition;
   status: 'Available' | 'In Use' | 'Reserved' | 'Maintenance' | 'Missing';
   total_copies: number;
@@ -108,9 +122,31 @@ export interface Boardgame {
   image_url?: string;
   qr_code_identifier: string;
   qr_svg?: string;
+  owner_name?: string;
+  ownership_type?: OwnershipType;
+  is_original?: boolean;
+  is_playing?: boolean;
+  personnel?: BoardgamePersonnel[];
+  personnel_ids?: number[];
   times_played: number;
   total_play_minutes: number;
   created_at: string;
+}
+
+export interface GoogleSheetsSyncStatus {
+  sync_enabled: boolean;
+  spreadsheet_url: string;
+  spreadsheet_id: string;
+  sheet_name: string;
+  sync_interval_seconds: number;
+  has_credentials: boolean;
+  service_account_email?: string;
+  pending_queue_count: number;
+  failed_queue_count: number;
+  last_push_at?: string;
+  last_pull_at?: string;
+  last_error?: string;
+  headers: string[];
 }
 
 export interface GameSessionSegment {
@@ -320,9 +356,11 @@ export interface InvoiceItem {
   item_type: string;
   participant_id?: number;
   product_id?: number;
+  game_service_id?: number;
   title: string;
   quantity: number;
   unit_price: number;
+  price_at_time_of_invoice?: number;
   total_price: number;
   actual_minutes?: number;
   billable_minutes?: number;
@@ -341,11 +379,15 @@ export interface InvoicePayment {
 
 export interface InvoicePlayerEntry {
   name?: string;
+  customer_id?: number;
+  phone?: string;
   membershipStatus: 'member' | 'non_member';
   membershipId?: string;
+  membershipLevelName?: string;
   duration: number;
   durationUnit: 'minutes' | 'hours';
   hourlyRate: number | '';
+  price_at_time_of_invoice?: number;
   discountType: 'percent' | 'fixed';
   discount: number;
   finalAmount: number;
@@ -390,6 +432,9 @@ export interface Invoice {
   taxable_base?: number;
   tax_amount?: number;
   tax_label?: string;
+  is_manual?: boolean;
+  is_historical?: boolean;
+  checkout_time?: string;
 }
 
 export type Checkout = Invoice;

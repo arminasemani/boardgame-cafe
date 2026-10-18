@@ -13,6 +13,40 @@ try:
     with engine.begin() as _conn:
         if engine.dialect.name == "postgresql":
             _conn.execute(text("ALTER TABLE invoice_items ALTER COLUMN notes TYPE TEXT"))
+            _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS is_manual BOOLEAN NOT NULL DEFAULT FALSE"))
+            _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS is_historical BOOLEAN NOT NULL DEFAULT FALSE"))
+            _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS checkout_time TIMESTAMP WITHOUT TIME ZONE"))
+            _conn.execute(text("ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS price_at_time_of_invoice DOUBLE PRECISION"))
+            _conn.execute(text("ALTER TABLE order_items ADD COLUMN IF NOT EXISTS price_at_time_of_invoice DOUBLE PRECISION"))
+            _conn.execute(text("ALTER TABLE session_participants ADD COLUMN IF NOT EXISTS price_at_time_of_invoice DOUBLE PRECISION"))
+            _conn.execute(text("ALTER TABLE checkouts ADD COLUMN IF NOT EXISTS checkout_time TIMESTAMP WITHOUT TIME ZONE"))
+            _conn.execute(text("ALTER TABLE checkouts ADD COLUMN IF NOT EXISTS is_manual BOOLEAN NOT NULL DEFAULT FALSE"))
+            _conn.execute(text("ALTER TABLE checkouts ADD COLUMN IF NOT EXISTS is_historical BOOLEAN NOT NULL DEFAULT FALSE"))
+            # Boardgame Ownership & Google Sheets Sync Columns
+            _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS owner_name VARCHAR(100) NOT NULL DEFAULT 'کافه'"))
+            _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS ownership_type VARCHAR(30) NOT NULL DEFAULT 'cafe'"))
+            _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS is_original BOOLEAN NOT NULL DEFAULT TRUE"))
+            _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS custom_position_text VARCHAR(100)"))
+        elif engine.dialect.name == "sqlite":
+            for stmt in [
+                "ALTER TABLE invoices ADD COLUMN is_manual BOOLEAN NOT NULL DEFAULT 0",
+                "ALTER TABLE invoices ADD COLUMN is_historical BOOLEAN NOT NULL DEFAULT 0",
+                "ALTER TABLE invoices ADD COLUMN checkout_time DATETIME",
+                "ALTER TABLE invoice_items ADD COLUMN price_at_time_of_invoice FLOAT",
+                "ALTER TABLE order_items ADD COLUMN price_at_time_of_invoice FLOAT",
+                "ALTER TABLE session_participants ADD COLUMN price_at_time_of_invoice FLOAT",
+                "ALTER TABLE checkouts ADD COLUMN checkout_time DATETIME",
+                "ALTER TABLE checkouts ADD COLUMN is_manual BOOLEAN NOT NULL DEFAULT 0",
+                "ALTER TABLE checkouts ADD COLUMN is_historical BOOLEAN NOT NULL DEFAULT 0",
+                "ALTER TABLE boardgames ADD COLUMN owner_name VARCHAR(100) NOT NULL DEFAULT 'کافه'",
+                "ALTER TABLE boardgames ADD COLUMN ownership_type VARCHAR(30) NOT NULL DEFAULT 'cafe'",
+                "ALTER TABLE boardgames ADD COLUMN is_original BOOLEAN NOT NULL DEFAULT 1",
+                "ALTER TABLE boardgames ADD COLUMN custom_position_text VARCHAR(100)",
+            ]:
+                try:
+                    _conn.execute(text(stmt))
+                except Exception:
+                    pass
 except Exception:
     pass
 
@@ -23,6 +57,13 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc",
 )
+
+# Start background periodic worker (Cron job) for Two-Way Google Sheets Sync
+try:
+    from app.services.google_sheets_service import start_google_sheets_background_worker
+    start_google_sheets_background_worker()
+except Exception:
+    pass
 
 # CORS Middleware supporting both container and local origins
 app.add_middleware(

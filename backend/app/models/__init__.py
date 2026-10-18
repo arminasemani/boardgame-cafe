@@ -3,7 +3,7 @@ from app.models.user import User
 from app.models.employee import Employee, EmployeeShift
 from app.models.customer import MembershipLevel, Customer, CustomerPointsTransaction, CustomerVisit
 from app.models.shelf import Shelf, ShelfPosition
-from app.models.boardgame import Boardgame
+from app.models.boardgame import Boardgame, BoardgamePersonnel, GoogleSheetsSyncQueue
 from app.models.table import CafeTable, TableGroup
 from app.models.session import GameSession, GameSessionSegment, SessionParticipant, SessionPlayer, Checkout
 from app.models.setting import AppSetting
@@ -33,6 +33,8 @@ __all__ = [
     "Shelf",
     "ShelfPosition",
     "Boardgame",
+    "BoardgamePersonnel",
+    "GoogleSheetsSyncQueue",
     "CafeTable",
     "TableGroup",
     "GameSession",

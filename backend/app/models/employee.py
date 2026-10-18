@@ -20,6 +20,11 @@ class Employee(Base):
     # Relationships
     user = relationship("User", back_populates="employee")
     shifts = relationship("EmployeeShift", back_populates="employee", cascade="all, delete-orphan")
+    boardgame_links = relationship(
+        "BoardgamePersonnel",
+        back_populates="employee",
+        cascade="all, delete-orphan"
+    )
 
 
 class EmployeeShift(Base):

@@ -47,6 +47,12 @@ from app.services.billing_service import (
     get_billing_grace_period_minutes, get_max_billable_hours
 )
 from app.services.audit_service import log_action
+try:
+    from app.services.google_sheets_service import sheet_sync_manager
+except ImportError:
+    class _NoopSyncManager:
+        def enqueue_boardgame_sync(self, *args, **kwargs): pass
+    sheet_sync_manager = _NoopSyncManager()
 
 router = APIRouter()
 
@@ -392,9 +398,12 @@ def cancel_session(
 
     db.flush()
 
+    cancelled_bg_id = session.boardgame_id
     # 9. Delete the session itself so it is completely removed and never counted in reports
     db.delete(session)
     db.commit()
+    if cancelled_bg_id:
+        sheet_sync_manager.enqueue_boardgame_sync(db, cancelled_bg_id)
 
     log_action(
         db,
