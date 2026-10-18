@@ -18,7 +18,8 @@ from app.models.order import Order, OrderItem, Product
 from app.models.table import CafeTable
 from app.models.boardgame import Boardgame
 from app.models.inventory import InvoiceInventoryProcessing, InventoryTransaction
-from app.schemas.invoice import InvoiceOut, InvoiceDetailOut, InvoiceUpdate, InvoiceVoidRequest
+from app.schemas.invoice import InvoiceOut, InvoiceDetailOut, InvoiceUpdate, InvoiceVoidRequest, ManualInvoiceCreate
+from app.models.game_service import GameServiceItem, SessionGameService
 from app.services.billing_service import (
     recalculate_customer_stats,
     calculate_participant_cost,
@@ -258,6 +259,527 @@ def export_invoices_excel(
     )
 
 
+
+def _resolve_player_club_customer(
+    db: Session,
+    customer_id: Optional[int],
+    membership_id: Optional[str],
+    phone: Optional[str],
+    name: Optional[str],
+    membership_status: str
+) -> Optional[Customer]:
+    if customer_id:
+        cust = db.query(Customer).filter(Customer.id == customer_id).first()
+        if cust:
+            return cust
+    search_token = (membership_id or phone or "").strip()
+    if search_token:
+        cust = db.query(Customer).filter(
+            or_(
+                Customer.phone == search_token,
+                Customer.name == search_token
+            )
+        ).first()
+        if cust:
+            return cust
+    if membership_status == "member" and name and name.strip():
+        cust = db.query(Customer).filter(Customer.name == name.strip()).first()
+        if cust:
+            return cust
+    return None
+
+
+@router.post("/manual", response_model=InvoiceOut)
+@router.post("", response_model=InvoiceOut)
+def create_manual_invoice(
+    payload: ManualInvoiceCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    """
+    ثبت فاکتور دستی / قدیمی (Historical & Manual Invoice):
+    - امکان تعیین تاریخ و ساعت دقیق صدور (created_at) و تسویه (checkout_time) در گذشته
+    - مدیریت پویا و مجزای بازیکنان با نرخ ساعتی دستی (Snapshot) و اتصال هر بازیکن به باشگاه مشتریان
+    - افزودن سفارشات کافه و خدمات بردگیم با قیمت واحد کاملاً قابل ویرایش دستی (price_at_time_of_invoice)
+    - امکان تعیین درصد یا مبلغ مالیات به صورت دستی
+    - ثبت علامت is_manual=True و is_historical=True بدون تغییر وضعیت میزها یا بردگیم‌های فعال فعلی
+    """
+    import json
+    from app.services.session_service import validate_payment_method
+    from app.services.billing_service import (
+        calculate_single_player_entry,
+        distribute_loyalty_points,
+    )
+    from app.services.customer_service import award_customer_points
+
+    if not payload.players and not payload.cafe_items and not payload.game_service_items:
+        raise HTTPException(
+            status_code=400,
+            detail="فاکتور دستی باید حداقل شامل یک بازیکن، یک سفارش کافه یا یک خدمت بردگیم باشد"
+        )
+
+    inv_created_at = to_utc_naive(payload.created_at) if payload.created_at else datetime.utcnow()
+    inv_checkout_time = to_utc_naive(payload.checkout_time) if payload.checkout_time else inv_created_at
+    if inv_checkout_time < inv_created_at:
+        inv_checkout_time = inv_created_at
+
+    clean_pm = validate_payment_method(db, payload.payment_method or "card")
+
+    # 1. Process Per-Player Boardgame Entries (Snapshot hourlyRate & Club Discount)
+    normalized_players = []
+    players_game_fee = 0.0
+    max_dur_mins = 0.0
+    attached_club_customer_ids: List[int] = []
+
+    for idx, p_in in enumerate(payload.players or []):
+        if p_in.duration is None or float(p_in.duration) <= 0:
+            raise HTTPException(status_code=400, detail=f"مدت بازی برای بازیکن ردیف {idx + 1} باید بزرگتر از صفر باشد")
+        if p_in.hourlyRate is None or float(p_in.hourlyRate) < 0:
+            raise HTTPException(status_code=400, detail=f"نرخ ساعتی برای بازیکن ردیف {idx + 1} نمی‌تواند منفی یا خالی باشد")
+
+        cust_obj = _resolve_player_club_customer(
+            db=db,
+            customer_id=p_in.customer_id,
+            membership_id=p_in.membershipId,
+            phone=p_in.phone,
+            name=p_in.name,
+            membership_status=p_in.membershipStatus or "non_member"
+        )
+
+        eff_membership_status = p_in.membershipStatus or ("member" if (cust_obj and cust_obj.is_club_member) else "non_member")
+        eff_discount_type = p_in.discountType or "percent"
+        eff_discount = float(p_in.discount or 0.0)
+
+        # If linked to a club member and discount wasn't manually overridden, auto-apply member tier discount if available
+        if cust_obj and cust_obj.is_club_member:
+            if cust_obj.id not in attached_club_customer_ids:
+                attached_club_customer_ids.append(cust_obj.id)
+
+        hourly_rate_snapshot = float(
+            p_in.price_at_time_of_invoice
+            if p_in.price_at_time_of_invoice is not None
+            else p_in.hourlyRate
+        )
+
+        calc_res = calculate_single_player_entry(
+            duration=float(p_in.duration),
+            duration_unit=p_in.durationUnit or "minutes",
+            hourly_rate=hourly_rate_snapshot,
+            discount_type=eff_discount_type,
+            discount=eff_discount,
+        )
+        dur_mins = calc_res["duration_minutes"]
+        max_dur_mins = max(max_dur_mins, dur_mins)
+        final_amt = calc_res["final_amount"]
+        players_game_fee += final_amt
+
+        clean_name = (p_in.name or "").strip() or (cust_obj.name if cust_obj else f"بازیکن {idx + 1}")
+        clean_phone = (p_in.phone or p_in.membershipId or "").strip() or (cust_obj.phone if cust_obj else "")
+        lvl_name = (
+            cust_obj.membership_level.persian_name
+            if (cust_obj and cust_obj.membership_level)
+            else p_in.membershipLevelName
+        )
+
+        normalized_players.append({
+            "name": clean_name,
+            "customer_id": cust_obj.id if cust_obj else p_in.customer_id,
+            "phone": clean_phone,
+            "membershipStatus": eff_membership_status,
+            "membershipId": clean_phone or (p_in.membershipId or "").strip(),
+            "membershipLevelName": lvl_name,
+            "duration": float(p_in.duration),
+            "durationUnit": p_in.durationUnit or "minutes",
+            "durationMinutes": dur_mins,
+            "hourlyRate": hourly_rate_snapshot,
+            "price_at_time_of_invoice": hourly_rate_snapshot,
+            "discountType": eff_discount_type,
+            "discount": eff_discount,
+            "discountAmount": calc_res["discount_amount"],
+            "grossAmount": calc_res["gross_amount"],
+            "finalAmount": final_amt,
+        })
+
+    # 2. Process Extra Boardgame Services (e.g. game rental, table service fee, Mafia/event) with manual unit_price snapshot
+    processed_game_services = []
+    extra_services_fee = 0.0
+    for gs_in in (payload.game_service_items or []):
+        qty = float(gs_in.quantity or 0.0)
+        if qty <= 0:
+            continue
+        gs_id = gs_in.game_service_id
+        title = (gs_in.title or "").strip()
+        raw_unit = gs_in.price_at_time_of_invoice if gs_in.price_at_time_of_invoice is not None else gs_in.unit_price
+        gs_obj = db.query(GameServiceItem).filter(GameServiceItem.id == gs_id).first() if gs_id else None
+        if gs_obj:
+            if not title:
+                title = gs_obj.name
+            if raw_unit is None:
+                raw_unit = float(gs_obj.price or 0.0)
+        unit_price_snapshot = max(0.0, float(raw_unit if raw_unit is not None else 0.0))
+        if not title:
+            title = "خدمت بردگیم / سرویس میز"
+        tot_price = float(gs_in.total_price) if gs_in.total_price is not None else round(qty * unit_price_snapshot)
+        extra_services_fee += tot_price
+        processed_game_services.append({
+            "game_service_id": gs_id,
+            "participant_id": gs_in.participant_id,
+            "title": title,
+            "quantity": qty,
+            "unit_price": unit_price_snapshot,
+            "price_at_time_of_invoice": unit_price_snapshot,
+            "total_price": tot_price,
+            "notes": f"[EXTRA_SERVICE] {gs_in.notes or ''}".strip(),
+        })
+
+    # 3. Process Cafe Order Items with manual unit_price snapshot
+    processed_cafe_items = []
+    total_orders_fee = 0.0
+    for c_in in (payload.cafe_items or []):
+        qty = float(c_in.quantity or 0.0)
+        if qty <= 0:
+            continue
+        prod_id = c_in.product_id
+        title = (c_in.title or "").strip()
+        raw_unit = c_in.price_at_time_of_invoice if c_in.price_at_time_of_invoice is not None else c_in.unit_price
+        prod_obj = db.query(Product).filter(Product.id == prod_id).first() if prod_id else None
+        if prod_obj:
+            if not title:
+                title = prod_obj.persian_name or prod_obj.name
+            if raw_unit is None:
+                raw_unit = float(prod_obj.price or 0.0)
+        unit_price_snapshot = max(0.0, float(raw_unit if raw_unit is not None else 0.0))
+        if not title:
+            title = "آیتم کافه"
+        tot_price = float(c_in.total_price) if c_in.total_price is not None else round(qty * unit_price_snapshot)
+        total_orders_fee += tot_price
+        processed_cafe_items.append({
+            "product_id": prod_obj.id if prod_obj else None,
+            "participant_id": c_in.participant_id,
+            "title": title,
+            "quantity": qty,
+            "unit_price": unit_price_snapshot,
+            "price_at_time_of_invoice": unit_price_snapshot,
+            "total_price": tot_price,
+            "notes": c_in.notes,
+        })
+
+    # 4. Resolve Primary Customer & Table & Historical Session
+    primary_customer_id = payload.customer_id or (attached_club_customer_ids[0] if attached_club_customer_ids else None)
+    if primary_customer_id:
+        p_cust = db.query(Customer).filter(Customer.id == primary_customer_id).first()
+        if p_cust and p_cust.is_club_member and p_cust.id not in attached_club_customer_ids:
+            attached_club_customer_ids.append(p_cust.id)
+
+    is_non_bg = bool(payload.is_non_boardgame or (len(normalized_players) == 0 and len(processed_game_services) == 0))
+    session_obj: Optional[GameSession] = None
+
+    if not is_non_bg:
+        target_table_id = payload.table_id
+        if not target_table_id:
+            first_tbl = db.query(CafeTable).order_by(CafeTable.table_number.asc()).first()
+            if first_tbl:
+                target_table_id = first_tbl.id
+        target_bg_id = payload.boardgame_id
+        if not target_bg_id:
+            first_bg = db.query(Boardgame).order_by(Boardgame.id.asc()).first()
+            if first_bg:
+                target_bg_id = first_bg.id
+
+        if target_table_id and target_bg_id:
+            eff_dur = max_dur_mins if max_dur_mins > 0 else 60.0
+            sess_start = inv_created_at
+            sess_end = inv_checkout_time if inv_checkout_time > inv_created_at else (inv_created_at + timedelta(minutes=eff_dur))
+            session_obj = GameSession(
+                table_id=target_table_id,
+                boardgame_id=target_bg_id,
+                customer_id=primary_customer_id,
+                staff_user_id=current_user.id,
+                number_of_players=max(1, len(normalized_players)),
+                start_time=sess_start,
+                end_time=sess_end,
+                duration_minutes=round(eff_dur, 1),
+                status="completed",
+                notes=f"[MANUAL_HISTORICAL] {payload.notes or 'فاکتور دستی گذشته'}"[:250],
+                created_at=inv_created_at,
+            )
+            db.add(session_obj)
+            db.flush()
+
+            # Add completed GameSessionSegment so boardgame analytics reflect historical play without changing live status
+            db.add(GameSessionSegment(
+                session_id=session_obj.id,
+                boardgame_id=target_bg_id,
+                start_time=sess_start,
+                end_time=sess_end,
+                created_by_id=current_user.id,
+                notes="ثبت از طریق فاکتور دستی/قدیمی"
+            ))
+            bg_obj = db.query(Boardgame).filter(Boardgame.id == target_bg_id).first()
+            if bg_obj:
+                bg_obj.times_played = int(bg_obj.times_played or 0) + 1
+                bg_obj.total_play_minutes = float(bg_obj.total_play_minutes or 0.0) + eff_dur
+
+            for p_data in normalized_players:
+                p_dur = float(p_data["durationMinutes"] or eff_dur)
+                sp = SessionParticipant(
+                    session_id=session_obj.id,
+                    customer_id=p_data["customer_id"],
+                    name=p_data["name"],
+                    phone=p_data["phone"] or None,
+                    join_time=sess_start,
+                    leave_time=sess_start + timedelta(minutes=p_dur),
+                    status="completed",
+                    actual_minutes=p_dur,
+                    billable_minutes=p_dur,
+                    applied_hourly_rate=p_data["hourlyRate"],
+                    price_at_time_of_invoice=p_data["price_at_time_of_invoice"],
+                    total_charge=p_data["finalAmount"],
+                )
+                sp.is_club_member = (p_data["membershipStatus"] == "member")
+                db.add(sp)
+            db.flush()
+
+    # 5. Calculate Totals, Discounts, and Manual/Custom Tax
+    total_game_fee = round(players_game_fee + extra_services_fee)
+    total_orders_fee = round(total_orders_fee)
+    subtotal = total_game_fee + total_orders_fee
+    discount_amount = max(0.0, round(float(payload.discount_amount or 0.0)))
+    taxable_base = max(0.0, subtotal - discount_amount)
+
+    inv_tax_enabled = bool(payload.tax_enabled)
+    inv_tax_rate = 0.0
+    inv_tax_amount = 0.0
+    inv_tax_label = (payload.tax_label or "").strip() or "مالیات ارزش افزوده"
+
+    if inv_tax_enabled:
+        if payload.tax_mode == "fixed" and payload.tax_amount is not None:
+            inv_tax_amount = max(0.0, round(float(payload.tax_amount)))
+            inv_tax_rate = round((inv_tax_amount / taxable_base) * 100.0, 2) if taxable_base > 0 else float(payload.tax_rate or 0.0)
+        else:
+            if payload.tax_rate is not None and float(payload.tax_rate) >= 0:
+                inv_tax_rate = float(payload.tax_rate)
+            else:
+                _, cfg_rate, cfg_label = get_tax_settings(db)
+                inv_tax_rate = cfg_rate
+                if not payload.tax_label:
+                    inv_tax_label = cfg_label
+            inv_tax_amount = round(taxable_base * (inv_tax_rate / 100.0))
+
+    final_amount = max(0.0, taxable_base + inv_tax_amount)
+
+    # 6. Calculate Loyalty Points for Club Members
+    pts_rate = get_points_award_rate(db)
+    points_earned = int(taxable_base * (pts_rate / 100.0)) if attached_club_customer_ids else 0
+    points_distribution = distribute_loyalty_points(points_earned, attached_club_customer_ids, db=db)
+
+    if session_obj and points_distribution:
+        for sp in session_obj.participants:
+            if sp.customer_id and sp.customer_id in points_distribution:
+                sp.points_earned = points_distribution[sp.customer_id]
+
+    # 7. Create Historical Order & OrderItems if cafe items are linked to catalog products
+    created_order_items_map = {}
+    catalog_cafe_items = [ci for ci in processed_cafe_items if ci["product_id"] is not None]
+    if catalog_cafe_items:
+        hist_order = Order(
+            customer_id=primary_customer_id,
+            table_id=payload.table_id or (session_obj.table_id if session_obj else None),
+            session_id=session_obj.id if session_obj else None,
+            staff_user_id=current_user.id,
+            status="delivered",
+            payment_status="paid" if (payload.payment_status or "paid").lower() == "paid" else "unpaid",
+            total_price=sum(ci["total_price"] for ci in catalog_cafe_items),
+            notes="سفارش ثبت‌شده در فاکتور دستی/قدیمی",
+            created_at=inv_created_at,
+        )
+        db.add(hist_order)
+        db.flush()
+        for idx_ci, ci in enumerate(processed_cafe_items):
+            if ci["product_id"] is not None:
+                oi = OrderItem(
+                    order_id=hist_order.id,
+                    product_id=ci["product_id"],
+                    participant_id=ci["participant_id"],
+                    quantity=max(1, int(round(ci["quantity"]))),
+                    unit_price=ci["unit_price"],
+                    price_at_time_of_invoice=ci["price_at_time_of_invoice"],
+                    total_price=ci["total_price"],
+                    is_shared=True,
+                    is_paid=True,
+                )
+                db.add(oi)
+                db.flush()
+                created_order_items_map[idx_ci] = oi.id
+
+    # 8. Create Invoice Record
+    ts_str = inv_created_at.strftime("%Y%m%d%H%M%S")
+    rand_suffix = int(datetime.utcnow().timestamp() * 1000) % 10000
+    inv_num = f"INV-MAN-{ts_str}-{rand_suffix}"
+
+    eff_notes = payload.notes or "فاکتور دستی / قدیمی"
+    if is_non_bg and "غیر بردگیم" not in eff_notes:
+        eff_notes = f"{eff_notes} (غیر بردگیم)".strip()
+
+    invoice = Invoice(
+        invoice_number=inv_num,
+        session_id=session_obj.id if session_obj else None,
+        table_id=payload.table_id or (session_obj.table_id if session_obj else None),
+        customer_id=primary_customer_id,
+        created_by_id=current_user.id,
+        status=(payload.status or "PAID").upper(),
+        payment_status=(payload.payment_status or "paid").lower(),
+        payment_method=clean_pm,
+        subtotal=subtotal,
+        game_service_fee=total_game_fee,
+        orders_fee=total_orders_fee,
+        discount_amount=discount_amount,
+        final_amount=final_amount,
+        points_earned=points_earned,
+        tax_enabled=inv_tax_enabled,
+        tax_rate=inv_tax_rate,
+        taxable_base=taxable_base,
+        tax_amount=inv_tax_amount,
+        tax_label=inv_tax_label if inv_tax_enabled else None,
+        is_manual=True,
+        is_historical=True,
+        checkout_time=inv_checkout_time,
+        created_at=inv_created_at,
+        notes=eff_notes,
+    )
+    db.add(invoice)
+    db.flush()
+
+    # 9. Create InvoiceItem for Players Boardgame Entry
+    if normalized_players:
+        p_count = len(normalized_players)
+        avg_unit = round(players_game_fee / p_count) if p_count > 0 else 0.0
+        db.add(InvoiceItem(
+            invoice_id=invoice.id,
+            item_type="game_service",
+            title="ورودی بردگیم",
+            quantity=float(p_count),
+            unit_price=float(avg_unit),
+            price_at_time_of_invoice=float(avg_unit),
+            total_price=float(players_game_fee),
+            actual_minutes=float(max_dur_mins),
+            billable_minutes=float(max_dur_mins),
+            notes=json.dumps({"players": normalized_players}, ensure_ascii=False),
+        ))
+
+    # 10. Create InvoiceItems for Extra Boardgame Services
+    for gs in processed_game_services:
+        db.add(InvoiceItem(
+            invoice_id=invoice.id,
+            item_type="game_service",
+            participant_id=gs["participant_id"],
+            title=gs["title"],
+            quantity=gs["quantity"],
+            unit_price=gs["unit_price"],
+            price_at_time_of_invoice=gs["price_at_time_of_invoice"],
+            total_price=gs["total_price"],
+            notes=gs["notes"],
+        ))
+
+    # 11. Create InvoiceItems for Cafe Orders
+    for idx_ci, ci in enumerate(processed_cafe_items):
+        db.add(InvoiceItem(
+            invoice_id=invoice.id,
+            item_type="product",
+            product_id=ci["product_id"],
+            order_item_id=created_order_items_map.get(idx_ci),
+            participant_id=ci["participant_id"],
+            title=ci["title"],
+            quantity=ci["quantity"],
+            unit_price=ci["unit_price"],
+            price_at_time_of_invoice=ci["price_at_time_of_invoice"],
+            total_price=ci["total_price"],
+            notes=ci["notes"],
+        ))
+
+    db.flush()
+
+    # 12. Create Payment & Checkout Records
+    if invoice.payment_status in ["paid", "PAID"] and final_amount >= 0:
+        db.add(Payment(
+            invoice_id=invoice.id,
+            amount=final_amount,
+            payment_method=clean_pm,
+            status="success",
+            staff_user_id=current_user.id,
+            created_at=inv_checkout_time,
+        ))
+
+    if session_obj:
+        db.add(Checkout(
+            session_id=session_obj.id,
+            table_id=invoice.table_id,
+            customer_id=primary_customer_id,
+            start_time=session_obj.start_time,
+            end_time=session_obj.end_time or inv_checkout_time,
+            checkout_time=inv_checkout_time,
+            duration_minutes=session_obj.duration_minutes or max_dur_mins or 60.0,
+            game_fee=total_game_fee,
+            orders_fee=total_orders_fee,
+            total_amount=subtotal,
+            discount_amount=discount_amount,
+            final_amount=final_amount,
+            points_earned=points_earned,
+            is_manual=True,
+            is_historical=True,
+            payment_method=clean_pm,
+            staff_user_id=current_user.id,
+            notes=eff_notes[:250] if eff_notes else None,
+            created_at=inv_created_at,
+        ))
+
+    # 13. Award Loyalty Points & Recalculate Customer Stats
+    for cid, pts in points_distribution.items():
+        if pts > 0:
+            db.add(CustomerPointsTransaction(
+                customer_id=cid,
+                points_change=pts,
+                reason=f"امتیاز فاکتور دستی {inv_num}",
+                session_id=session_obj.id if session_obj else None,
+                created_at=inv_created_at,
+            ))
+
+    if payload.deduct_inventory and catalog_cafe_items:
+        from app.services.inventory_service import deduct_inventory_for_invoice
+        deduct_inventory_for_invoice(db, invoice, user_id=current_user.id)
+
+    db.commit()
+    db.refresh(invoice)
+
+    all_affected_cids = set(attached_club_customer_ids)
+    if primary_customer_id:
+        all_affected_cids.add(primary_customer_id)
+    for p_data in normalized_players:
+        if p_data.get("customer_id"):
+            all_affected_cids.add(p_data["customer_id"])
+
+    for cid in all_affected_cids:
+        try:
+            recalculate_customer_stats(db, cid)
+        except Exception:
+            pass
+    if all_affected_cids:
+        db.commit()
+        db.refresh(invoice)
+
+    log_action(
+        db,
+        username=current_user.username,
+        action="CREATE_MANUAL_INVOICE",
+        entity="Invoice",
+        entity_id=str(invoice.id),
+        details=f"ثبت فاکتور دستی/قدیمی {invoice.invoice_number} برای تاریخ {format_datetime_shamsi(inv_created_at)} به مبلغ نهایی {int(final_amount):,} تومان",
+        user_id=current_user.id,
+    )
+
+    return invoice
+
+
 @router.get("/{invoice_id}", response_model=InvoiceDetailOut)
 def get_invoice(
     invoice_id: int,
@@ -339,6 +861,23 @@ def update_invoice(
         for pmt in invoice.payments:
             pmt.created_at = new_created
 
+    if "checkout_time" in update_data and update_data["checkout_time"]:
+        invoice.checkout_time = to_utc_naive(update_data["checkout_time"])
+
+    if "table_id" in update_data:
+        invoice.table_id = update_data["table_id"]
+        if invoice.session and update_data["table_id"]:
+            invoice.session.table_id = update_data["table_id"]
+
+    if "customer_id" in update_data:
+        invoice.customer_id = update_data["customer_id"]
+
+    if "is_manual" in update_data and update_data["is_manual"] is not None:
+        invoice.is_manual = bool(update_data["is_manual"])
+
+    if "is_historical" in update_data and update_data["is_historical"] is not None:
+        invoice.is_historical = bool(update_data["is_historical"])
+
     if "payment_status" in update_data and update_data["payment_status"]:
         invoice.payment_status = update_data["payment_status"]
 
@@ -363,14 +902,16 @@ def update_invoice(
                 continue
             prod_id = c_item.product_id
             title = c_item.title
-            unit_price = float(c_item.unit_price or 0.0) if c_item.unit_price is not None else 0.0
+            raw_unit = c_item.price_at_time_of_invoice if c_item.price_at_time_of_invoice is not None else c_item.unit_price
+            unit_price = float(raw_unit) if raw_unit is not None else None
             if prod_id:
                 prod = db.query(Product).filter(Product.id == prod_id).first()
                 if prod:
                     if not title:
                         title = prod.persian_name or prod.name
-                    if unit_price <= 0:
+                    if unit_price is None:
                         unit_price = float(prod.price)
+            unit_price = max(0.0, float(unit_price if unit_price is not None else 0.0))
             if not title:
                 title = "کالای کافه"
             tot_price = float(c_item.total_price) if c_item.total_price is not None else round(qty * unit_price)
@@ -383,6 +924,7 @@ def update_invoice(
                 title=title,
                 quantity=qty,
                 unit_price=unit_price,
+                price_at_time_of_invoice=unit_price,
                 total_price=tot_price,
                 notes=c_item.notes
             )
@@ -399,7 +941,10 @@ def update_invoice(
         if len(inv_in.players) == 0 and not invoice.is_non_boardgame:
             raise HTTPException(status_code=400, detail="حداقل یک بازیکن باید تعریف شده باشد")
 
-        existing_gs = [it for it in invoice.items if it.item_type == "game_service"]
+        existing_gs = [
+            it for it in invoice.items
+            if it.item_type == "game_service" and not (it.notes and "[EXTRA_SERVICE]" in it.notes)
+        ]
         for it in existing_gs:
             db.delete(it)
         db.flush()
@@ -650,17 +1195,66 @@ def update_invoice(
     taxable_base = max(0.0, invoice.subtotal - invoice.discount_amount)
     invoice.taxable_base = taxable_base
 
+    if inv_in.extra_game_services is not None:
+        existing_extra_gs = [
+            it for it in db.query(InvoiceItem).filter(
+                InvoiceItem.invoice_id == invoice.id,
+                InvoiceItem.item_type == "game_service"
+            ).all()
+            if it.notes and "[EXTRA_SERVICE]" in it.notes
+        ]
+        for it in existing_extra_gs:
+            db.delete(it)
+        db.flush()
+        for gs_in in inv_in.extra_game_services:
+            qty = float(gs_in.quantity or 0.0)
+            if qty <= 0:
+                continue
+            raw_u = gs_in.price_at_time_of_invoice if gs_in.price_at_time_of_invoice is not None else gs_in.unit_price
+            gs_obj = db.query(GameServiceItem).filter(GameServiceItem.id == gs_in.game_service_id).first() if gs_in.game_service_id else None
+            title = (gs_in.title or "").strip() or (gs_obj.name if gs_obj else "خدمت بردگیم")
+            if raw_u is None and gs_obj:
+                raw_u = float(gs_obj.price or 0.0)
+            u_price = max(0.0, float(raw_u if raw_u is not None else 0.0))
+            tot_p = float(gs_in.total_price) if gs_in.total_price is not None else round(qty * u_price)
+            db.add(InvoiceItem(
+                invoice_id=invoice.id,
+                item_type="game_service",
+                participant_id=gs_in.participant_id,
+                title=title,
+                quantity=qty,
+                unit_price=u_price,
+                price_at_time_of_invoice=u_price,
+                total_price=tot_p,
+                notes=f"[EXTRA_SERVICE] {gs_in.notes or ''}".strip(),
+            ))
+        db.flush()
+        curr_items = db.query(InvoiceItem).filter(InvoiceItem.invoice_id == invoice.id).all()
+        invoice.game_service_fee = sum(float(it.total_price or 0.0) for it in curr_items if it.item_type == "game_service")
+        invoice.orders_fee = sum(float(it.total_price or 0.0) for it in curr_items if it.item_type == "product")
+        invoice.subtotal = invoice.game_service_fee + invoice.orders_fee
+        taxable_base = max(0.0, invoice.subtotal - invoice.discount_amount)
+        invoice.taxable_base = taxable_base
+
     if "tax_enabled" in update_data and update_data["tax_enabled"] is not None:
         invoice.tax_enabled = bool(update_data["tax_enabled"])
+    if "tax_label" in update_data and update_data["tax_label"]:
+        invoice.tax_label = update_data["tax_label"]
 
     if getattr(invoice, "tax_enabled", False):
-        t_rate = float(invoice.tax_rate or 0.0)
-        if t_rate <= 0.0:
-            g_en, g_r, g_l = get_tax_settings(db)
-            t_rate = g_r
-            invoice.tax_rate = t_rate
-            invoice.tax_label = g_l
-        invoice.tax_amount = round(taxable_base * (t_rate / 100.0))
+        if update_data.get("tax_mode") == "fixed" and update_data.get("tax_amount") is not None:
+            invoice.tax_amount = max(0.0, round(float(update_data["tax_amount"])))
+            invoice.tax_rate = round((invoice.tax_amount / taxable_base) * 100.0, 2) if taxable_base > 0 else float(invoice.tax_rate or 0.0)
+        else:
+            if "tax_rate" in update_data and update_data["tax_rate"] is not None:
+                invoice.tax_rate = max(0.0, float(update_data["tax_rate"]))
+            t_rate = float(invoice.tax_rate or 0.0)
+            if t_rate <= 0.0 and "tax_rate" not in update_data:
+                g_en, g_r, g_l = get_tax_settings(db)
+                t_rate = g_r
+                invoice.tax_rate = t_rate
+                invoice.tax_label = invoice.tax_label or g_l
+            invoice.tax_amount = round(taxable_base * (t_rate / 100.0))
         invoice.final_amount = taxable_base + invoice.tax_amount
     else:
         invoice.tax_amount = 0.0

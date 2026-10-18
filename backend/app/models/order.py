@@ -52,17 +52,25 @@ class OrderItem(Base):
     participant_id = Column(Integer, ForeignKey("session_participants.id", ondelete="SET NULL"), nullable=True, index=True)
     quantity = Column(Integer, default=1, nullable=False)
     unit_price = Column(Float, nullable=False)
+    price_at_time_of_invoice = Column(Float, nullable=True)
     total_price = Column(Float, nullable=False)
     is_shared = Column(Boolean, default=False, nullable=False)
     is_paid = Column(Boolean, default=False, nullable=False)
 
+    def __init__(self, **kwargs):
+        if "price_at_time_of_invoice" not in kwargs or kwargs["price_at_time_of_invoice"] is None:
+            if "unit_price" in kwargs and kwargs["unit_price"] is not None:
+                kwargs["price_at_time_of_invoice"] = kwargs["unit_price"]
+        super().__init__(**kwargs)
+
     @property
     def unit_price_at_purchase(self):
-        return self.unit_price
+        return self.price_at_time_of_invoice if self.price_at_time_of_invoice is not None else self.unit_price
 
     @unit_price_at_purchase.setter
     def unit_price_at_purchase(self, val):
         self.unit_price = val
+        self.price_at_time_of_invoice = val
 
     @property
     def title(self):

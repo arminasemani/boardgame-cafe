@@ -34,6 +34,11 @@ class Invoice(Base):
     tax_amount = Column(Float, default=0.0, nullable=False)
     tax_label = Column(String(50), nullable=True)
 
+    # Historical / Manual Invoice Fields
+    is_manual = Column(Boolean, default=False, nullable=False, index=True)
+    is_historical = Column(Boolean, default=False, nullable=False, index=True)
+    checkout_time = Column(DateTime, nullable=True)
+
     is_voided = Column(Boolean, default=False, nullable=False, index=True)
     voided_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     voided_at = Column(DateTime, nullable=True)
@@ -81,7 +86,7 @@ class Invoice(Base):
     def players(self) -> List[Dict[str, Any]]:
         """
         Returns the structured per-player boardgame entry array:
-        [{ name, membershipStatus, membershipId, duration, durationUnit, hourlyRate, discountType, discount, finalAmount }]
+        [{ name, customer_id, phone, membershipStatus, membershipId, duration, durationUnit, hourlyRate, price_at_time_of_invoice, discountType, discount, finalAmount }]
         - First checks if a structured players JSON array is stored in game_service InvoiceItem.notes.
         - Otherwise synthesizes player entries from legacy game_service InvoiceItems or SessionParticipants
           to preserve 100% backward compatibility with older invoices.
@@ -100,17 +105,21 @@ class Invoice(Base):
                     except Exception:
                         pass
 
-        # Backward compatibility: build player rows from legacy game_service items
-        if gs_items:
+        # Backward compatibility: build player rows from legacy game_service items (excluding extra service items)
+        legacy_gs = [
+            it for it in gs_items
+            if not (it.notes and ("[EXTRA_SERVICE]" in it.notes or '"extra_service"' in it.notes))
+        ]
+        if legacy_gs:
             legacy_players: List[Dict[str, Any]] = []
-            for idx, it in enumerate(gs_items):
+            for idx, it in enumerate(legacy_gs):
                 part = it.participant
                 is_member = bool(part and (getattr(part, "is_club_member", False) or getattr(part, "customer_id", None)))
                 mem_id = ""
                 if part and getattr(part, "customer", None) and getattr(part.customer, "phone", None):
                     mem_id = str(part.customer.phone)
                 dur_min = float(it.actual_minutes or it.billable_minutes or (self.session.duration_minutes if self.session else 60.0) or 60.0)
-                rate = float(it.unit_price or 80000.0)
+                rate = float(it.price_at_time_of_invoice or it.unit_price or 80000.0)
                 final_amt = float(it.total_price or 0.0)
                 clean_name = (part.name if part and part.name else None) or (
                     it.title.replace("سرویس بازی", "").replace("ورودی بردگیم", "").strip(" ()-")
@@ -118,11 +127,14 @@ class Invoice(Base):
                 ) or f"بازیکن {idx + 1}"
                 legacy_players.append({
                     "name": clean_name,
+                    "customer_id": part.customer_id if part else None,
+                    "phone": part.phone if part else mem_id,
                     "membershipStatus": "member" if is_member else "non_member",
                     "membershipId": mem_id,
                     "duration": dur_min,
                     "durationUnit": "minutes",
                     "hourlyRate": rate,
+                    "price_at_time_of_invoice": rate,
                     "discountType": "fixed",
                     "discount": 0.0,
                     "finalAmount": final_amt,
@@ -137,15 +149,18 @@ class Invoice(Base):
                     continue
                 is_member = bool(getattr(p, "is_club_member", False) or getattr(p, "customer_id", None))
                 dur_min = float(p.actual_minutes or p.billable_minutes or self.session.duration_minutes or 60.0)
-                rate = float(p.applied_hourly_rate or 80000.0)
+                rate = float(getattr(p, "price_at_time_of_invoice", None) or p.applied_hourly_rate or 80000.0)
                 final_amt = float(p.total_charge or 0.0)
                 sess_players.append({
                     "name": p.name or f"بازیکن {idx + 1}",
+                    "customer_id": p.customer_id,
+                    "phone": p.phone,
                     "membershipStatus": "member" if is_member else "non_member",
-                    "membershipId": str(p.customer.phone) if getattr(p, "customer", None) and getattr(p.customer, "phone", None) else "",
+                    "membershipId": str(p.customer.phone) if getattr(p, "customer", None) and getattr(p.customer, "phone", None) else (p.phone or ""),
                     "duration": dur_min,
                     "durationUnit": "minutes",
                     "hourlyRate": rate,
+                    "price_at_time_of_invoice": rate,
                     "discountType": "fixed",
                     "discount": 0.0,
                     "finalAmount": final_amt,
@@ -168,19 +183,27 @@ class InvoiceItem(Base):
     title = Column(String(150), nullable=False)
     quantity = Column(Float, default=1.0, nullable=False)
     unit_price = Column(Float, default=0.0, nullable=False)
+    price_at_time_of_invoice = Column(Float, nullable=True)
     total_price = Column(Float, default=0.0, nullable=False)
 
     actual_minutes = Column(Float, nullable=True)
     billable_minutes = Column(Float, nullable=True)
     notes = Column(Text, nullable=True)
 
+    def __init__(self, **kwargs):
+        if "price_at_time_of_invoice" not in kwargs or kwargs["price_at_time_of_invoice"] is None:
+            if "unit_price" in kwargs and kwargs["unit_price"] is not None:
+                kwargs["price_at_time_of_invoice"] = kwargs["unit_price"]
+        super().__init__(**kwargs)
+
     @property
     def unit_price_at_purchase(self):
-        return self.unit_price
+        return self.price_at_time_of_invoice if self.price_at_time_of_invoice is not None else self.unit_price
 
     @unit_price_at_purchase.setter
     def unit_price_at_purchase(self, val):
         self.unit_price = val
+        self.price_at_time_of_invoice = val
 
     # Relationships
     invoice = relationship("Invoice", back_populates="items")

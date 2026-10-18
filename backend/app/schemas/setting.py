@@ -24,6 +24,12 @@ class SettingsOut(BaseModel):
     tax_rate: float = 0.0
     tax_label: str = "مالیات ارزش افزوده"
 
+    # Google Sheets Real-Time Sync Configuration
+    google_sheets_url: Optional[str] = ""
+    google_sheets_sheet_name: Optional[str] = "Sheet1"
+    google_sheets_sync_enabled: bool = False
+    google_sheets_sync_interval_seconds: int = 60
+
     class Config:
         from_attributes = True
         orm_mode = True
@@ -50,6 +56,13 @@ class SettingsUpdate(BaseModel):
     tax_percent: Optional[float] = Field(None, ge=0.0, le=100.0)
     tax_rate: Optional[float] = Field(None, ge=0.0, le=100.0)
     tax_label: Optional[str] = None
+
+    # Google Sheets Real-Time Sync Configuration
+    google_sheets_url: Optional[str] = None
+    google_sheets_sheet_name: Optional[str] = None
+    google_sheets_sync_enabled: Optional[bool] = None
+    google_sheets_sync_interval_seconds: Optional[int] = Field(None, ge=10, le=3600)
+    google_sheets_credentials_json: Optional[str] = None
 
     @validator("cafe_name")
     def validate_cafe_name(cls, v):

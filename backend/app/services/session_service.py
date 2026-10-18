@@ -26,6 +26,12 @@ from app.services.billing_service import (
 )
 from app.services.customer_service import award_customer_points, recalculate_customer_membership
 from app.services.audit_service import log_action
+try:
+    from app.services.google_sheets_service import sheet_sync_manager
+except ImportError:
+    class _NoopSyncManager:
+        def enqueue_boardgame_sync(self, *args, **kwargs): pass
+    sheet_sync_manager = _NoopSyncManager()
 
 
 def to_utc_naive(dt: Optional[datetime]) -> Optional[datetime]:
@@ -169,6 +175,7 @@ def start_game_session(
     
     db.commit()
     db.refresh(session)
+    sheet_sync_manager.enqueue_boardgame_sync(db, boardgame.id)
 
     staff_username = "پرسنل"
     if staff_user_id:
@@ -265,6 +272,9 @@ def change_boardgame_during_session(
 
     db.commit()
     db.refresh(session)
+    if prev_boardgame:
+        sheet_sync_manager.enqueue_boardgame_sync(db, prev_boardgame.id)
+    sheet_sync_manager.enqueue_boardgame_sync(db, new_boardgame.id)
 
     staff_username = "سیستم"
     if staff_user_id:
@@ -342,6 +352,7 @@ def add_boardgame_to_session(
     db.commit()
     db.refresh(new_segment)
     db.refresh(session)
+    sheet_sync_manager.enqueue_boardgame_sync(db, new_boardgame.id)
 
     staff_username = "سیستم"
     if staff_user_id:
@@ -404,6 +415,8 @@ def stop_session_segment(
 
     db.commit()
     db.refresh(seg)
+    if bg:
+        sheet_sync_manager.enqueue_boardgame_sync(db, bg.id)
 
     staff_username = "سیستم"
     if staff_user_id:
@@ -1582,6 +1595,15 @@ def complete_session_checkout(
 
     db.commit()
     db.refresh(session)
+    if is_full_close:
+        synced_bg_ids = set()
+        if session.boardgame_id:
+            synced_bg_ids.add(session.boardgame_id)
+        for seg in (session.segments or []):
+            if seg.boardgame_id:
+                synced_bg_ids.add(seg.boardgame_id)
+        for bg_id in synced_bg_ids:
+            sheet_sync_manager.enqueue_boardgame_sync(db, bg_id)
 
     staff_username = "پرسنل"
     if staff_user_id:
@@ -1707,6 +1729,8 @@ def stop_game_session(
     session.end_time = now
     db.commit()
     db.refresh(session)
+    if session.boardgame_id:
+        sheet_sync_manager.enqueue_boardgame_sync(db, session.boardgame_id)
     return session
 
 
@@ -1771,6 +1795,8 @@ def resume_game_session(
     session.end_time = None
     db.commit()
     db.refresh(session)
+    if session.boardgame_id:
+        sheet_sync_manager.enqueue_boardgame_sync(db, session.boardgame_id)
     return session
 
 

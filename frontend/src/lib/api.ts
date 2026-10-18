@@ -186,7 +186,7 @@ export const api = {
   },
 
   boardgames: {
-    list: (params?: { category?: string; status?: string; search?: string; difficulty?: string; players?: number; shelf_id?: number; limit?: number; skip?: number }) => {
+    list: (params?: { category?: string; status?: string; search?: string; difficulty?: string; ownership_type?: string; is_original?: boolean; players?: number; shelf_id?: number; limit?: number; skip?: number }) => {
       const q = new URLSearchParams();
       if (params) {
         Object.entries(params).forEach(([k, v]) => {
@@ -201,6 +201,11 @@ export const api = {
     update: (id: number, data: any) => request<any>(`/boardgames/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (id: number) => request<any>(`/boardgames/${id}`, { method: 'DELETE' }),
     getByQr: (qrCode: string) => request<any>(`/boardgames/qr/${qrCode}`),
+    getGoogleSheetsStatus: () => request<any>('/boardgames/google-sheets/status'),
+    updateGoogleSheetsConfig: (data: any) =>
+      request<any>('/boardgames/google-sheets/config', { method: 'PUT', body: JSON.stringify(data) }),
+    pushToGoogleSheets: () => request<any>('/boardgames/google-sheets/push', { method: 'POST' }),
+    pullFromGoogleSheets: () => request<any>('/boardgames/google-sheets/pull', { method: 'POST' }),
   },
 
   shelves: {
@@ -298,6 +303,8 @@ export const api = {
       return request<any[]>(`/invoices?${q.toString()}`);
     },
     get: (id: number) => request<any>(`/invoices/${id}`),
+    createManual: (data: any) => request<any>('/invoices/manual', { method: 'POST', body: JSON.stringify(data) }),
+    create: (data: any) => request<any>('/invoices/manual', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: any) => request<any>(`/invoices/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     void: (id: number, data?: { reason?: string }) => request<any>(`/invoices/${id}/void`, { method: 'POST', body: JSON.stringify(data || {}) }),
     cancel: (id: number, data?: { reason?: string }) => request<any>(`/invoices/${id}/cancel`, { method: 'POST', body: JSON.stringify(data || {}) }),

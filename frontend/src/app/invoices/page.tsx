@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { Invoice, InvoicePlayerEntry, CafeTable, Boardgame, Product, PaymentMethod } from '@/types';
+import { Invoice, InvoicePlayerEntry, CafeTable, Boardgame, Product, PaymentMethod, Customer, GameServiceItem } from '@/types';
 import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 import { toPersianDigits, formatPrice, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay, toJalaliDateString } from '@/lib/utils';
 import ShamsiDateFilter from '@/components/ShamsiDateFilter';
@@ -50,7 +50,9 @@ function extractPlayersFromInvoice(inv: Invoice, defaultNonMemberRate: number = 
     });
   }
 
-  const gsItems = (inv.items || []).filter((it) => it.item_type === 'game_service');
+  const gsItems = (inv.items || []).filter(
+    (it) => it.item_type === 'game_service' && !(it.notes && it.notes.includes('[EXTRA_SERVICE]'))
+  );
   for (const it of gsItems) {
     if (it.notes && (it.notes.trim().startsWith('{') || it.notes.trim().startsWith('['))) {
       try {
@@ -99,6 +101,29 @@ function extractPlayersFromInvoice(inv: Invoice, defaultNonMemberRate: number = 
   }
 
   return [];
+}
+
+
+function extractExtraGameServicesFromInvoice(inv: Invoice): Array<{
+  id?: number;
+  game_service_id?: number;
+  title: string;
+  quantity: number;
+  unit_price: number;
+  total_price: number;
+  notes?: string;
+}> {
+  return (inv.items || [])
+    .filter((it) => it.item_type === 'game_service' && it.notes && it.notes.includes('[EXTRA_SERVICE]'))
+    .map((it) => ({
+      id: it.id,
+      game_service_id: it.game_service_id,
+      title: it.title || 'خدمت بردگیم',
+      quantity: Number(it.quantity || 1),
+      unit_price: Number(it.price_at_time_of_invoice ?? it.unit_price ?? 0),
+      total_price: Number(it.total_price || (Number(it.quantity || 1) * Number(it.unit_price || 0))),
+      notes: (it.notes || '').replace('[EXTRA_SERVICE]', '').trim(),
+    }));
 }
 
 function getTableDisplayName(table?: CafeTable | null) {
@@ -165,6 +190,75 @@ export default function InvoicesPage() {
   const [boardgamesList, setBoardgamesList] = useState<Boardgame[]>([]);
   const [productsList, setProductsList] = useState<Product[]>([]);
   const [paymentMethodsList, setPaymentMethodsList] = useState<PaymentMethod[]>([]);
+  const [customersList, setCustomersList] = useState<Customer[]>([]);
+  const [gameServicesList, setGameServicesList] = useState<GameServiceItem[]>([]);
+
+  // Extended Edit Modal state for extra game services & manual tax
+  const [editGameServices, setEditGameServices] = useState<Array<{
+    id?: number;
+    game_service_id?: number;
+    title: string;
+    quantity: number;
+    unit_price: number;
+    total_price: number;
+  }>>([]);
+  const [newEditServiceId, setNewEditServiceId] = useState<number | ''>('');
+  const [newEditServiceTitle, setNewEditServiceTitle] = useState('');
+  const [newEditServicePrice, setNewEditServicePrice] = useState<number | ''>('');
+  const [newEditServiceQty, setNewEditServiceQty] = useState<number>(1);
+  const [newCafeCustomTitle, setNewCafeCustomTitle] = useState('');
+  const [newCafeCustomPrice, setNewCafeCustomPrice] = useState<number | ''>('');
+  const [editTaxEnabled, setEditTaxEnabled] = useState<boolean>(false);
+  const [editTaxMode, setEditTaxMode] = useState<'percent' | 'fixed'>('percent');
+  const [editTaxRate, setEditTaxRate] = useState<number>(0);
+  const [editTaxAmount, setEditTaxAmount] = useState<number>(0);
+  const [editClubSearchRow, setEditClubSearchRow] = useState<number | null>(null);
+  const [editClubQuery, setEditClubQuery] = useState<string>('');
+
+  // ============================================================================
+  // Manual / Historical Invoice Modal State (ثبت فاکتور دستی / قدیمی)
+  // ============================================================================
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [savingManual, setSavingManual] = useState(false);
+  const [manualCreatedAt, setManualCreatedAt] = useState('');
+  const [manualCheckoutTime, setManualCheckoutTime] = useState('');
+  const [manualTableId, setManualTableId] = useState<number | ''>('');
+  const [manualBoardgameId, setManualBoardgameId] = useState<number | ''>('');
+  const [manualCustomerId, setManualCustomerId] = useState<number | ''>('');
+  const [manualIsNonBoardgame, setManualIsNonBoardgame] = useState(false);
+  const [manualPaymentMethod, setManualPaymentMethod] = useState('card');
+  const [manualDiscount, setManualDiscount] = useState<number>(0);
+  const [manualTaxEnabled, setManualTaxEnabled] = useState<boolean>(false);
+  const [manualTaxMode, setManualTaxMode] = useState<'percent' | 'fixed'>('percent');
+  const [manualTaxRate, setManualTaxRate] = useState<number>(9);
+  const [manualTaxAmount, setManualTaxAmount] = useState<number>(0);
+  const [manualDeductInventory, setManualDeductInventory] = useState<boolean>(false);
+  const [manualNotes, setManualNotes] = useState('');
+  const [manualPlayers, setManualPlayers] = useState<InvoicePlayerEntry[]>([]);
+  const [manualClubSearchRow, setManualClubSearchRow] = useState<number | null>(null);
+  const [manualClubQuery, setManualClubQuery] = useState<string>('');
+  const [manualCafeItems, setManualCafeItems] = useState<Array<{
+    product_id?: number;
+    title: string;
+    quantity: number;
+    unit_price: number;
+    total_price: number;
+  }>>([]);
+  const [manualNewCafeProdId, setManualNewCafeProdId] = useState<number | ''>('');
+  const [manualNewCafeTitle, setManualNewCafeTitle] = useState('');
+  const [manualNewCafePrice, setManualNewCafePrice] = useState<number | ''>('');
+  const [manualNewCafeQty, setManualNewCafeQty] = useState<number>(1);
+  const [manualGameServices, setManualGameServices] = useState<Array<{
+    game_service_id?: number;
+    title: string;
+    quantity: number;
+    unit_price: number;
+    total_price: number;
+  }>>([]);
+  const [manualNewServiceId, setManualNewServiceId] = useState<number | ''>('');
+  const [manualNewServiceTitle, setManualNewServiceTitle] = useState('');
+  const [manualNewServicePrice, setManualNewServicePrice] = useState<number | ''>('');
+  const [manualNewServiceQty, setManualNewServiceQty] = useState<number>(1);
 
   function getPaymentMethodDisplayName(code: string | undefined): string {
     if (!code) return '—';
@@ -268,13 +362,15 @@ export default function InvoicesPage() {
   async function loadInvoices(mode: 'ACTIVE' | 'DELETED' = viewMode) {
     setLoading(true);
     try {
-      const [data, sett, tList, bgList, pList, pmList] = await Promise.all([
+      const [data, sett, tList, bgList, pList, pmList, cList, gsList] = await Promise.all([
         api.invoices.list(mode === 'DELETED' ? { only_deleted: true } : {}),
         api.settings.get().catch(() => null),
         api.tables.list().catch(() => []),
         api.boardgames.list().catch(() => []),
         api.products.list().catch(() => []),
-        api.paymentMethods.list().catch(() => [])
+        api.paymentMethods.list().catch(() => []),
+        api.customers.list().catch(() => []),
+        api.gameServices.list().catch(() => [])
       ]);
       setInvoices(data);
       setSelectedIds([]);
@@ -283,6 +379,8 @@ export default function InvoicesPage() {
       if (bgList) setBoardgamesList(bgList);
       if (pList) setProductsList(pList);
       if (pmList) setPaymentMethodsList(pmList);
+      if (cList) setCustomersList(cList);
+      if (gsList) setGameServicesList(gsList);
     } catch (err: any) {
       showToast(err.message || 'خطا در بارگذاری لیست فاکتورها', 'error');
     } finally {
@@ -463,37 +561,425 @@ function safeIsoString(val?: any): string {
         setEditPlayers([]);
       }
 
+      setEditGameServices(extractExtraGameServicesFromInvoice(detailedInv));
+      setEditTaxEnabled(Boolean(detailedInv.tax_enabled));
+      setEditTaxMode('percent');
+      setEditTaxRate(Number(detailedInv.tax_rate ?? settings?.tax_percent ?? 9));
+      setEditTaxAmount(Number(detailedInv.tax_amount ?? 0));
       setNewCafeProductId('');
+      setNewCafeCustomTitle('');
+      setNewCafeCustomPrice('');
       setNewCafeQuantity(1);
+      setNewEditServiceId('');
+      setNewEditServiceTitle('');
+      setNewEditServicePrice('');
+      setNewEditServiceQty(1);
     } catch (err: any) {
       console.error('Error opening edit modal:', err);
     }
   }
 
   function handleAddCafeItemToEdit() {
-    if (!newCafeProductId || newCafeProductId === '') {
-      showToast('لطفاً ابتدا یک کالا از منو انتخاب کنید', 'error');
+    const prod = newCafeProductId ? productsList.find((p) => p.id === Number(newCafeProductId)) : undefined;
+    const title = (newCafeCustomTitle || '').trim() || (prod ? (prod.persian_name || prod.name) : '');
+    if (!title) {
+      showToast('لطفاً یک کالا از منو انتخاب کنید یا نام آیتم را وارد نمایید', 'error');
       return;
     }
-    const prod = productsList.find((p) => p.id === Number(newCafeProductId));
-    if (!prod) return;
-
-    const qty = Math.max(1, Number(newCafeQuantity));
-    const unitP = Number(prod.price || 0);
-    const totP = qty * unitP;
+    const qty = Math.max(1, Number(newCafeQuantity || 1));
+    const unitP = newCafeCustomPrice !== '' ? Math.max(0, Number(newCafeCustomPrice)) : Number(prod?.price || 0);
+    const totP = Math.round(qty * unitP);
 
     setEditCafeItems((prev) => [
       ...prev,
       {
-        product_id: prod.id,
-        title: prod.persian_name || prod.name,
+        product_id: prod?.id,
+        title,
         quantity: qty,
         unit_price: unitP,
         total_price: totP,
       },
     ]);
     setNewCafeProductId('');
+    setNewCafeCustomTitle('');
+    setNewCafeCustomPrice('');
     setNewCafeQuantity(1);
+  }
+
+  function handleUpdateCafeItemPrice(index: number, newPrice: number) {
+    setEditCafeItems((prev) => {
+      const copy = [...prev];
+      const item = { ...copy[index] };
+      item.unit_price = Math.max(0, Number(newPrice || 0));
+      item.total_price = Math.round(item.quantity * item.unit_price);
+      copy[index] = item;
+      return copy;
+    });
+  }
+
+  function handleAddEditGameService() {
+    const gsObj = newEditServiceId ? gameServicesList.find((g) => g.id === Number(newEditServiceId)) : undefined;
+    const title = (newEditServiceTitle || '').trim() || (gsObj ? gsObj.name : '');
+    if (!title) {
+      showToast('لطفاً خدمت بردگیم را انتخاب کنید یا عنوان خدمت (مثلاً اجاره بازی / حق سرویس) را بنویسید', 'error');
+      return;
+    }
+    const qty = Math.max(1, Number(newEditServiceQty || 1));
+    const unitP = newEditServicePrice !== '' ? Math.max(0, Number(newEditServicePrice)) : Number(gsObj?.price || 0);
+    setEditGameServices((prev) => [
+      ...prev,
+      {
+        game_service_id: gsObj?.id,
+        title,
+        quantity: qty,
+        unit_price: unitP,
+        total_price: Math.round(qty * unitP),
+      },
+    ]);
+    setNewEditServiceId('');
+    setNewEditServiceTitle('');
+    setNewEditServicePrice('');
+    setNewEditServiceQty(1);
+  }
+
+  function handleUpdateEditGameService(index: number, patch: Partial<{ title: string; quantity: number; unit_price: number }>) {
+    setEditGameServices((prev) => {
+      const copy = [...prev];
+      const item = { ...copy[index], ...patch };
+      item.quantity = Math.max(1, Number(item.quantity || 1));
+      item.unit_price = Math.max(0, Number(item.unit_price || 0));
+      item.total_price = Math.round(item.quantity * item.unit_price);
+      copy[index] = item;
+      return copy;
+    });
+  }
+
+  function handleRemoveEditGameService(index: number) {
+    setEditGameServices((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  function handleLinkClubMemberToEditPlayer(index: number, cust: Customer) {
+    const { memberRate, memberDiscountPct } = getSettingsRates();
+    const tierDisc = cust.membership_level?.discount_percent ?? memberDiscountPct;
+    setEditPlayers((prev) => {
+      const copy = [...prev];
+      const current: InvoicePlayerEntry = {
+        ...copy[index],
+        customer_id: cust.id,
+        name: cust.name || copy[index].name,
+        phone: cust.phone || '',
+        membershipStatus: 'member',
+        membershipId: cust.phone || cust.name,
+        membershipLevelName: cust.membership_level?.persian_name || 'عضو باشگاه',
+        hourlyRate: copy[index].hourlyRate || memberRate,
+        discountType: 'percent',
+        discount: Number(tierDisc || 0),
+        finalAmount: 0,
+      };
+      current.finalAmount = calculatePlayerFinalAmount(current);
+      copy[index] = current;
+      return copy;
+    });
+    setEditClubSearchRow(null);
+    setEditClubQuery('');
+  }
+
+  // ============================================================================
+  // Manual / Historical Invoice Functions
+  // ============================================================================
+  function openManualInvoiceModal() {
+    const nowIso = new Date().toISOString();
+    const { nonMemberRate } = getSettingsRates();
+    const defaultTaxEn = Boolean(settings?.tax_enabled);
+    const defaultTaxRate = Number(settings?.tax_percent ?? settings?.tax_rate ?? 9);
+
+    setManualCreatedAt(nowIso);
+    setManualCheckoutTime(nowIso);
+    setManualTableId(tablesList.length > 0 ? tablesList[0].id : '');
+    setManualBoardgameId(boardgamesList.length > 0 ? boardgamesList[0].id : '');
+    setManualCustomerId('');
+    setManualIsNonBoardgame(false);
+    setManualPaymentMethod(paymentMethodsList.length > 0 ? paymentMethodsList[0].code : 'card');
+    setManualDiscount(0);
+    setManualTaxEnabled(defaultTaxEn);
+    setManualTaxMode('percent');
+    setManualTaxRate(defaultTaxRate);
+    setManualTaxAmount(0);
+    setManualDeductInventory(false);
+    setManualNotes('');
+    setManualPlayers([
+      {
+        name: 'بازیکن ۱',
+        membershipStatus: 'non_member',
+        membershipId: '',
+        duration: 60,
+        durationUnit: 'minutes',
+        hourlyRate: nonMemberRate,
+        discountType: 'percent',
+        discount: 0,
+        finalAmount: nonMemberRate,
+      },
+    ]);
+    setManualCafeItems([]);
+    setManualGameServices([]);
+    setManualNewCafeProdId('');
+    setManualNewCafeTitle('');
+    setManualNewCafePrice('');
+    setManualNewCafeQty(1);
+    setManualNewServiceId('');
+    setManualNewServiceTitle('');
+    setManualNewServicePrice('');
+    setManualNewServiceQty(1);
+    setShowManualModal(true);
+  }
+
+  function handleAddManualPlayerRow() {
+    const { nonMemberRate } = getSettingsRates();
+    setManualPlayers((prev) => {
+      const nextIdx = prev.length + 1;
+      const newRow: InvoicePlayerEntry = {
+        name: `بازیکن ${toPersianDigits(nextIdx)}`,
+        membershipStatus: 'non_member',
+        membershipId: '',
+        duration: 60,
+        durationUnit: 'minutes',
+        hourlyRate: nonMemberRate,
+        discountType: 'percent',
+        discount: 0,
+        finalAmount: nonMemberRate,
+      };
+      newRow.finalAmount = calculatePlayerFinalAmount(newRow);
+      return [...prev, newRow];
+    });
+  }
+
+  function handleRemoveManualPlayerRow(index: number) {
+    setManualPlayers((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  function handleUpdateManualPlayerRow(index: number, patch: Partial<InvoicePlayerEntry>) {
+    const { memberRate, nonMemberRate, memberDiscountPct } = getSettingsRates();
+    setManualPlayers((prev) => {
+      const copy = [...prev];
+      const current = { ...copy[index], ...patch };
+
+      if (patch.membershipStatus !== undefined && patch.membershipStatus !== copy[index].membershipStatus) {
+        if (patch.membershipStatus === 'member') {
+          current.hourlyRate = memberRate;
+          current.discountType = 'percent';
+          current.discount = memberDiscountPct;
+        } else {
+          current.customer_id = undefined;
+          current.membershipId = '';
+          current.membershipLevelName = undefined;
+          current.hourlyRate = nonMemberRate;
+          current.discountType = 'percent';
+          current.discount = 0;
+        }
+      }
+
+      current.finalAmount = calculatePlayerFinalAmount(current);
+      copy[index] = current;
+      return copy;
+    });
+  }
+
+  function handleLinkClubMemberToManualPlayer(index: number, cust: Customer) {
+    const { memberRate, memberDiscountPct } = getSettingsRates();
+    const tierDisc = cust.membership_level?.discount_percent ?? memberDiscountPct;
+    setManualPlayers((prev) => {
+      const copy = [...prev];
+      const current: InvoicePlayerEntry = {
+        ...copy[index],
+        customer_id: cust.id,
+        name: cust.name || copy[index].name,
+        phone: cust.phone || '',
+        membershipStatus: 'member',
+        membershipId: cust.phone || cust.name,
+        membershipLevelName: cust.membership_level?.persian_name || 'عضو باشگاه',
+        hourlyRate: copy[index].hourlyRate || memberRate,
+        discountType: 'percent',
+        discount: Number(tierDisc || 0),
+        finalAmount: 0,
+      };
+      current.finalAmount = calculatePlayerFinalAmount(current);
+      copy[index] = current;
+      return copy;
+    });
+    if (!manualCustomerId) {
+      setManualCustomerId(cust.id);
+    }
+    setManualClubSearchRow(null);
+    setManualClubQuery('');
+  }
+
+  function handleAddManualCafeItem() {
+    const prod = manualNewCafeProdId ? productsList.find((p) => p.id === Number(manualNewCafeProdId)) : undefined;
+    const title = (manualNewCafeTitle || '').trim() || (prod ? (prod.persian_name || prod.name) : '');
+    if (!title) {
+      showToast('لطفاً یک آیتم از منوی کافه انتخاب کنید یا نام آیتم را وارد نمایید', 'error');
+      return;
+    }
+    const qty = Math.max(1, Number(manualNewCafeQty || 1));
+    const unitP = manualNewCafePrice !== '' ? Math.max(0, Number(manualNewCafePrice)) : Number(prod?.price || 0);
+    setManualCafeItems((prev) => [
+      ...prev,
+      {
+        product_id: prod?.id,
+        title,
+        quantity: qty,
+        unit_price: unitP,
+        total_price: Math.round(qty * unitP),
+      },
+    ]);
+    setManualNewCafeProdId('');
+    setManualNewCafeTitle('');
+    setManualNewCafePrice('');
+    setManualNewCafeQty(1);
+  }
+
+  function handleUpdateManualCafeItem(index: number, patch: Partial<{ title: string; quantity: number; unit_price: number }>) {
+    setManualCafeItems((prev) => {
+      const copy = [...prev];
+      const item = { ...copy[index], ...patch };
+      item.quantity = Math.max(1, Number(item.quantity || 1));
+      item.unit_price = Math.max(0, Number(item.unit_price || 0));
+      item.total_price = Math.round(item.quantity * item.unit_price);
+      copy[index] = item;
+      return copy;
+    });
+  }
+
+  function handleRemoveManualCafeItem(index: number) {
+    setManualCafeItems((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  function handleAddManualGameService() {
+    const gsObj = manualNewServiceId ? gameServicesList.find((g) => g.id === Number(manualNewServiceId)) : undefined;
+    const title = (manualNewServiceTitle || '').trim() || (gsObj ? gsObj.name : '');
+    if (!title) {
+      showToast('لطفاً خدمت بردگیم را انتخاب کنید یا عنوان خدمت (مثلاً اجاره بازی / حق سرویس) را بنویسید', 'error');
+      return;
+    }
+    const qty = Math.max(1, Number(manualNewServiceQty || 1));
+    const unitP = manualNewServicePrice !== '' ? Math.max(0, Number(manualNewServicePrice)) : Number(gsObj?.price || 0);
+    setManualGameServices((prev) => [
+      ...prev,
+      {
+        game_service_id: gsObj?.id,
+        title,
+        quantity: qty,
+        unit_price: unitP,
+        total_price: Math.round(qty * unitP),
+      },
+    ]);
+    setManualNewServiceId('');
+    setManualNewServiceTitle('');
+    setManualNewServicePrice('');
+    setManualNewServiceQty(1);
+  }
+
+  function handleUpdateManualGameService(index: number, patch: Partial<{ title: string; quantity: number; unit_price: number }>) {
+    setManualGameServices((prev) => {
+      const copy = [...prev];
+      const item = { ...copy[index], ...patch };
+      item.quantity = Math.max(1, Number(item.quantity || 1));
+      item.unit_price = Math.max(0, Number(item.unit_price || 0));
+      item.total_price = Math.round(item.quantity * item.unit_price);
+      copy[index] = item;
+      return copy;
+    });
+  }
+
+  function handleRemoveManualGameService(index: number) {
+    setManualGameServices((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  async function handleCreateManualInvoice(e: React.FormEvent) {
+    e.preventDefault();
+    if (!manualIsNonBoardgame && manualPlayers.length === 0 && manualGameServices.length === 0 && manualCafeItems.length === 0) {
+      showToast('لطفاً حداقل یک بازیکن، یک سفارش کافه یا یک خدمت بردگیم وارد نمایید', 'error');
+      return;
+    }
+    for (let i = 0; i < manualPlayers.length; i++) {
+      const p = manualPlayers[i];
+      const rNum = toPersianDigits(i + 1);
+      if (!p.duration || Number(p.duration) <= 0) {
+        showToast(`مدت زمان بازی برای بازیکن ردیف ${rNum} باید بزرگتر از صفر باشد`, 'error');
+        return;
+      }
+      if (p.hourlyRate === '' || p.hourlyRate === undefined || Number(p.hourlyRate) < 0) {
+        showToast(`نرخ ساعتی برای بازیکن ردیف ${rNum} نمی‌تواند خالی یا منفی باشد`, 'error');
+        return;
+      }
+    }
+
+    setSavingManual(true);
+    try {
+      const created = await api.invoices.createManual({
+        created_at: manualCreatedAt ? safeIsoString(manualCreatedAt) : undefined,
+        checkout_time: manualCheckoutTime ? safeIsoString(manualCheckoutTime) : (manualCreatedAt ? safeIsoString(manualCreatedAt) : undefined),
+        table_id: manualTableId !== '' ? Number(manualTableId) : undefined,
+        boardgame_id: !manualIsNonBoardgame && manualBoardgameId !== '' ? Number(manualBoardgameId) : undefined,
+        customer_id: manualCustomerId !== '' ? Number(manualCustomerId) : undefined,
+        is_non_boardgame: manualIsNonBoardgame,
+        is_manual: true,
+        is_historical: true,
+        payment_method: manualPaymentMethod,
+        payment_status: 'paid',
+        status: 'PAID',
+        players: manualIsNonBoardgame
+          ? []
+          : manualPlayers.map((p, idx) => ({
+              name: (p.name || '').trim() || `بازیکن ${idx + 1}`,
+              customer_id: p.customer_id,
+              phone: p.phone || p.membershipId || '',
+              membershipStatus: p.membershipStatus,
+              membershipId: (p.membershipId || '').trim(),
+              membershipLevelName: p.membershipLevelName,
+              duration: Number(p.duration),
+              durationUnit: p.durationUnit,
+              hourlyRate: Number(p.hourlyRate),
+              price_at_time_of_invoice: Number(p.hourlyRate),
+              discountType: p.discountType,
+              discount: Number(p.discount || 0),
+              finalAmount: calculatePlayerFinalAmount(p),
+            })),
+        game_service_items: manualGameServices.map((gs) => ({
+          item_type: 'game_service',
+          game_service_id: gs.game_service_id,
+          title: gs.title,
+          quantity: Number(gs.quantity),
+          unit_price: Number(gs.unit_price),
+          price_at_time_of_invoice: Number(gs.unit_price),
+          total_price: Math.round(Number(gs.quantity) * Number(gs.unit_price)),
+        })),
+        cafe_items: manualCafeItems.map((ci) => ({
+          item_type: 'product',
+          product_id: ci.product_id,
+          title: ci.title,
+          quantity: Number(ci.quantity),
+          unit_price: Number(ci.unit_price),
+          price_at_time_of_invoice: Number(ci.unit_price),
+          total_price: Math.round(Number(ci.quantity) * Number(ci.unit_price)),
+        })),
+        discount_amount: Math.max(0, Number(manualDiscount || 0)),
+        tax_enabled: manualTaxEnabled,
+        tax_mode: manualTaxMode,
+        tax_rate: manualTaxMode === 'percent' ? Math.max(0, Number(manualTaxRate || 0)) : 0,
+        tax_amount: manualTaxMode === 'fixed' ? Math.max(0, Number(manualTaxAmount || 0)) : 0,
+        deduct_inventory: manualDeductInventory,
+        notes: manualNotes.trim() || 'فاکتور دستی / قدیمی',
+      });
+
+      showToast(`فاکتور دستی ${created.invoice_number} با موفقیت در تاریخ انتخابی ثبت شد`, 'success');
+      setShowManualModal(false);
+      await loadInvoices(viewMode);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در ثبت فاکتور دستی', 'error');
+    } finally {
+      setSavingManual(false);
+    }
   }
 
   function handleUpdateCafeItemQty(index: number, delta: number) {
@@ -675,20 +1161,38 @@ function safeIsoString(val?: any): string {
         notes: editNotes.trim() || undefined,
         payment_method: editPaymentMethod,
         created_at: editCreatedAt ? safeIsoString(editCreatedAt) : undefined,
+        tax_enabled: editTaxEnabled,
+        tax_mode: editTaxMode,
+        tax_rate: editTaxMode === 'percent' ? Number(editTaxRate || 0) : undefined,
+        tax_amount: editTaxMode === 'fixed' ? Number(editTaxAmount || 0) : undefined,
         cafe_items: editCafeItems.map((it) => ({
           product_id: it.product_id,
           title: it.title,
           quantity: Number(it.quantity),
           unit_price: Number(it.unit_price),
-          total_price: Number(it.quantity) * Number(it.unit_price),
+          price_at_time_of_invoice: Number(it.unit_price),
+          total_price: Math.round(Number(it.quantity) * Number(it.unit_price)),
+        })),
+        extra_game_services: editGameServices.map((gs) => ({
+          item_type: 'game_service',
+          game_service_id: gs.game_service_id,
+          title: gs.title,
+          quantity: Number(gs.quantity),
+          unit_price: Number(gs.unit_price),
+          price_at_time_of_invoice: Number(gs.unit_price),
+          total_price: Math.round(Number(gs.quantity) * Number(gs.unit_price)),
         })),
         players: editPlayers.map((p, idx) => ({
           name: (p.name || '').trim() || `بازیکن ${idx + 1}`,
+          customer_id: p.customer_id,
+          phone: p.phone || p.membershipId || '',
           membershipStatus: p.membershipStatus,
           membershipId: (p.membershipId || '').trim(),
+          membershipLevelName: p.membershipLevelName,
           duration: Number(p.duration),
           durationUnit: p.durationUnit,
           hourlyRate: Number(p.hourlyRate),
+          price_at_time_of_invoice: Number(p.hourlyRate),
           discountType: p.discountType,
           discount: Number(p.discount || 0),
           finalAmount: calculatePlayerFinalAmount(p),
@@ -937,7 +1441,17 @@ function safeIsoString(val?: any): string {
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
-                    {/* Export Excel Button */}
+          {/* Add Manual / Historical Invoice Button */}
+          <button
+            type="button"
+            onClick={openManualInvoiceModal}
+            className="py-2.5 px-4 bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-black rounded-xl flex items-center gap-1.5 shadow-sm transition-all"
+            title="ثبت فاکتور دستی یا قدیمی با تاریخ، بازیکنان، سفارشات و قیمت‌های دلخواه"
+          >
+            <span>➕</span> افزودن فاکتور دستی / قدیمی
+          </button>
+
+          {/* Export Excel Button */}
           <button
             onClick={() => handleExportExcel('all')}
             disabled={exportingExcel}
@@ -1253,7 +1767,14 @@ function safeIsoString(val?: any): string {
                         />
                       </td>
                       <td className="p-3.5 font-mono font-bold text-slate-900">
-                        <span className={isVoid ? 'line-through text-slate-400' : ''}>{inv.invoice_number}</span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={isVoid ? 'line-through text-slate-400' : ''}>{inv.invoice_number}</span>
+                          {(inv.is_manual || inv.is_historical || inv.invoice_number?.startsWith('INV-MAN-')) && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[9px] font-sans font-extrabold">
+                              دستی / قدیمی
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-3.5 font-bold text-slate-700">
                         {getTableDisplayName(inv.table)}
@@ -2009,17 +2530,910 @@ function safeIsoString(val?: any): string {
         </div>
       )}
 
+      {/* ========================================================================= */}
+      {/* MANUAL / HISTORICAL INVOICE CREATION MODAL (ثبت فاکتور دستی / قدیمی)      */}
+      {/* ========================================================================= */}
+      {showManualModal && (() => {
+        const manualPlayersGross = manualIsNonBoardgame
+          ? 0
+          : manualPlayers.reduce((sum, p) => {
+              const dur = Math.max(0, Number(p.duration || 0));
+              const hrs = p.durationUnit === 'hours' ? dur : dur / 60;
+              const rate = Math.max(0, Number(p.hourlyRate === '' ? 0 : p.hourlyRate));
+              return sum + Math.round(hrs * rate);
+            }, 0);
+        const manualPlayersNet = manualIsNonBoardgame
+          ? 0
+          : manualPlayers.reduce((sum, p) => sum + calculatePlayerFinalAmount(p), 0);
+        const manualPlayersDiscountTotal = Math.max(0, manualPlayersGross - manualPlayersNet);
+        const manualExtraServicesTotal = manualGameServices.reduce(
+          (sum, gs) => sum + Math.round(Number(gs.quantity || 1) * Number(gs.unit_price || 0)),
+          0
+        );
+        const manualTotalGameFee = manualPlayersNet + manualExtraServicesTotal;
+        const manualTotalCafeFee = manualCafeItems.reduce(
+          (sum, ci) => sum + Math.round(Number(ci.quantity || 1) * Number(ci.unit_price || 0)),
+          0
+        );
+        const manualSubtotal = manualTotalGameFee + manualTotalCafeFee;
+        const manualOverallDiscount = Math.max(0, Number(manualDiscount || 0));
+        const manualTaxableBase = Math.max(0, manualSubtotal - manualOverallDiscount);
+        const manualComputedTax = manualTaxEnabled
+          ? manualTaxMode === 'fixed'
+            ? Math.max(0, Math.round(Number(manualTaxAmount || 0)))
+            : Math.round(manualTaxableBase * (Math.max(0, Number(manualTaxRate || 0)) / 100))
+          : 0;
+        const manualFinalPayable = Math.max(0, manualTaxableBase + manualComputedTax);
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/70 backdrop-blur-xs animate-fadeIn">
+            <form
+              onSubmit={handleCreateManualInvoice}
+              noValidate
+              className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full p-5 sm:p-6 border border-slate-200 text-xs space-y-5 max-h-[94vh] overflow-y-auto"
+              dir="rtl"
+            >
+              {/* Modal Header */}
+              <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-2xl">📝</span>
+                  <div>
+                    <h2 className="font-black text-base text-slate-900 flex items-center gap-2">
+                      <span>ثبت فاکتور دستی / قدیمی (Historical Invoice)</span>
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 text-[10px] font-extrabold border border-indigo-200">
+                        Snapshot قیمت در لحظه صدور
+                      </span>
+                    </h2>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      ثبت کامل فاکتورهای کاغذی و گذشته با تاریخ دلخواه، نرخ ساعتی و قیمت‌های دستی، اتصال به باشگاه مشتریان و محاسبه آنی
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowManualModal(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 text-base font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* SECTION 1: Date & Time + Table / Game / Payment Method */}
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-extrabold text-slate-900 flex items-center gap-1.5">
+                    <span>📅 ۱. تعیین زمان دقیق فاکتور (در گذشته) و مشخصات پایه</span>
+                  </div>
+                  <label className="inline-flex items-center gap-2 cursor-pointer bg-white px-3 py-1 rounded-lg border border-slate-200 text-[11px] font-bold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={manualIsNonBoardgame}
+                      onChange={(e) => setManualIsNonBoardgame(e.target.checked)}
+                      className="rounded text-indigo-700 w-3.5 h-3.5"
+                    />
+                    <span>فاکتور صرفاً کافه (غیر بردگیم / بدون ورودی بازیکن)</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <ShamsiDateTimePicker
+                      label="تاریخ و ساعت صدور / شروع فاکتور (مبنای گزارش‌گیری مالی):"
+                      value={manualCreatedAt}
+                      onChange={(iso) => {
+                        setManualCreatedAt(iso);
+                        if (!manualCheckoutTime || manualCheckoutTime < iso) {
+                          setManualCheckoutTime(iso);
+                        }
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <ShamsiDateTimePicker
+                      label="تاریخ و ساعت تسویه فاکتور (Checkout Time):"
+                      value={manualCheckoutTime}
+                      onChange={(iso) => setManualCheckoutTime(iso)}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">میز (اختیاری):</label>
+                    <select
+                      value={manualTableId}
+                      onChange={(e) => setManualTableId(e.target.value ? Number(e.target.value) : '')}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-medium"
+                    >
+                      <option value="">بدون میز مشخص</option>
+                      {tablesList.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          میز {toPersianDigits(t.table_number)} {t.name ? `(${t.name})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {!manualIsNonBoardgame && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">بردگیم اصلی میز:</label>
+                      <select
+                        value={manualBoardgameId}
+                        onChange={(e) => setManualBoardgameId(e.target.value ? Number(e.target.value) : '')}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-medium"
+                      >
+                        <option value="">انتخاب بردگیم...</option>
+                        {boardgamesList.map((bg) => (
+                          <option key={bg.id} value={bg.id}>
+                            {bg.persian_name || bg.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">روش پرداخت:</label>
+                    <select
+                      value={manualPaymentMethod}
+                      onChange={(e) => setManualPaymentMethod(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-medium"
+                    >
+                      {paymentMethodsList.length === 0 ? (
+                        <>
+                          <option value="card">کارت‌خوان (POS)</option>
+                          <option value="cash">وجه نقد</option>
+                          <option value="points">امتیاز باشگاه</option>
+                        </>
+                      ) : (
+                        paymentMethodsList.map((pm) => (
+                          <option key={pm.id} value={pm.code}>
+                            {pm.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">مشتری اصلی فاکتور (اختیاری):</label>
+                    <select
+                      value={manualCustomerId}
+                      onChange={(e) => setManualCustomerId(e.target.value ? Number(e.target.value) : '')}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-medium"
+                    >
+                      <option value="">مهمان عادی (یا انتخاب از بازیکنان)</option>
+                      {customersList.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} {c.phone ? `(${toPersianDigits(c.phone)})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 2: Per-Player Management & Customer Club Linkage */}
+              {!manualIsNonBoardgame && (
+                <div className="bg-amber-50/60 p-4 rounded-xl border border-amber-200/80 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-extrabold text-amber-950 text-xs flex items-center gap-1.5">
+                        <span>👥 ۲. مدیریت بازیکنان به صورت جداگانه و اتصال به باشگاه مشتریان</span>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
+                          {toPersianDigits(manualPlayers.length)} بازیکن
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-amber-800 mt-0.5">
+                        نرخ ساعتی هر بازیکن به صورت دستی قابل ویرایش است (Snapshot). با جستجوی موبایل یا نام عضو باشگاه، تخفیف سطح عضویت خودکار اعمال می‌شود.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-amber-950 font-mono font-extrabold bg-white px-2.5 py-1 rounded-lg border border-amber-200">
+                        جمع ورودی بازیکنان: {formatPrice(manualPlayersNet)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleAddManualPlayerRow}
+                        className="py-1.5 px-3 bg-amber-800 hover:bg-amber-900 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 shadow-2xs transition-all"
+                      >
+                        <span>➕</span> افزودن بازیکن
+                      </button>
+                    </div>
+                  </div>
+
+                  {manualPlayers.length === 0 ? (
+                    <div className="py-4 text-center text-slate-500 bg-white rounded-xl border border-dashed border-amber-300 text-[11px] space-y-2">
+                      <div>هیچ بازیکنی در لیست تعریف نشده است.</div>
+                      <button
+                        type="button"
+                        onClick={handleAddManualPlayerRow}
+                        className="py-1.5 px-4 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-lg font-bold text-[11px]"
+                      >
+                        + افزودن اولین بازیکن
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto bg-white rounded-xl border border-amber-200 shadow-2xs">
+                      <table className="w-full text-right text-[11px]">
+                        <thead className="bg-amber-100/70 text-amber-950 font-extrabold border-b border-amber-200">
+                          <tr>
+                            <th className="py-2 px-2 text-center w-8">#</th>
+                            <th className="py-2 px-2 min-w-32">نام بازیکن (اختیاری)</th>
+                            <th className="py-2 px-2 min-w-52">باشگاه مشتریان (جستجوی موبایل / نام)</th>
+                            <th className="py-2 px-2 min-w-32">مدت زمان بازی</th>
+                            <th className="py-2 px-2 min-w-32">نرخ ساعتی دستی (تومان)</th>
+                            <th className="py-2 px-2 min-w-32">تخفیف عضویت / بازیکن</th>
+                            <th className="py-2 px-2 min-w-28 text-left">مبلغ نهایی بازیکن</th>
+                            <th className="py-2 px-2 text-center w-10">حذف</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {manualPlayers.map((player, idx) => {
+                            const rowFinal = calculatePlayerFinalAmount(player);
+                            const matchingMembers =
+                              manualClubSearchRow === idx && manualClubQuery.trim().length > 0
+                                ? customersList
+                                    .filter(
+                                      (c) =>
+                                        (c.name || '').toLowerCase().includes(manualClubQuery.toLowerCase()) ||
+                                        (c.phone || '').includes(manualClubQuery.trim())
+                                    )
+                                    .slice(0, 6)
+                                : [];
+
+                            return (
+                              <tr key={idx} className="hover:bg-amber-50/30 transition-colors align-top">
+                                <td className="py-2.5 px-2 text-center font-mono font-bold text-slate-500">
+                                  {toPersianDigits(idx + 1)}
+                                </td>
+                                <td className="py-2 px-2">
+                                  <input
+                                    type="text"
+                                    value={player.name || ''}
+                                    onChange={(e) => handleUpdateManualPlayerRow(idx, { name: e.target.value })}
+                                    placeholder={`بازیکن ${toPersianDigits(idx + 1)}`}
+                                    className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium"
+                                  />
+                                </td>
+                                <td className="py-2 px-2 relative">
+                                  <div className="space-y-1">
+                                    <div className="flex items-center gap-1">
+                                      <select
+                                        value={player.membershipStatus}
+                                        onChange={(e) =>
+                                          handleUpdateManualPlayerRow(idx, {
+                                            membershipStatus: e.target.value as 'member' | 'non_member',
+                                          })
+                                        }
+                                        className={`px-2 py-1.5 border rounded-lg font-bold text-[10px] ${
+                                          player.membershipStatus === 'member'
+                                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                                            : 'bg-slate-50 border-slate-200 text-slate-700'
+                                        }`}
+                                      >
+                                        <option value="non_member">غیرعضو</option>
+                                        <option value="member">⭐ عضو باشگاه</option>
+                                      </select>
+
+                                      <input
+                                        type="text"
+                                        value={
+                                          manualClubSearchRow === idx
+                                            ? manualClubQuery
+                                            : player.membershipId || ''
+                                        }
+                                        onFocus={() => {
+                                          setManualClubSearchRow(idx);
+                                          setManualClubQuery(player.membershipId || '');
+                                        }}
+                                        onChange={(e) => {
+                                          setManualClubSearchRow(idx);
+                                          setManualClubQuery(e.target.value);
+                                          handleUpdateManualPlayerRow(idx, {
+                                            membershipId: e.target.value,
+                                            phone: e.target.value,
+                                          });
+                                        }}
+                                        placeholder="🔍 موبایل یا نام عضو..."
+                                        className="flex-1 px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-[10px] font-mono"
+                                      />
+                                    </div>
+
+                                    {player.customer_id && (
+                                      <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 text-emerald-900 px-2 py-0.5 rounded text-[10px] font-bold">
+                                        <span>
+                                          ✓ متصل به باشگاه {player.membershipLevelName ? `(${player.membershipLevelName})` : ''}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleUpdateManualPlayerRow(idx, {
+                                              customer_id: undefined,
+                                              membershipStatus: 'non_member',
+                                              membershipId: '',
+                                              membershipLevelName: undefined,
+                                              discount: 0,
+                                            })
+                                          }
+                                          className="text-rose-600 hover:text-rose-800 mr-1"
+                                          title="قطع اتصال از عضو باشگاه"
+                                        >
+                                          ✕
+                                        </button>
+                                      </div>
+                                    )}
+
+                                    {matchingMembers.length > 0 && (
+                                      <div className="z-30 mt-1 bg-white border border-emerald-300 rounded-lg shadow-lg max-h-36 overflow-y-auto divide-y divide-slate-100">
+                                        {matchingMembers.map((cust) => (
+                                          <button
+                                            key={cust.id}
+                                            type="button"
+                                            onClick={() => handleLinkClubMemberToManualPlayer(idx, cust)}
+                                            className="w-full text-right px-2.5 py-1.5 hover:bg-emerald-50 flex items-center justify-between text-[10px]"
+                                          >
+                                            <div>
+                                              <span className="font-bold text-slate-900">{cust.name}</span>
+                                              {cust.phone && (
+                                                <span className="text-slate-500 font-mono mr-1.5">
+                                                  ({toPersianDigits(cust.phone)})
+                                                </span>
+                                              )}
+                                            </div>
+                                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold">
+                                              {cust.membership_level?.persian_name || 'عضو'} (
+                                              {toPersianDigits(cust.membership_level?.discount_percent ?? 0)}٪ تخفیف)
+                                            </span>
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-2 px-2">
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      step="any"
+                                      required
+                                      value={player.duration}
+                                      onChange={(e) =>
+                                        handleUpdateManualPlayerRow(idx, {
+                                          duration: Number(e.target.value),
+                                        })
+                                      }
+                                      className="w-16 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-left font-mono font-bold"
+                                    />
+                                    <select
+                                      value={player.durationUnit}
+                                      onChange={(e) => {
+                                        const newUnit = e.target.value as 'minutes' | 'hours';
+                                        let newDur = player.duration;
+                                        if (player.durationUnit === 'minutes' && newUnit === 'hours') {
+                                          newDur = Math.round((player.duration / 60) * 100) / 100;
+                                        } else if (player.durationUnit === 'hours' && newUnit === 'minutes') {
+                                          newDur = Math.round(player.duration * 60);
+                                        }
+                                        handleUpdateManualPlayerRow(idx, { durationUnit: newUnit, duration: newDur });
+                                      }}
+                                      className="px-1.5 py-1.5 bg-slate-100 border border-slate-200 rounded-lg text-[10px] font-bold"
+                                    >
+                                      <option value="minutes">دقیقه</option>
+                                      <option value="hours">ساعت</option>
+                                    </select>
+                                  </div>
+                                </td>
+                                <td className="py-2 px-2">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    required
+                                    value={player.hourlyRate}
+                                    onChange={(e) =>
+                                      handleUpdateManualPlayerRow(idx, {
+                                        hourlyRate: e.target.value === '' ? '' : Number(e.target.value),
+                                      })
+                                    }
+                                    className="w-28 px-2 py-1.5 bg-white border border-amber-300 rounded-lg text-left font-mono font-bold text-slate-900"
+                                    title="نرخ ساعتی قدیمی یا توافقی این بازیکن (Snapshot)"
+                                  />
+                                </td>
+                                <td className="py-2 px-2">
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      value={player.discount}
+                                      onChange={(e) =>
+                                        handleUpdateManualPlayerRow(idx, {
+                                          discount: Math.max(0, Number(e.target.value)),
+                                        })
+                                      }
+                                      className="w-16 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-left font-mono"
+                                    />
+                                    <select
+                                      value={player.discountType}
+                                      onChange={(e) =>
+                                        handleUpdateManualPlayerRow(idx, {
+                                          discountType: e.target.value as 'percent' | 'fixed',
+                                        })
+                                      }
+                                      className="px-1.5 py-1.5 bg-slate-100 border border-slate-200 rounded-lg text-[10px] font-bold"
+                                    >
+                                      <option value="percent">٪ درصد</option>
+                                      <option value="fixed">تومان</option>
+                                    </select>
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-2 text-left font-mono font-extrabold text-amber-950">
+                                  {formatPrice(rowFinal)}
+                                </td>
+                                <td className="py-2 px-2 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveManualPlayerRow(idx)}
+                                    className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg font-bold"
+                                    title="حذف ردیف بازیکن"
+                                  >
+                                    🗑️
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* SECTION 3: Boardgame Services (اجاره بازی، حق سرویس، ایونت/مافیا با قیمت قابل ویرایش دستی) */}
+              <div className="bg-indigo-50/50 p-4 rounded-xl border border-indigo-200/80 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-extrabold text-indigo-950 text-xs flex items-center gap-1.5">
+                      <span>🎯 ۳. خدمات بردگیم و سرویس میز (اجاره بازی، حق سرویس، مافیا/ایونت)</span>
+                    </div>
+                    <p className="text-[10px] text-indigo-800/80 mt-0.5">
+                      می‌توانید از لیست خدمات انتخاب کنید یا عنوان دلخواه بنویسید؛ قیمت واحد هر خدمت به صورت دستی قابل ویرایش است.
+                    </p>
+                  </div>
+                  <span className="text-xs text-indigo-950 font-mono font-extrabold bg-white px-2.5 py-1 rounded-lg border border-indigo-200">
+                    جمع خدمات بردگیم: {formatPrice(manualExtraServicesTotal)}
+                  </span>
+                </div>
+
+                {manualGameServices.length > 0 && (
+                  <div className="space-y-1.5">
+                    {manualGameServices.map((gs, idx) => (
+                      <div
+                        key={idx}
+                        className="bg-white p-2.5 rounded-lg border border-indigo-200 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-[11px]"
+                      >
+                        <input
+                          type="text"
+                          value={gs.title}
+                          onChange={(e) => handleUpdateManualGameService(idx, { title: e.target.value })}
+                          className="font-bold text-slate-900 flex-1 min-w-36 px-2 py-1 bg-slate-50 border border-slate-200 rounded"
+                          placeholder="عنوان خدمت..."
+                        />
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-slate-500 text-[10px]">قیمت واحد (تومان):</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={gs.unit_price}
+                            onChange={(e) => handleUpdateManualGameService(idx, { unit_price: Number(e.target.value) })}
+                            className="w-28 px-2 py-1 bg-indigo-50/50 border border-indigo-300 rounded text-left font-mono font-bold"
+                          />
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-slate-500 text-[10px]">تعداد:</span>
+                          <input
+                            type="number"
+                            min="1"
+                            value={gs.quantity}
+                            onChange={(e) => handleUpdateManualGameService(idx, { quantity: Number(e.target.value) })}
+                            className="w-16 px-2 py-1 bg-slate-50 border border-slate-200 rounded text-center font-mono font-bold"
+                          />
+                        </div>
+                        <div className="font-mono font-extrabold text-indigo-950 min-w-24 text-left">
+                          {formatPrice(gs.total_price)}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveManualGameService(idx)}
+                          className="text-rose-500 hover:text-rose-700 p-1 font-bold"
+                          title="حذف خدمت"
+                        >
+                          🗑️
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end pt-1">
+                  <div className="sm:col-span-3">
+                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">انتخاب از خدمات تعریف‌شده:</label>
+                    <select
+                      value={manualNewServiceId}
+                      onChange={(e) => {
+                        const val = e.target.value ? Number(e.target.value) : '';
+                        setManualNewServiceId(val);
+                        if (val !== '') {
+                          const found = gameServicesList.find((g) => g.id === val);
+                          if (found) {
+                            setManualNewServiceTitle(found.name);
+                            setManualNewServicePrice(found.price);
+                          }
+                        }
+                      }}
+                      className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                    >
+                      <option value="">انتخاب یا تایپ دستی...</option>
+                      {gameServicesList.map((gs) => (
+                        <option key={gs.id} value={gs.id}>
+                          {gs.name} — {formatPrice(gs.price)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">عنوان خدمت (مثلاً اجاره بازی / حق سرویس):</label>
+                    <input
+                      type="text"
+                      value={manualNewServiceTitle}
+                      onChange={(e) => setManualNewServiceTitle(e.target.value)}
+                      placeholder="مثلاً اجاره بردگیم / حق سرویس..."
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">قیمت واحد دستی (تومان):</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={manualNewServicePrice}
+                      onChange={(e) => setManualNewServicePrice(e.target.value === '' ? '' : Number(e.target.value))}
+                      placeholder="قیمت در آن تاریخ"
+                      className="w-full px-2 py-1.5 bg-white border border-indigo-300 rounded-lg text-left font-mono font-bold"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">تعداد:</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={manualNewServiceQty}
+                      onChange={(e) => setManualNewServiceQty(Math.max(1, Number(e.target.value)))}
+                      className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-center font-mono"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <button
+                      type="button"
+                      onClick={handleAddManualGameService}
+                      className="w-full py-1.5 px-3 bg-indigo-700 hover:bg-indigo-800 text-white rounded-lg font-bold text-xs shadow-2xs transition-all"
+                    >
+                      + افزودن خدمت
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 4: Cafe Orders (غذا و نوشیدنی با قیمت واحد کاملاً قابل ویرایش دستی) */}
+              <div className="bg-emerald-50/50 p-4 rounded-xl border border-emerald-200/80 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-extrabold text-emerald-950 text-xs flex items-center gap-1.5">
+                      <span>☕ ۴. سفارشات کافه (غذا و نوشیدنی با قابلیت ویرایش دستی قیمت قدیمی)</span>
+                    </div>
+                    <p className="text-[10px] text-emerald-800/80 mt-0.5">
+                      با انتخاب آیتم از منو، قیمت فعلی به عنوان پیشنهاد اولیه درج می‌شود اما می‌توانید قیمت زمان صدور فاکتور را دستی وارد یا ویرایش کنید.
+                    </p>
+                  </div>
+                  <span className="text-xs text-emerald-950 font-mono font-extrabold bg-white px-2.5 py-1 rounded-lg border border-emerald-200">
+                    جمع کل سفارشات کافه: {formatPrice(manualTotalCafeFee)}
+                  </span>
+                </div>
+
+                {manualCafeItems.length > 0 && (
+                  <div className="space-y-1.5">
+                    {manualCafeItems.map((ci, idx) => (
+                      <div
+                        key={idx}
+                        className="bg-white p-2.5 rounded-lg border border-emerald-200 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-[11px]"
+                      >
+                        <input
+                          type="text"
+                          value={ci.title}
+                          onChange={(e) => handleUpdateManualCafeItem(idx, { title: e.target.value })}
+                          className="font-bold text-slate-900 flex-1 min-w-36 px-2 py-1 bg-slate-50 border border-slate-200 rounded"
+                        />
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-slate-500 text-[10px]">قیمت واحد دستی (تومان):</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={ci.unit_price}
+                            onChange={(e) => handleUpdateManualCafeItem(idx, { unit_price: Number(e.target.value) })}
+                            className="w-28 px-2 py-1 bg-emerald-50/50 border border-emerald-300 rounded text-left font-mono font-bold"
+                            title="قیمت واحد در زمان صدور فاکتور (Snapshot)"
+                          />
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-slate-500 text-[10px]">تعداد:</span>
+                          <input
+                            type="number"
+                            min="1"
+                            value={ci.quantity}
+                            onChange={(e) => handleUpdateManualCafeItem(idx, { quantity: Number(e.target.value) })}
+                            className="w-16 px-2 py-1 bg-slate-50 border border-slate-200 rounded text-center font-mono font-bold"
+                          />
+                        </div>
+                        <div className="font-mono font-extrabold text-emerald-950 min-w-24 text-left">
+                          {formatPrice(ci.total_price)}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveManualCafeItem(idx)}
+                          className="text-rose-500 hover:text-rose-700 p-1 font-bold"
+                          title="حذف سفارش"
+                        >
+                          🗑️
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end pt-1">
+                  <div className="sm:col-span-3">
+                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">انتخاب از منوی کافه:</label>
+                    <select
+                      value={manualNewCafeProdId}
+                      onChange={(e) => {
+                        const val = e.target.value ? Number(e.target.value) : '';
+                        setManualNewCafeProdId(val);
+                        if (val !== '') {
+                          const found = productsList.find((p) => p.id === val);
+                          if (found) {
+                            setManualNewCafeTitle(found.persian_name || found.name);
+                            setManualNewCafePrice(found.price);
+                          }
+                        }
+                      }}
+                      className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                    >
+                      <option value="">انتخاب از منو یا تایپ دستی...</option>
+                      {productsList.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.persian_name || p.name} — {formatPrice(p.price)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">نام سفارش (قابل ویرایش):</label>
+                    <input
+                      type="text"
+                      value={manualNewCafeTitle}
+                      onChange={(e) => setManualNewCafeTitle(e.target.value)}
+                      placeholder="نام غذا یا نوشیدنی..."
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">قیمت واحد دستی (تومان):</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={manualNewCafePrice}
+                      onChange={(e) => setManualNewCafePrice(e.target.value === '' ? '' : Number(e.target.value))}
+                      placeholder="قیمت قدیمی/دستی"
+                      className="w-full px-2 py-1.5 bg-white border border-emerald-300 rounded-lg text-left font-mono font-bold"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">تعداد:</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={manualNewCafeQty}
+                      onChange={(e) => setManualNewCafeQty(Math.max(1, Number(e.target.value)))}
+                      className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-center font-mono"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <button
+                      type="button"
+                      onClick={handleAddManualCafeItem}
+                      className="w-full py-1.5 px-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold text-xs shadow-2xs transition-all"
+                    >
+                      + افزودن سفارش
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 5: Tax (مالیات دستی - درصدی یا مبلغ ثابت) & Overall Discount & Notes */}
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-extrabold text-slate-800">
+                    ۴. تنظیمات مالیات (Tax) برای این فاکتور:
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={manualTaxEnabled}
+                      onChange={(e) => setManualTaxEnabled(e.target.checked)}
+                      className="rounded text-amber-800 w-4 h-4"
+                    />
+                    <span>اعمال مالیات روی این فاکتور</span>
+                  </label>
+                  {manualTaxEnabled && (
+                    <div className="flex items-center gap-1.5 pt-1">
+                      <select
+                        value={manualTaxMode}
+                        onChange={(e) => setManualTaxMode(e.target.value as 'percent' | 'fixed')}
+                        className="px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-bold"
+                      >
+                        <option value="percent">درصد مالیات (٪)</option>
+                        <option value="fixed">مبلغ ثابت مالیات (تومان)</option>
+                      </select>
+                      {manualTaxMode === 'percent' ? (
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="any"
+                          value={manualTaxRate}
+                          onChange={(e) => setManualTaxRate(Math.max(0, Number(e.target.value)))}
+                          className="w-24 px-2 py-1.5 bg-white border border-amber-300 rounded-lg text-left font-mono font-bold"
+                        />
+                      ) : (
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={manualTaxAmount}
+                          onChange={(e) => setManualTaxAmount(Math.max(0, Number(e.target.value)))}
+                          className="w-28 px-2 py-1.5 bg-white border border-amber-300 rounded-lg text-left font-mono font-bold"
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-extrabold text-slate-800">
+                    تخفیف کلی فاکتور (علاوه بر تخفیف بازیکنان - تومان):
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={manualDiscount}
+                    onChange={(e) => setManualDiscount(Math.max(0, Number(e.target.value)))}
+                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono font-bold"
+                  />
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-[11px] font-medium text-slate-600 pt-1">
+                    <input
+                      type="checkbox"
+                      checked={manualDeductInventory}
+                      onChange={(e) => setManualDeductInventory(e.target.checked)}
+                      className="rounded text-emerald-700 w-3.5 h-3.5"
+                    />
+                    <span>کسر مواد اولیه سفارشات کافه از موجودی انبار فعلی</span>
+                  </label>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-extrabold text-slate-800">توضیحات / شماره رسید کاغذی:</label>
+                  <textarea
+                    rows={2}
+                    value={manualNotes}
+                    onChange={(e) => setManualNotes(e.target.value)}
+                    placeholder="مثلاً: ثبت از روی فیش کاغذی شماره ۱۲۴..."
+                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* SECTION 6: Real-time Live Calculation Summary Footer */}
+              <div className="bg-slate-900 text-white p-4 rounded-2xl border border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                  <span className="font-extrabold text-amber-400 text-xs flex items-center gap-1.5">
+                    <span>🧮 ۵. نمایش زنده (Real-time) محاسبات فاکتور دستی</span>
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    مبلغ نهایی = (جمع بردگیم + جمع سفارشات + مالیات) - تخفیف کل
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-[11px]">
+                  <div className="bg-slate-800/80 p-2.5 rounded-xl">
+                    <span className="text-slate-400 block text-[10px]">ورودی بازیکنان (خالص):</span>
+                    <span className="font-mono font-bold text-amber-200">{formatPrice(manualPlayersNet)}</span>
+                    {manualPlayersDiscountTotal > 0 && (
+                      <span className="block text-[9px] text-emerald-400 font-mono">
+                        (کسر تخفیف اعضا: {formatPrice(manualPlayersDiscountTotal)})
+                      </span>
+                    )}
+                  </div>
+                  <div className="bg-slate-800/80 p-2.5 rounded-xl">
+                    <span className="text-slate-400 block text-[10px]">خدمات بردگیم میز:</span>
+                    <span className="font-mono font-bold text-indigo-200">{formatPrice(manualExtraServicesTotal)}</span>
+                  </div>
+                  <div className="bg-slate-800/80 p-2.5 rounded-xl">
+                    <span className="text-slate-400 block text-[10px]">جمع کل سفارشات کافه:</span>
+                    <span className="font-mono font-bold text-emerald-200">{formatPrice(manualTotalCafeFee)}</span>
+                  </div>
+                  <div className="bg-slate-800/80 p-2.5 rounded-xl">
+                    <span className="text-slate-400 block text-[10px]">تخفیف کل فاکتور:</span>
+                    <span className="font-mono font-bold text-rose-300">-{formatPrice(manualOverallDiscount)}</span>
+                  </div>
+                  <div className="bg-slate-800/80 p-2.5 rounded-xl">
+                    <span className="text-slate-400 block text-[10px]">مالیات (Tax):</span>
+                    <span className="font-mono font-bold text-amber-300">+{formatPrice(manualComputedTax)}</span>
+                  </div>
+                  <div className="bg-amber-950/90 border border-amber-500/50 p-2.5 rounded-xl">
+                    <span className="text-amber-300 block text-[10px] font-bold">مبلغ نهایی قابل پرداخت:</span>
+                    <span className="font-mono font-black text-amber-400 text-sm">{formatPrice(manualFinalPayable)}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Submit / Cancel Buttons */}
+              <div className="flex items-center gap-3 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowManualModal(false)}
+                  className="py-2.5 px-5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs"
+                >
+                  انصراف
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingManual}
+                  className="flex-1 py-2.5 px-6 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl font-black text-xs shadow-md disabled:opacity-50 transition-all"
+                >
+                  {savingManual ? 'در حال ثبت فاکتور دستی و محاسبه امتیازات...' : '✅ ثبت نهایی فاکتور دستی / قدیمی در سیستم'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
+
       {/* Edit Modal */}
       {editInvoice && (() => {
-        const calcGameServiceFee = (editPlayers || []).reduce(
+        const calcPlayersFee = (editPlayers || []).reduce(
           (acc, p) => acc + calculatePlayerFinalAmount(p),
           0
         );
+        const calcExtraServicesFee = (editGameServices || []).reduce(
+          (acc, gs) => acc + (gs.total_price || ((gs.quantity || 1) * (gs.unit_price || 0)) || 0),
+          0
+        );
+        const calcGameServiceFee = calcPlayersFee + calcExtraServicesFee;
         const calcOrdersFee = (editCafeItems || []).reduce((acc, it) => acc + (it.total_price || ((it.quantity || 1) * (it.unit_price || 0)) || 0), 0);
         const calcSubtotal = calcGameServiceFee + calcOrdersFee;
         const calcTaxableBase = Math.max(0, calcSubtotal - (editDiscount || 0));
-        const calcTaxRate = editInvoice.tax_enabled ? (editInvoice.tax_rate || settings?.tax_percent || 0) : 0;
-        const calcTaxAmount = editInvoice.tax_enabled ? Math.round(calcTaxableBase * (calcTaxRate / 100)) : 0;
+        const calcTaxRate = editTaxEnabled ? Number(editTaxRate || 0) : 0;
+        const calcTaxAmount = editTaxEnabled
+          ? (editTaxMode === 'fixed' ? Math.max(0, Math.round(Number(editTaxAmount || 0))) : Math.round(calcTaxableBase * (calcTaxRate / 100)))
+          : 0;
         const calcFinalAmount = calcTaxableBase + calcTaxAmount;
 
         return (
@@ -2334,8 +3748,17 @@ function safeIsoString(val?: any): string {
                         className="bg-white p-2.5 rounded-lg border border-slate-200 flex items-center justify-between gap-2 text-[11px]"
                       >
                         <div className="font-bold text-slate-800 flex-1 truncate">{item.title}</div>
-                        <div className="text-slate-500 font-mono text-[10px] shrink-0">
-                          فی: {formatPrice(item.unit_price)}
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-slate-500 text-[10px]">فی:</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={item.unit_price}
+                            onChange={(e) => handleUpdateCafeItemPrice(idx, Number(e.target.value))}
+                            className="w-24 px-2 py-0.5 bg-slate-50 border border-slate-200 rounded text-left font-mono font-bold text-[11px]"
+                            title="ویرایش دستی قیمت واحد این آیتم برای این فاکتور"
+                          />
                         </div>
                         <div className="flex items-center border border-slate-200 rounded-md bg-slate-50 overflow-hidden shrink-0">
                           <button

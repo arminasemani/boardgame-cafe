@@ -19,3 +19,12 @@ class User(Base):
     # Relationships
     employee = relationship("Employee", back_populates="user", uselist=False)
     audit_logs = relationship("AuditLog", back_populates="user")
+    boardgame_links = relationship(
+        "BoardgamePersonnel",
+        back_populates="user",
+        cascade="all, delete-orphan"
+    )
+
+    @property
+    def teachable_boardgames(self):
+        return [link.boardgame for link in (self.boardgame_links or []) if link.boardgame]

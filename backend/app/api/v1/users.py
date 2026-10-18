@@ -4,6 +4,14 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_db, require_admin, get_current_user
 from app.core.security import get_password_hash
 from app.models.user import User
+from app.models.employee import Employee
+from app.models.boardgame import BoardgamePersonnel
+from app.models.session import GameSession, GameSessionSegment, Checkout
+from app.models.order import Order
+from app.models.invoice import Invoice, Payment
+from app.models.inventory import StockReceipt, InventoryTransaction, InventoryDiscrepancy
+from app.models.printer import KitchenTicket
+from app.models.audit import AuditLog
 from app.schemas.user import UserOut, UserCreate, UserUpdate
 from app.services.audit_service import log_action
 
@@ -81,7 +89,24 @@ def delete_user(
         raise HTTPException(status_code=404, detail="کاربر یافت نشد")
     if user.id == admin.id:
         raise HTTPException(status_code=400, detail="نمی‌توانید حساب کاربری خودتان را حذف کنید")
-        
+
+    # Explicitly detach user references across all tables so no dangling foreign keys remain
+    db.query(Employee).filter(Employee.user_id == user_id).update({Employee.user_id: None}, synchronize_session=False)
+    db.query(BoardgamePersonnel).filter(BoardgamePersonnel.user_id == user_id).delete(synchronize_session=False)
+    db.query(GameSession).filter(GameSession.staff_user_id == user_id).update({GameSession.staff_user_id: None}, synchronize_session=False)
+    db.query(GameSessionSegment).filter(GameSessionSegment.created_by_id == user_id).update({GameSessionSegment.created_by_id: None}, synchronize_session=False)
+    db.query(Checkout).filter(Checkout.staff_user_id == user_id).update({Checkout.staff_user_id: None}, synchronize_session=False)
+    db.query(Order).filter(Order.staff_user_id == user_id).update({Order.staff_user_id: None}, synchronize_session=False)
+    db.query(Invoice).filter(Invoice.created_by_id == user_id).update({Invoice.created_by_id: None}, synchronize_session=False)
+    db.query(Invoice).filter(Invoice.voided_by_id == user_id).update({Invoice.voided_by_id: None}, synchronize_session=False)
+    db.query(Payment).filter(Payment.staff_user_id == user_id).update({Payment.staff_user_id: None}, synchronize_session=False)
+    db.query(StockReceipt).filter(StockReceipt.created_by_id == user_id).update({StockReceipt.created_by_id: None}, synchronize_session=False)
+    db.query(InventoryTransaction).filter(InventoryTransaction.created_by_id == user_id).update({InventoryTransaction.created_by_id: None}, synchronize_session=False)
+    db.query(InventoryTransaction).filter(InventoryTransaction.deleted_by_id == user_id).update({InventoryTransaction.deleted_by_id: None}, synchronize_session=False)
+    db.query(InventoryDiscrepancy).filter(InventoryDiscrepancy.resolved_by_id == user_id).update({InventoryDiscrepancy.resolved_by_id: None}, synchronize_session=False)
+    db.query(KitchenTicket).filter(KitchenTicket.created_by_id == user_id).update({KitchenTicket.created_by_id: None}, synchronize_session=False)
+    db.query(AuditLog).filter(AuditLog.user_id == user_id).update({AuditLog.user_id: None}, synchronize_session=False)
+
     username = user.username
     db.delete(user)
     db.commit()
