@@ -42,3 +42,12 @@ class AddShelfSlotRequest(BaseModel):
     level: int = Field(default=1, ge=0, description="شماره طبقه (می‌تواند از ۰ به بالا باشد)")
     position: Optional[int] = Field(default=None, ge=0)
     label: Optional[str] = None
+
+
+class MoveBoardgamePositionRequest(BaseModel):
+    boardgame_id: int = Field(..., description="شناسه بردگیم مورد نظر برای جابجایی")
+    target_shelf_id: Optional[int] = Field(default=None, description="شناسه قفسه مقصد (یا خالی برای خارج کردن از قفسه)")
+    target_level: Optional[int] = Field(default=None, ge=0, description="شماره طبقه مقصد")
+    target_position: Optional[int] = Field(default=None, ge=1, description="شماره جایگاه مقصد در طبقه (۱ به بالا)")
+    target_position_id: Optional[int] = Field(default=None, description="شناسه جایگاه مقصد")
+    unassign: bool = Field(default=False, description="خارج کردن بازی از قفسه")

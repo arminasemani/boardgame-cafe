@@ -216,6 +216,14 @@ export const api = {
       request<any>(`/shelves/${shelfId}/positions`, { method: 'POST', body: JSON.stringify(data) }),
     deletePosition: (positionId: number) => request<any>(`/shelves/positions/${positionId}`, { method: 'DELETE' }),
     delete: (shelfId: number, force: boolean = true) => request<any>(`/shelves/${shelfId}?force=${force}`, { method: 'DELETE' }),
+    moveBoardgame: (data: {
+      boardgame_id: number;
+      target_shelf_id?: number | null;
+      target_level?: number | null;
+      target_position?: number | null;
+      target_position_id?: number | null;
+      unassign?: boolean;
+    }) => request<any>('/shelves/move-boardgame', { method: 'POST', body: JSON.stringify(data) }),
   },
 
   sessions: {

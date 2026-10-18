@@ -1,4 +1,6 @@
 import datetime
+import json
+import re
 from typing import List, Dict, Any, Optional
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
@@ -27,6 +29,18 @@ class BoardgamePersonnel(Base):
     boardgame = relationship("Boardgame", back_populates="personnel_links")
     user = relationship("User", back_populates="boardgame_links")
     employee = relationship("Employee", back_populates="boardgame_links")
+
+
+def strip_slot_from_position_label(raw_label: Optional[str]) -> str:
+    """حذف بخش «جایگاه X» از متن موقعیت برای ارسال صرفاً «قفسه و طبقه» به گوگل شیت."""
+    if not raw_label:
+        return ""
+    cleaned = re.sub(
+        r"\s*(?:←|->|-|–|—|/|\|)?\s*جایگاه\s*[۰-۹0-9]+.*$",
+        "",
+        str(raw_label),
+    ).strip()
+    return cleaned
 
 
 class Boardgame(Base):
@@ -58,6 +72,7 @@ class Boardgame(Base):
         default="cafe"
     )  # cafe (کافه), personnel (پرسنل), club_member (عضو باشگاه), external (شخص خارجی)
     is_original = Column(Boolean, nullable=False, default=True)  # Original: بله (True -> yes) / خیر (False -> no)
+    personnel_json = Column(Text, nullable=True)                 # JSON snapshot of trainer personnel for backup resilience
 
     # Usage stats
     times_played = Column(Integer, default=0, nullable=False)         # session count
@@ -89,11 +104,33 @@ class Boardgame(Base):
 
     @property
     def position_display(self) -> str:
-        """مکان قرارگیری بازی در کافه (برای ستون Position در گوگل شیت)"""
+        """مکان قرارگیری کامل بازی در کافه (برای نمایش در داخل نرم‌افزار)"""
         if self.shelf_position and getattr(self.shelf_position, "label", None):
             return self.shelf_position.label
         if self.custom_position_text:
             return self.custom_position_text
+        return "نامشخص"
+
+    @property
+    def sheet_position_display(self) -> str:
+        """
+        موقعیت بازی برای ارسال به Google Sheets (صرفاً شامل قفسه و طبقه، بدون جایگاه):
+        مثال: «قفسه A ← طبقه 2»
+        """
+        if self.shelf_position:
+            shelf_obj = getattr(self.shelf_position, "shelf", None)
+            lvl = getattr(self.shelf_position, "level", None)
+            if shelf_obj and getattr(shelf_obj, "name", None) and lvl is not None:
+                return f"{shelf_obj.name} ← طبقه {lvl}"
+            lbl = getattr(self.shelf_position, "label", None)
+            if lbl:
+                stripped = strip_slot_from_position_label(lbl)
+                if stripped:
+                    return stripped
+        if self.custom_position_text:
+            stripped = strip_slot_from_position_label(self.custom_position_text)
+            if stripped:
+                return stripped
         return "نامشخص"
 
     @property
@@ -133,6 +170,23 @@ class Boardgame(Base):
                     "role": "staff",
                     "is_active": True,
                 })
+        if not result and self.personnel_json:
+            try:
+                parsed = json.loads(self.personnel_json)
+                if isinstance(parsed, list):
+                    for item in parsed:
+                        if isinstance(item, dict) and item.get("full_name"):
+                            result.append({
+                                "id": int(item.get("id") or item.get("user_id") or item.get("employee_id") or 0),
+                                "user_id": item.get("user_id"),
+                                "employee_id": item.get("employee_id"),
+                                "full_name": str(item.get("full_name")),
+                                "username": str(item.get("username") or ""),
+                                "role": str(item.get("role") or "staff"),
+                                "is_active": bool(item.get("is_active", True)),
+                            })
+            except Exception:
+                pass
         return result
 
     @property
@@ -142,12 +196,25 @@ class Boardgame(Base):
             pid = link.user_id or link.employee_id
             if pid and pid not in ids:
                 ids.append(pid)
+        if not ids and self.personnel_json:
+            try:
+                parsed = json.loads(self.personnel_json)
+                if isinstance(parsed, list):
+                    for item in parsed:
+                        if isinstance(item, dict):
+                            pid = item.get("user_id") or item.get("id") or item.get("employee_id")
+                            if pid and int(pid) not in ids:
+                                ids.append(int(pid))
+                        elif isinstance(item, int) and item not in ids:
+                            ids.append(item)
+            except Exception:
+                pass
         return ids
 
     def to_google_sheet_row(self) -> List[Any]:
         """
         نگاشت دقیق به ردیف Google Sheets طبق فرمت ۹ ستونی درخواستی:
-        Number(int), Name(string), Original(yes/no), Owener(string), Position(string),
+        Number(int), Name(string), Original(yes/no), Owener(string), Position(string - فقط قفسه و طبقه),
         Genre(string), total playtime(minute), session count(int), is playing(yes/no)
         """
         return [
@@ -155,7 +222,7 @@ class Boardgame(Base):
             str(self.persian_name or self.name or ""),
             "yes" if bool(self.is_original) else "no",
             str(self.owner_name or "کافه"),
-            str(self.position_display),
+            str(self.sheet_position_display),
             str(self.category or "استراتژی"),
             int(round(float(self.total_play_minutes or 0.0))),
             int(self.times_played or 0),
