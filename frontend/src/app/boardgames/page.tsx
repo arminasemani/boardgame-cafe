@@ -907,12 +907,12 @@ export default function BoardgamesPage() {
                     onChange={(e) => setFormCategory(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
                   >
-                    <option value="استراتژی">استراتژی</option>
-                    <option value="خانوادگی">خانوادگی</option>
-                    <option value="دورهمی">دورهمی</option>
-                    <option value="کارتی">کارتی</option>
-                    <option value="معمایی">معمایی</option>
-                    <option value="مافیا و نقش‌مخفی">مافیا و نقش‌مخفی</option>
+                    <option value="انتزاعی و کلاسیک">انتزاعی و کلاسیک</option>
+                    <option value="نقش مخفی بلوف و استنتاجی">نقش مخفی بلوف و استنتاجی</option>
+                    <option value="خانوادگی و کارتی سبک">خانوادگی و کارتی سبک</option>
+                    <option value="پارتی و دورهمی">پارتی و دورهمی</option>
+                    <option value="استراتژیک و مدیریتی">استراتژیک و مدیریتی</option>
+                    <option value="تزئینات و اکسسوری">تزئینات و اکسسوری</option>
                     <option value="کودک و نوجوان">کودک و نوجوان</option>
                   </select>
                 </div>
