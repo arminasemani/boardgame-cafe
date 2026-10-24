@@ -26,6 +26,7 @@ export default function BoardgamesPage() {
   const [boardgames, setBoardgames] = useState<Boardgame[]>([]);
   const [availablePositions, setAvailablePositions] = useState<ShelfPosition[]>([]);
   const [personnelOptions, setPersonnelOptions] = useState<PersonnelOption[]>([]);
+  const [staffProficiency, setStaffProficiency] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Filters
@@ -35,6 +36,7 @@ export default function BoardgamesPage() {
   const [players, setPlayers] = useState('');
   const [ownershipFilter, setOwnershipFilter] = useState('');
   const [originalFilter, setOriginalFilter] = useState('');
+  const [staffFilter, setStaffFilter] = useState('');
 
   // Modals
   const [selectedGame, setSelectedGame] = useState<Boardgame | null>(null);
@@ -82,7 +84,7 @@ export default function BoardgamesPage() {
     loadGames();
     loadPositions();
     loadPersonnelAndSheetsStatus();
-  }, [category, status, players, ownershipFilter, originalFilter]);
+  }, [category, status, players, ownershipFilter, originalFilter, staffFilter]);
 
   async function loadGames() {
     setLoading(true);
@@ -94,6 +96,7 @@ export default function BoardgamesPage() {
         players: players ? parseInt(players) : undefined,
         ownership_type: ownershipFilter || undefined,
         is_original: originalFilter === 'true' ? true : originalFilter === 'false' ? false : undefined,
+        staff_id: staffFilter ? parseInt(staffFilter) : undefined,
       });
       setBoardgames(data);
     } catch {
@@ -114,11 +117,13 @@ export default function BoardgamesPage() {
 
   async function loadPersonnelAndSheetsStatus() {
     try {
-      const [usersData, empData, gsStatus] = await Promise.all([
+      const [usersData, empData, gsStatus, profData] = await Promise.all([
         api.users.list().catch(() => []),
         api.employees.list(true).catch(() => []),
         api.boardgames.getGoogleSheetsStatus().catch(() => null),
+        api.boardgames.getStaffProficiency().catch(() => []),
       ]);
+      setStaffProficiency(profData || []);
 
       const mergedMap = new Map<number, PersonnelOption>();
       for (const u of usersData || []) {
@@ -372,9 +377,35 @@ export default function BoardgamesPage() {
         </div>
       </div>
 
+      {/* Mini Dashboard: Staff Teaching Proficiency */}
+      {staffProficiency.length > 0 && (
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+          <div className="text-xs font-extrabold text-slate-700 mb-2.5 flex items-center gap-1.5">
+            <span>🎓</span>
+            <span>درصد تسلط و توانایی آموزش پرسنل (تعداد بازی قابل آموزش / کل بازی‌ها):</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {staffProficiency.map((sp) => (
+              <div
+                key={sp.staff_id}
+                className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs flex items-center gap-2"
+              >
+                <span className="font-bold text-slate-800">{sp.full_name}:</span>
+                <span className="font-extrabold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
+                  {toPersianDigits(sp.proficiency_percent)}٪
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  ({toPersianDigits(sp.teachable_count)} از {toPersianDigits(sp.total_games)})
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Filter and Search Bar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
           {/* Search */}
           <div className="lg:col-span-2">
             <label className="block text-[11px] font-bold text-slate-500 mb-1">جستجوی عنوان یا مالک بازی:</label>
@@ -407,6 +438,21 @@ export default function BoardgamesPage() {
               <option value="">همه ژانرها</option>
               {categoriesList.map((cat) => (
                 <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Staff Trainer Filter */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">پرسنل آموزش‌دهنده:</label>
+            <select
+              value={staffFilter}
+              onChange={(e) => setStaffFilter(e.target.value)}
+              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+            >
+              <option value="">همه پرسنل</option>
+              {personnelOptions.map((p) => (
+                <option key={p.id} value={String(p.id)}>{p.full_name}</option>
               ))}
             </select>
           </div>
@@ -518,6 +564,12 @@ export default function BoardgamesPage() {
                       <span>👥 نفرات:</span>
                       <span className="font-bold text-slate-800">
                         {toPersianDigits(g.min_players)} تا {toPersianDigits(g.max_players)} نفر
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-600">
+                      <span>⏳ زمان تخمینی:</span>
+                      <span className="font-bold text-slate-800">
+                        {toPersianDigits(g.estimated_time ?? g.estimated_play_time)} دقیقه
                       </span>
                     </div>
                     <div className="flex justify-between text-slate-600">
@@ -635,6 +687,10 @@ export default function BoardgamesPage() {
               </div>
               <div>
                 <strong>ژانر (Genre):</strong> {selectedGame.category} ({selectedGame.difficulty})
+              </div>
+              <div>
+                <strong>زمان تخمینی (Estimated Time):</strong>{' '}
+                {toPersianDigits(selectedGame.estimated_time ?? selectedGame.estimated_play_time)} دقیقه
               </div>
               <div>
                 <strong>آمار اجرای بازی:</strong> {toPersianDigits(selectedGame.times_played || 0)} بار بازی شده • مجموع{' '}

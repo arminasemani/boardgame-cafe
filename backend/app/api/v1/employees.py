@@ -8,6 +8,8 @@ from app.api.deps import get_db, get_current_user, require_manager_or_admin, req
 from app.core.security import get_password_hash
 from app.models.user import User
 from app.models.employee import Employee, EmployeeShift
+from app.models.boardgame import Boardgame, BoardgamePersonnel
+from sqlalchemy import or_
 from app.schemas.employee import (
     EmployeeOut, EmployeeCreate, EmployeeUpdate, EmployeeShiftOut, ShiftClockIn, ShiftClockOut, EmployeeSetPassword,
     EmployeeShiftUpdate, EmployeeShiftDetailOut
@@ -34,19 +36,34 @@ def list_employees(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_manager_or_admin)
 ):
-    query = db.query(Employee)
+    total_games = db.query(func.count(Boardgame.id)).scalar() or 0
+    query = (
+        db.query(
+            Employee,
+            func.count(func.distinct(BoardgamePersonnel.boardgame_id)).label("teachable_cnt"),
+        )
+        .outerjoin(
+            BoardgamePersonnel,
+            or_(
+                BoardgamePersonnel.employee_id == Employee.id,
+                (Employee.user_id.isnot(None)) & (BoardgamePersonnel.user_id == Employee.user_id),
+            ),
+        )
+    )
     if is_active is not None:
         query = query.filter(Employee.is_active == is_active)
-    employees = query.order_by(Employee.name).all()
+    rows = query.group_by(Employee.id).order_by(Employee.name).all()
 
     results = []
-    for emp in employees:
+    for emp, teachable_cnt in rows:
         active_shift = (
             db.query(EmployeeShift)
             .filter(EmployeeShift.employee_id == emp.id, EmployeeShift.end_time.is_(None))
             .first()
         )
         emp_out = EmployeeOut.from_orm(emp)
+        emp_out.teachable_games_count = teachable_cnt or 0
+        emp_out.teaching_percentage = round((teachable_cnt / total_games) * 100, 1) if total_games > 0 else 0.0
         if active_shift:
             emp_out.active_shift = EmployeeShiftOut.from_orm(active_shift)
         results.append(emp_out)

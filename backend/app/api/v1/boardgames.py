@@ -19,6 +19,7 @@ from app.schemas.boardgame import (
     BoardgameDetailOut,
     GoogleSheetsConfigUpdate,
     GoogleSheetsSyncStatusOut,
+    StaffProficiencyOut,
 )
 from app.services.audit_service import log_action
 try:
@@ -421,6 +422,43 @@ def google_sheets_on_edit_webhook(
     return sheet_sync_manager.pull_changes_from_sheet(db=db)
 
 
+@router.get("/staff-proficiency", response_model=List[StaffProficiencyOut])
+def get_staff_proficiency(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    total_games = db.query(func.count(Boardgame.id)).scalar() or 0
+    rows = (
+        db.query(
+            User.id.label("staff_id"),
+            func.coalesce(User.full_name, User.username).label("full_name"),
+            func.count(func.distinct(BoardgamePersonnel.boardgame_id)).label("teachable_count"),
+        )
+        .outerjoin(Employee, Employee.user_id == User.id)
+        .outerjoin(
+            BoardgamePersonnel,
+            or_(
+                BoardgamePersonnel.user_id == User.id,
+                BoardgamePersonnel.employee_id == Employee.id,
+            ),
+        )
+        .filter(User.is_active.is_(True))
+        .group_by(User.id, User.full_name, User.username)
+        .order_by(func.count(func.distinct(BoardgamePersonnel.boardgame_id)).desc())
+        .all()
+    )
+    return [
+        StaffProficiencyOut(
+            staff_id=r.staff_id,
+            full_name=r.full_name,
+            teachable_count=r.teachable_count,
+            total_games=total_games,
+            proficiency_percent=round((r.teachable_count / total_games) * 100, 1) if total_games > 0 else 0.0,
+        )
+        for r in rows
+    ]
+
+
 @router.get("", response_model=List[BoardgameOut])
 def list_boardgames(
     search: Optional[str] = None,
@@ -431,6 +469,7 @@ def list_boardgames(
     status_filter: Optional[str] = Query(None, alias="status"),
     players: Optional[int] = None,
     shelf_id: Optional[int] = None,
+    staff_id: Optional[int] = None,
     skip: int = 0,
     limit: int = Query(1000, le=5000),
     db: Session = Depends(get_db),
@@ -474,6 +513,13 @@ def list_boardgames(
         query = query.filter(Boardgame.min_players <= players, Boardgame.max_players >= players)
     if shelf_id:
         query = query.join(ShelfPosition).filter(ShelfPosition.shelf_id == shelf_id)
+    if staff_id is not None:
+        sid = abs(staff_id)
+        query = query.join(Boardgame.personnel_links).filter(
+            BoardgamePersonnel.employee_id == sid
+            if staff_id < 0
+            else or_(BoardgamePersonnel.user_id == sid, BoardgamePersonnel.employee_id == sid)
+        ).distinct()
 
     games = query.order_by(Boardgame.persian_name).offset(skip).limit(limit).all()
     results = []

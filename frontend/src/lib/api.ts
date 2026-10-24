@@ -186,7 +186,7 @@ export const api = {
   },
 
   boardgames: {
-    list: (params?: { category?: string; status?: string; search?: string; difficulty?: string; ownership_type?: string; is_original?: boolean; players?: number; shelf_id?: number; limit?: number; skip?: number }) => {
+    list: (params?: { category?: string; status?: string; search?: string; difficulty?: string; ownership_type?: string; is_original?: boolean; players?: number; shelf_id?: number; staff_id?: number; limit?: number; skip?: number }) => {
       const q = new URLSearchParams();
       if (params) {
         Object.entries(params).forEach(([k, v]) => {
@@ -196,6 +196,7 @@ export const api = {
       const qs = q.toString();
       return request<any[]>(`/boardgames${qs ? `?${qs}` : ''}`);
     },
+    getStaffProficiency: () => request<any[]>('/boardgames/staff-proficiency'),
     get: (id: number) => request<any>(`/boardgames/${id}`),
     create: (data: any) => request<any>('/boardgames', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: any) => request<any>(`/boardgames/${id}`, { method: 'PUT', body: JSON.stringify(data) }),

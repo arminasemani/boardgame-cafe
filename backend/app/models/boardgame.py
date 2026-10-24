@@ -93,6 +93,14 @@ class Boardgame(Base):
     )
 
     @property
+    def estimated_time(self) -> int:
+        return self.estimated_play_time or 0
+
+    @estimated_time.setter
+    def estimated_time(self, value: int) -> None:
+        self.estimated_play_time = value
+
+    @property
     def is_playing(self) -> bool:
         """آیا این بازی هم‌اکنون روی میزی در حال انجام است؟"""
         if (self.status or "").strip().lower() == "in use":

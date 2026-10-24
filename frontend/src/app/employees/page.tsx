@@ -393,6 +393,7 @@ function safeIsoString(val?: any): string {
                 <th className="py-3.5 px-4">نام و نام خانوادگی</th>
                 <th className="py-3.5 px-4">شماره تماس</th>
                 <th className="py-3.5 px-4">نقش سازمانی</th>
+                <th className="py-3.5 px-4">توانایی آموزش بازی‌ها</th>
                 <th className="py-3.5 px-4">حساب کاربری ورود</th>
                 <th className="py-3.5 px-4">وضعیت شیفت</th>
                 <th className="py-3.5 px-4">زمان در شیفت</th>
@@ -416,6 +417,11 @@ function safeIsoString(val?: any): string {
                     <td className="py-3.5 px-4">
                       <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-800">
                         {roleLabels[emp.role] || emp.role}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                        {toPersianDigits(emp.teaching_percentage ?? 0)}٪ ({toPersianDigits(emp.teachable_games_count ?? 0)} بازی)
                       </span>
                     </td>
                     <td className="py-3.5 px-4 font-mono">
