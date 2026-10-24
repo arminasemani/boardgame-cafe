@@ -85,6 +85,7 @@ class BoardgameUpdate(BaseModel):
 
 class BoardgameOut(BoardgameBase):
     id: int
+    estimated_time: Optional[int] = None
     qr_code_identifier: str
     qr_svg: Optional[str] = None
     times_played: int
@@ -100,6 +101,14 @@ class BoardgameOut(BoardgameBase):
     class Config:
         from_attributes = True
         orm_mode = True
+
+
+class StaffProficiencyOut(BaseModel):
+    staff_id: int
+    full_name: str
+    teachable_count: int
+    total_games: int
+    proficiency_percent: float
 
 
 class BoardgameDetailOut(BoardgameOut):

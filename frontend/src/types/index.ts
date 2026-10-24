@@ -110,6 +110,7 @@ export interface Boardgame {
   min_players: number;
   max_players: number;
   estimated_play_time: number;
+  estimated_time?: number;
   category: string;
   difficulty: string;
   shelf_position_id?: number;
