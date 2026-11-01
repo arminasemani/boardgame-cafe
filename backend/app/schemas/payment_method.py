@@ -6,6 +6,7 @@ class PaymentMethodBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     code: str = Field(..., min_length=1, max_length=50)
     description: Optional[str] = None
+    pos_port: Optional[str] = None
     display_order: int = Field(default=0)
     is_active: bool = True
 
@@ -16,6 +17,7 @@ class PaymentMethodUpdate(BaseModel):
     name: Optional[str] = None
     code: Optional[str] = None
     description: Optional[str] = None
+    pos_port: Optional[str] = None
     display_order: Optional[int] = None
     is_active: Optional[bool] = None
 

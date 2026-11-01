@@ -320,6 +320,7 @@ export const api = {
     delete: (id: number) => request<any>(`/invoices/${id}`, { method: 'DELETE' }),
     permanentDelete: (id: number) => request<any>(`/invoices/${id}/permanent`, { method: 'DELETE' }),
     restore: (id: number) => request<any>(`/invoices/${id}/restore`, { method: 'POST' }),
+    dispatchPos: (id: number) => request<any>(`/invoices/${id}/dispatch-pos`, { method: 'POST' }),
     exportExcel: async (params?: any, filename?: string) => {
       const q = new URLSearchParams();
       if (params) {
@@ -877,7 +878,7 @@ export const api = {
       const q = params?.active_only ? '?active_only=true' : '';
       return request<any[]>(`/payment-methods${q}`);
     },
-    create: (data: { name: string; code: string; description?: string; display_order?: number; is_active?: boolean }) =>
+    create: (data: { name: string; code: string; description?: string; pos_port?: string | null; display_order?: number; is_active?: boolean }) =>
       request<any>('/payment-methods', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: any) =>
       request<any>(`/payment-methods/${id}`, { method: 'PUT', body: JSON.stringify(data) }),

@@ -30,11 +30,16 @@ def upgrade() -> None:
             sa.Column('paper_width', sa.String(length=20), nullable=False, server_default='80mm'),
             sa.Column('is_active', sa.Boolean(), nullable=False, server_default='1'),
             sa.Column('is_kitchen_selected', sa.Boolean(), nullable=False, server_default='1'),
+            sa.Column('is_invoice_selected', sa.Boolean(), nullable=False, server_default='0'),
             sa.Column('notes', sa.String(length=255), nullable=True),
             sa.Column('created_at', sa.DateTime(), nullable=False, server_default=sa.func.now()),
             sa.Column('updated_at', sa.DateTime(), nullable=False, server_default=sa.func.now())
         )
         op.create_index('ix_kitchen_printers_id', 'kitchen_printers', ['id'])
+    else:
+        cols = {c['name'] for c in inspector.get_columns('kitchen_printers')}
+        if 'is_invoice_selected' not in cols:
+            op.add_column('kitchen_printers', sa.Column('is_invoice_selected', sa.Boolean(), nullable=False, server_default=sa.text('false')))
 
     # 2. Create kitchen_tickets table if missing
     if 'kitchen_tickets' not in existing_tables:
@@ -119,6 +124,7 @@ def upgrade() -> None:
             sa.Column('name', sa.String(length=100), nullable=False),
             sa.Column('code', sa.String(length=50), nullable=False),
             sa.Column('description', sa.String(length=255), nullable=True),
+            sa.Column('pos_port', sa.String(length=100), nullable=True),
             sa.Column('display_order', sa.Integer(), nullable=False, server_default='0'),
             sa.Column('is_active', sa.Boolean(), nullable=False, server_default='1'),
             sa.Column('created_at', sa.DateTime(), nullable=False, server_default=sa.func.now()),
@@ -126,6 +132,10 @@ def upgrade() -> None:
         )
         op.create_index('ix_payment_methods_id', 'payment_methods', ['id'])
         op.create_index('ix_payment_methods_code', 'payment_methods', ['code'], unique=True)
+    else:
+        cols = {c['name'] for c in inspector.get_columns('payment_methods')}
+        if 'pos_port' not in cols:
+            op.add_column('payment_methods', sa.Column('pos_port', sa.String(length=100), nullable=True))
 
     # 8. Add last_dispatched_kitchen_items to invoices and orders
     if 'invoices' in existing_tables:

@@ -28,6 +28,9 @@ try:
             _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS is_original BOOLEAN NOT NULL DEFAULT TRUE"))
             _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS custom_position_text VARCHAR(100)"))
             _conn.execute(text("ALTER TABLE boardgames ADD COLUMN IF NOT EXISTS personnel_json TEXT"))
+            # POS port & Invoice thermal printer flag
+            _conn.execute(text("ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS pos_port VARCHAR(100)"))
+            _conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS is_invoice_selected BOOLEAN NOT NULL DEFAULT FALSE"))
         elif engine.dialect.name == "sqlite":
             for stmt in [
                 "ALTER TABLE invoices ADD COLUMN is_manual BOOLEAN NOT NULL DEFAULT 0",
@@ -44,6 +47,8 @@ try:
                 "ALTER TABLE boardgames ADD COLUMN is_original BOOLEAN NOT NULL DEFAULT 1",
                 "ALTER TABLE boardgames ADD COLUMN custom_position_text VARCHAR(100)",
                 "ALTER TABLE boardgames ADD COLUMN personnel_json TEXT",
+                "ALTER TABLE payment_methods ADD COLUMN pos_port VARCHAR(100)",
+                "ALTER TABLE kitchen_printers ADD COLUMN is_invoice_selected BOOLEAN NOT NULL DEFAULT 0",
             ]:
                 try:
                     _conn.execute(text(stmt))

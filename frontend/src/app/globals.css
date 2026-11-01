@@ -795,4 +795,23 @@ table td {
     background-color: #f1f5f9 !important;
     font-weight: 800 !important;
   }
+
+  /* Prevent numeric cells from wrapping or breaking digits in printed receipts & tables */
+  table.pos-receipt-table colgroup col:nth-child(1) { width: 38% !important; }
+  table.pos-receipt-table colgroup col:nth-child(2) { width: 14% !important; }
+  table.pos-receipt-table colgroup col:nth-child(3) { width: 22% !important; }
+  table.pos-receipt-table colgroup col:nth-child(4) { width: 26% !important; }
+
+  table.pos-receipt-table td.font-mono,
+  table.pos-receipt-table th:nth-child(n+2),
+  table.pos-receipt-table td:nth-child(n+2),
+  table.invoices-report-table td.font-mono,
+  table.print-table td.font-mono,
+  .printable-receipt-card .font-mono {
+    white-space: nowrap !important;
+    word-break: keep-all !important;
+    overflow-wrap: normal !important;
+    font-size: 7pt !important;
+    letter-spacing: -0.2px !important;
+  }
 }

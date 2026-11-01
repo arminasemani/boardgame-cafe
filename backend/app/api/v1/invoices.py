@@ -2038,9 +2038,9 @@ def print_invoice_html(
             border-bottom: 1.5px solid #000000;
         }}}}
         .col-idx {{{{ width: 9%; text-align: center; font-variant-numeric: tabular-nums; }}}}
-        .col-title {{{{ width: 37%; text-align: right; font-weight: 500; }}}}
+        .col-title {{{{ width: 33%; text-align: right; font-weight: 500; }}}}
         .col-qty {{{{ width: 16%; text-align: center; font-variant-numeric: tabular-nums; }}}}
-        .col-num {{{{ width: 19%; text-align: left; font-variant-numeric: tabular-nums; }}}}
+        .col-num {{{{ width: 21%; text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap !important; word-break: keep-all !important; overflow-wrap: normal !important; font-size: 7.5pt; }}}}
         .col-total {{{{ font-weight: 800; }}}}
         .num {{{{ font-variant-numeric: tabular-nums; }}}}
         .totals-box {{{{
@@ -2202,3 +2202,16 @@ def print_invoice_html(
 </body>
 </html>"""
     return HTMLResponse(content=html_doc)
+
+
+@router.post("/{invoice_id}/dispatch-pos")
+def dispatch_invoice_pos(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    from app.services.kitchen_printer_service import dispatch_pos_or_invoice_fallback
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id, Invoice.is_deleted == False).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
+    return dispatch_pos_or_invoice_fallback(db, inv, inv.payment_method)

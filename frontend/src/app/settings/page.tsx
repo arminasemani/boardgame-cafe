@@ -56,12 +56,13 @@ export default function SettingsPage() {
     name: '',
     code: '',
     description: '',
+    pos_port: '',
     display_order: 0,
     is_active: true,
   });
   const [savingMethod, setSavingMethod] = useState(false);
 
-  // Kitchen Printer Modal State
+  // Kitchen / Invoice Printer Modal State
   const [printerModalOpen, setPrinterModalOpen] = useState(false);
   const [editingPrinter, setEditingPrinter] = useState<KitchenPrinter | null>(null);
   const [printerForm, setPrinterForm] = useState({
@@ -72,6 +73,7 @@ export default function SettingsPage() {
     paper_width: '80mm',
     is_active: true,
     is_kitchen_selected: true,
+    is_invoice_selected: false,
     notes: '',
   });
   const [savingPrinter, setSavingPrinter] = useState(false);
@@ -322,6 +324,7 @@ export default function SettingsPage() {
       name: '',
       code: '',
       description: '',
+      pos_port: '',
       display_order: paymentMethods.length + 1,
       is_active: true,
     });
@@ -334,6 +337,7 @@ export default function SettingsPage() {
       name: pm.name,
       code: pm.code,
       description: pm.description || '',
+      pos_port: pm.pos_port || '',
       display_order: pm.display_order,
       is_active: pm.is_active,
     });
@@ -352,6 +356,7 @@ export default function SettingsPage() {
         name: methodForm.name.trim(),
         code: methodForm.code.trim().toLowerCase(),
         description: methodForm.description.trim() || undefined,
+        pos_port: methodForm.pos_port.trim() || null,
         display_order: Number(methodForm.display_order),
         is_active: methodForm.is_active,
       };
@@ -414,8 +419,8 @@ export default function SettingsPage() {
     }
   }
 
-  // --- Kitchen Printers Handlers ---
-  function openCreatePrinter() {
+  // --- Kitchen & Invoice Printers Handlers ---
+  function openCreatePrinter(forInvoice: boolean = false) {
     setEditingPrinter(null);
     setPrinterForm({
       name: '',
@@ -424,7 +429,8 @@ export default function SettingsPage() {
       connection_type: 'network',
       paper_width: '80mm',
       is_active: true,
-      is_kitchen_selected: true,
+      is_kitchen_selected: !forInvoice,
+      is_invoice_selected: forInvoice,
       notes: '',
     });
     setPrinterModalOpen(true);
@@ -440,6 +446,7 @@ export default function SettingsPage() {
       paper_width: pr.paper_width || '80mm',
       is_active: pr.is_active,
       is_kitchen_selected: pr.is_kitchen_selected,
+      is_invoice_selected: Boolean(pr.is_invoice_selected),
       notes: pr.notes || '',
     });
     setPrinterModalOpen(true);
@@ -466,6 +473,7 @@ export default function SettingsPage() {
         paper_width: printerForm.paper_width,
         is_active: printerForm.is_active,
         is_kitchen_selected: printerForm.is_kitchen_selected,
+        is_invoice_selected: printerForm.is_invoice_selected,
         notes: printerForm.notes.trim() || undefined,
       };
 
@@ -494,6 +502,17 @@ export default function SettingsPage() {
       setPrinters(prs || []);
     } catch (err: any) {
       showToast(err.message || 'خطا در تغییر وضعیت چاپگر', 'error');
+    }
+  }
+
+  async function handleToggleInvoicePrinterSelected(pr: KitchenPrinter) {
+    try {
+      await api.printers.update(pr.id, { is_invoice_selected: !pr.is_invoice_selected });
+      showToast(`چاپ حرارتی فاکتور برای چاپگر «${pr.name}» ${!pr.is_invoice_selected ? 'فعال' : 'غیرفعال'} شد`, 'info');
+      const prs = await api.printers.list();
+      setPrinters(prs || []);
+    } catch (err: any) {
+      showToast(err.message || 'خطا در تغییر وضعیت چاپگر فاکتور', 'error');
     }
   }
 
@@ -867,13 +886,22 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={openCreatePrinter}
-            className="py-2 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto shadow-xs transition-all"
-          >
-            <span>➕</span> افزودن چاپگر آشپزخانه
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => openCreatePrinter(false)}
+              className="py-2 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all"
+            >
+              <span>➕</span> افزودن چاپگر آشپزخانه
+            </button>
+            <button
+              type="button"
+              onClick={() => openCreatePrinter(true)}
+              className="py-2 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all"
+            >
+              <span>🧾</span> افزودن چاپگر حرارتی فاکتور
+            </button>
+          </div>
         </div>
 
         {printers.length === 0 ? (
@@ -894,6 +922,7 @@ export default function SettingsPage() {
                   <th className="py-2.5 px-3">آدرس / پورت</th>
                   <th className="py-2.5 px-3">عرض کاغذ</th>
                   <th className="py-2.5 px-3 text-center">ارسال آشپزخانه</th>
+                  <th className="py-2.5 px-3 text-center">چاپگر فاکتور</th>
                   <th className="py-2.5 px-3 text-center">وضعیت</th>
                   <th className="py-2.5 px-3 text-center">عملیات</th>
                 </tr>
@@ -934,6 +963,20 @@ export default function SettingsPage() {
                         title="کلیک برای فعال یا غیرفعال کردن دریافت فیش‌های آشپزخانه"
                       >
                         {pr.is_kitchen_selected ? '✓ انتخاب‌شده' : '✗ غیرفعال'}
+                      </button>
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleInvoicePrinterSelected(pr)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all border ${
+                          pr.is_invoice_selected
+                            ? 'bg-emerald-100 text-emerald-950 border-emerald-300'
+                            : 'bg-slate-100 text-slate-500 border-slate-200'
+                        }`}
+                        title="کلیک برای تنظیم به عنوان چاپگر حرارتی پیش‌فرض فاکتور"
+                      >
+                        {pr.is_invoice_selected ? '✓ پیش‌فرض فاکتور' : '✗ غیرفعال'}
                       </button>
                     </td>
                     <td className="py-2.5 px-3 text-center">
@@ -1022,6 +1065,7 @@ export default function SettingsPage() {
                   <th className="py-2.5 px-3">ترتیب</th>
                   <th className="py-2.5 px-3">نام روش پرداخت</th>
                   <th className="py-2.5 px-3">شناسه انگلیسی (Code)</th>
+                  <th className="py-2.5 px-3">پورت POS شبکه</th>
                   <th className="py-2.5 px-3">توضیحات</th>
                   <th className="py-2.5 px-3 text-center">وضعیت</th>
                   <th className="py-2.5 px-3 text-center">جابجایی</th>
@@ -1039,6 +1083,9 @@ export default function SettingsPage() {
                     </td>
                     <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600">
                       {pm.code}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[11px] text-emerald-800" dir="ltr">
+                      {pm.pos_port || '—'}
                     </td>
                     <td className="py-2.5 px-3 text-slate-500 max-w-xs truncate">
                       {pm.description || '—'}
@@ -1336,6 +1383,16 @@ export default function SettingsPage() {
                   <span>دریافت و چاپ خودکار فیش‌های تغییرات آشپزخانه</span>
                 </label>
 
+                <label className="flex items-center gap-2 cursor-pointer font-bold text-emerald-950">
+                  <input
+                    type="checkbox"
+                    checked={printerForm.is_invoice_selected}
+                    onChange={(e) => setPrinterForm({ ...printerForm, is_invoice_selected: e.target.checked })}
+                    className="w-4 h-4 rounded text-emerald-800"
+                  />
+                  <span>استفاده به عنوان چاپگر حرارتی پیش‌فرض فاکتور (و جایگزین خودکار POS)</span>
+                </label>
+
                 <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-700">
                   <input
                     type="checkbox"
@@ -1411,6 +1468,21 @@ export default function SettingsPage() {
                   onChange={(e) => setMethodForm({ ...methodForm, code: e.target.value })}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-left"
                 />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">پورت POS (کارتخوان شبکه - اختیاری):</label>
+                <input
+                  type="text"
+                  placeholder="مثلاً: 192.168.1.100:9100"
+                  value={methodForm.pos_port}
+                  onChange={(e) => setMethodForm({ ...methodForm, pos_port: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-left"
+                  dir="ltr"
+                />
+                <span className="text-[10px] text-slate-400 mt-1 block">
+                  در صورت خالی بودن، هنگام تسویه با این روش به صورت خودکار از چاپگر حرارتی پیش‌فرض فاکتور استفاده می‌شود.
+                </span>
               </div>
 
               <div>

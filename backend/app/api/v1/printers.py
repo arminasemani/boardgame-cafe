@@ -36,6 +36,7 @@ def create_printer(
         paper_width=payload.paper_width,
         is_active=payload.is_active,
         is_kitchen_selected=payload.is_kitchen_selected,
+        is_invoice_selected=payload.is_invoice_selected,
         notes=payload.notes.strip() if payload.notes else None
     )
     db.add(printer)
@@ -48,7 +49,7 @@ def create_printer(
         action="CREATE_KITCHEN_PRINTER",
         entity="KitchenPrinter",
         entity_id=str(printer.id),
-        details=f"افزودن چاپگر آشپزخانه {printer.name} با اتصال {printer.connection_type}",
+        details=f"افزودن چاپگر {printer.name} با اتصال {printer.connection_type}",
         user_id=current_user.id
     )
     return printer
@@ -89,6 +90,8 @@ def update_printer(
         printer.is_active = payload.is_active
     if payload.is_kitchen_selected is not None:
         printer.is_kitchen_selected = payload.is_kitchen_selected
+    if payload.is_invoice_selected is not None:
+        printer.is_invoice_selected = payload.is_invoice_selected
     if payload.notes is not None:
         printer.notes = payload.notes.strip() if payload.notes else None
 
@@ -101,7 +104,7 @@ def update_printer(
         action="UPDATE_KITCHEN_PRINTER",
         entity="KitchenPrinter",
         entity_id=str(printer.id),
-        details=f"ویرایش چاپگر آشپزخانه {printer.name}",
+        details=f"ویرایش چاپگر {printer.name}",
         user_id=current_user.id
     )
     return printer
@@ -120,6 +123,7 @@ def delete_printer(
     if printer.dispatches:
         printer.is_active = False
         printer.is_kitchen_selected = False
+        printer.is_invoice_selected = False
         db.commit()
         msg = f"چاپگر {printer.name} به دلیل دارا بودن سابقه چاپ غیرفعال شد."
     else:

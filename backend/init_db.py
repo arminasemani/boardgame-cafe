@@ -12,6 +12,7 @@ import os
 # Ensure backend root is on sys.path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from sqlalchemy import text
 from app.core.database import SessionLocal, engine, Base
 from app.core.security import get_password_hash
 from app.models.user import User
@@ -22,10 +23,31 @@ from app.models.setting import AppSetting
 import app.models  # ensure all models are registered with Base.metadata
 
 
+def ensure_schema_columns():
+    """Ensure all newly added columns exist in existing tables before any ORM queries run."""
+    try:
+        with engine.begin() as conn:
+            if engine.dialect.name == "postgresql":
+                conn.execute(text("ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS pos_port VARCHAR(100)"))
+                conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS is_invoice_selected BOOLEAN NOT NULL DEFAULT FALSE"))
+            elif engine.dialect.name == "sqlite":
+                for stmt in [
+                    "ALTER TABLE payment_methods ADD COLUMN pos_port VARCHAR(100)",
+                    "ALTER TABLE kitchen_printers ADD COLUMN is_invoice_selected BOOLEAN NOT NULL DEFAULT 0",
+                ]:
+                    try:
+                        conn.execute(text(stmt))
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+
+
 def init_db():
     print("🔍 در حال آماده‌سازی و راه‌اندازی پایگاه داده (کاربر ادمین و تنظیمات پایه)...")
-    # 1. Create tables if not exists
+    # 1. Create tables if not exists and apply safe column migrations
     Base.metadata.create_all(bind=engine)
+    ensure_schema_columns()
     db = SessionLocal()
 
     try:
