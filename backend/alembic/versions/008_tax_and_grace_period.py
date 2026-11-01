@@ -45,5 +45,16 @@ def upgrade() -> None:
         if 'deletion_reason' not in cols:
             op.add_column('inventory_transactions', sa.Column('deletion_reason', sa.String(255), nullable=True))
 
+    # 3. POS port and Invoice thermal printer selection fields
+    if 'payment_methods' in existing_tables:
+        cols = {c['name'] for c in inspector.get_columns('payment_methods')}
+        if 'pos_port' not in cols:
+            op.add_column('payment_methods', sa.Column('pos_port', sa.String(length=100), nullable=True))
+
+    if 'kitchen_printers' in existing_tables:
+        cols = {c['name'] for c in inspector.get_columns('kitchen_printers')}
+        if 'is_invoice_selected' not in cols:
+            op.add_column('kitchen_printers', sa.Column('is_invoice_selected', sa.Boolean(), nullable=False, server_default=sa.text('false')))
+
 def downgrade() -> None:
     pass

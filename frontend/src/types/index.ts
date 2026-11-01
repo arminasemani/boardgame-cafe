@@ -518,6 +518,7 @@ export interface PaymentMethod {
   name: string;
   code: string;
   description?: string;
+  pos_port?: string;
   display_order: number;
   is_active: boolean;
   created_at?: string;
@@ -533,6 +534,7 @@ export interface KitchenPrinter {
   paper_width: '80mm' | '58mm' | string;
   is_active: boolean;
   is_kitchen_selected: boolean;
+  is_invoice_selected?: boolean;
   notes?: string;
   created_at?: string;
   updated_at?: string;

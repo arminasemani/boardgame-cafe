@@ -56,6 +56,7 @@ def create_payment_method(
         name=payload.name.strip(),
         code=clean_code,
         description=payload.description.strip() if payload.description else None,
+        pos_port=payload.pos_port.strip() if payload.pos_port else None,
         display_order=payload.display_order,
         is_active=payload.is_active
     )
@@ -120,6 +121,8 @@ def update_payment_method(
         pm.name = payload.name.strip()
     if payload.description is not None:
         pm.description = payload.description.strip() if payload.description else None
+    if payload.pos_port is not None:
+        pm.pos_port = payload.pos_port.strip() if payload.pos_port else None
     if payload.display_order is not None:
         pm.display_order = payload.display_order
     if payload.is_active is not None:

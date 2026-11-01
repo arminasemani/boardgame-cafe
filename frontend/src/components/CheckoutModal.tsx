@@ -74,7 +74,7 @@ export default function CheckoutModal({
 
   // Requirement 1: Auto-trigger window.print() once checkout is complete and receipt is rendered
   useEffect(() => {
-    if (settledResult) {
+    if (settledResult && settledResult.trigger_browser_print !== false) {
       const printTimer = setTimeout(() => {
         try {
           window.print();
@@ -349,7 +349,29 @@ export default function CheckoutModal({
         'success'
       );
       onSuccess();
-      if (withPrint) {
+
+      const selectedPmObj = paymentMethods.find((m) => m.code === paymentMethod);
+      const isPosMethod = Boolean(
+        selectedPmObj?.pos_port ||
+        ['pos', 'card'].includes(paymentMethod.toLowerCase()) ||
+        selectedPmObj?.name.includes('کارت') ||
+        selectedPmObj?.name.toUpperCase().includes('POS')
+      );
+
+      let shouldBrowserPrint = withPrint;
+      if (res?.id && (isPosMethod || withPrint)) {
+        try {
+          const posRes = await api.invoices.dispatchPos(res.id);
+          if (posRes?.message) {
+            showToast(posRes.message, posRes.success ? 'info' : 'error');
+          }
+          if (posRes && posRes.browser_print === false && posRes.success) {
+            shouldBrowserPrint = false;
+          }
+        } catch (_) {}
+      }
+
+      if (withPrint || isPosMethod) {
         setSettledResult({
           ...res,
           preview,
@@ -359,6 +381,7 @@ export default function CheckoutModal({
           notes: res?.notes || notes || undefined,
           is_early_settlement: !isFullSettlement,
           is_non_boardgame: preview?.is_non_boardgame,
+          trigger_browser_print: shouldBrowserPrint,
         });
       } else {
         onClose();
@@ -438,10 +461,10 @@ export default function CheckoutModal({
             <div className="my-1.5">
               <table className="pos-receipt-table w-full text-[10px] border-collapse border border-slate-400 print:border-black" style={{ tableLayout: 'fixed', width: '100%' }}>
                 <colgroup>
-                  <col style={{ width: '44%' }} />
-                  <col style={{ width: '16%' }} />
-                  <col style={{ width: '18%' }} />
+                  <col style={{ width: '38%' }} />
+                  <col style={{ width: '14%' }} />
                   <col style={{ width: '22%' }} />
+                  <col style={{ width: '26%' }} />
                 </colgroup>
                 <thead>
                   <tr className="bg-slate-100 print:bg-slate-100 border-b border-slate-400 print:border-black text-right font-black">

@@ -2231,10 +2231,10 @@ function safeIsoString(val?: any): string {
                   {/* Compact 4-Column POS Items Table (Fits 80mm / 58mm Roll) */}
                   <table className="pos-receipt-table w-full text-right text-[10px] mb-2 border-collapse border border-slate-400 print:border-black" style={{ tableLayout: 'fixed', width: '100%' }}>
                     <colgroup>
-                      <col style={{ width: '44%' }} />
-                      <col style={{ width: '16%' }} />
-                      <col style={{ width: '18%' }} />
+                      <col style={{ width: '38%' }} />
+                      <col style={{ width: '14%' }} />
                       <col style={{ width: '22%' }} />
+                      <col style={{ width: '26%' }} />
                     </colgroup>
                     <thead>
                       <tr className="bg-slate-100 border-b border-slate-400 print:border-black text-slate-900 print:text-black font-extrabold">

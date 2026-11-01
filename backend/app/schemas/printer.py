@@ -10,6 +10,7 @@ class KitchenPrinterBase(BaseModel):
     paper_width: str = Field(default="80mm")         # "80mm" | "58mm"
     is_active: bool = True
     is_kitchen_selected: bool = True
+    is_invoice_selected: bool = False
     notes: Optional[str] = None
 
 class KitchenPrinterCreate(KitchenPrinterBase):
@@ -23,6 +24,7 @@ class KitchenPrinterUpdate(BaseModel):
     paper_width: Optional[str] = None
     is_active: Optional[bool] = None
     is_kitchen_selected: Optional[bool] = None
+    is_invoice_selected: Optional[bool] = None
     notes: Optional[str] = None
 
 class KitchenPrinterOut(KitchenPrinterBase):

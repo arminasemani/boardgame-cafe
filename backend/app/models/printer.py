@@ -14,6 +14,7 @@ class KitchenPrinter(Base):
     paper_width = Column(String(20), default="80mm", nullable=False)        # "80mm" | "58mm"
     is_active = Column(Boolean, default=True, nullable=False)
     is_kitchen_selected = Column(Boolean, default=True, nullable=False)     # Whether it receives kitchen tickets
+    is_invoice_selected = Column(Boolean, default=False, nullable=False)    # Whether it prints customer invoices
     notes = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
