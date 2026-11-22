@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, func, or_
 
-from app.api.deps import get_db, get_current_user, require_staff_or_above, require_manager_or_admin
+from app.api.deps import get_db, get_current_user, require_staff_or_above, require_manager_or_admin, require_salon_or_above
 from app.models.user import User
 from app.models.session import GameSession, GameSessionSegment, SessionParticipant, Checkout
 from app.models.boardgame import Boardgame
@@ -122,7 +122,7 @@ def get_session(
 def create_session(
     session_in: SessionCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     return start_game_session(
         db=db,
@@ -140,7 +140,7 @@ def change_game(
     session_id: int,
     payload: ChangeGameRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     """
     Changes or adds boardgames during a table session without resetting player times or table.
@@ -164,7 +164,7 @@ def add_game(
     session_id: int,
     payload: ChangeGameRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     """
     Adds an additional simultaneous boardgame to an active table session (e.g. 2 playing Chess, 2 playing Backgammon).
@@ -187,7 +187,7 @@ def stop_segment(
     session_id: int,
     segment_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     """
     Stops a specific boardgame segment and returns the game to shelf without closing the session.
@@ -248,7 +248,7 @@ def checkout_session(
     checkout_in: CheckoutCreate,
     table_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     if session_id <= 0 and table_id:
         from app.api.v1.tables import checkout_table_logic
@@ -273,7 +273,7 @@ def checkout_session(
 def stop_game(
     session_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     session = stop_game_session(db=db, session_id=session_id, staff_user_id=current_user.id)
     log_action(
@@ -292,7 +292,7 @@ def resume_game(
     session_id: int,
     payload: Optional[ResumeGameRequest] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     bg_id = getattr(payload, 'boardgame_id', None) if payload else None
     session = resume_game_session(db=db, session_id=session_id, boardgame_id=bg_id, staff_user_id=current_user.id)
@@ -621,7 +621,7 @@ def add_session_participant(
     session_id: int,
     player_in: SessionPlayerCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     session = db.query(GameSession).filter(GameSession.id == session_id).first()
     if not session:
@@ -700,7 +700,7 @@ def update_session_participant_details(
     player_id: int,
     player_in: SessionPlayerUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     participant = db.query(SessionParticipant).filter(
         SessionParticipant.id == player_id,
@@ -820,7 +820,7 @@ def pause_player(
     session_id: int,
     player_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     p = pause_individual_player(db=db, session_id=session_id, participant_id=player_id, staff_user_id=current_user.id)
     return SessionPlayerOut(
@@ -858,7 +858,7 @@ def resume_player(
     session_id: int,
     player_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     p = resume_individual_player(db=db, session_id=session_id, participant_id=player_id, staff_user_id=current_user.id)
     return SessionPlayerOut(
@@ -961,7 +961,7 @@ def settle_participant_early(
     player_id: int,
     settle_in: SessionPlayerSettle,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     return settle_individual_participant(
         db=db,
@@ -986,7 +986,7 @@ def register_guest_to_club(
     player_id: int,
     payload: RegisterGuestToClubRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     session = db.query(GameSession).filter(GameSession.id == session_id).first()
     if not session:
@@ -1238,7 +1238,7 @@ def assign_session_customer(
     session_id: int,
     payload: dict,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     session = db.query(GameSession).filter(GameSession.id == session_id).first()
     if not session:

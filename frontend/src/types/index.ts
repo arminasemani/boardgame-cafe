@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'manager' | 'staff';
+export type UserRole = 'admin' | 'manager' | 'staff' | 'salon';
 
 export interface User {
   id: number;
@@ -593,4 +593,41 @@ export interface KitchenDispatchResponse {
   message: string;
   browser_print_required: boolean;
   browser_ticket_content?: string;
+}
+
+export interface LicenseStatus {
+  is_valid: boolean;
+  status: string;
+  status_label_fa: string;
+  message: string;
+  installation_id: string;
+  license_id?: string | null;
+  product_id?: string | null;
+  customer_id?: string | null;
+  customer_name?: string | null;
+  issued_at?: string | null;
+  issued_at_jalali?: string | null;
+  expires_at?: string | null;
+  expires_at_jalali?: string | null;
+  days_remaining?: number | null;
+  clock_tampered: boolean;
+  tamper_reason?: string | null;
+  last_seen_utc?: string | null;
+  activated_at?: string | null;
+  activated_at_jalali?: string | null;
+  activated_by?: string | null;
+  server_time_utc?: string | null;
+  enforcement_enabled: boolean;
+}
+
+export interface LicenseAuditLogItem {
+  id: number;
+  event_type: string;
+  status: string;
+  license_id?: string | null;
+  actor_username?: string | null;
+  client_ip?: string | null;
+  details?: string | null;
+  created_at?: string | null;
+  created_at_jalali?: string | null;
 }

@@ -6,7 +6,7 @@ class UserBase(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
     email: Optional[str] = None
     full_name: str = Field(..., min_length=2, max_length=100)
-    role: Literal["admin", "manager", "staff"] = "staff"
+    role: Literal["admin", "manager", "staff", "salon"] = "staff"
     is_active: bool = True
 
 class UserCreate(UserBase):
@@ -15,7 +15,7 @@ class UserCreate(UserBase):
 class UserUpdate(BaseModel):
     email: Optional[str] = None
     full_name: Optional[str] = None
-    role: Optional[Literal["admin", "manager", "staff"]] = None
+    role: Optional[Literal["admin", "manager", "staff", "salon"]] = None
     is_active: Optional[bool] = None
     password: Optional[str] = Field(None, min_length=6)
 

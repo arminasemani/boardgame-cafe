@@ -1,0 +1,40 @@
+# Offline Windows installer
+
+Build this on a 64-bit Windows machine. The produced `Setup.exe` contains the
+Python application, Python packages, the standalone Next.js server, and a
+portable Node runtime; the installation computer never downloads anything.
+
+## One-time build-machine setup
+
+Install Python 3.11 x64, Node.js 20 x64, and Inno Setup 6. Download the **ZIP**
+distribution of the same Node major version (for example
+`node-v20.x.x-win-x64.zip`) onto the build machine. Do not use the MSI: the ZIP
+is what gets bundled in the installer.
+
+From the repository root, run PowerShell:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\packaging\windows\build.ps1 -NodeZip C:\installers\node-v20.x.x-win-x64.zip
+```
+
+The final artifact is `packaging\windows\output\BoardgameCafeManager-Setup-1.4.1.exe`.
+
+## What the build does
+
+- Runs `npm ci` and builds Next with `output: 'standalone'`.
+- Packages `backend/run_backend.py` to one `backend.exe` with the Uvicorn
+  imports that PyInstaller cannot discover on its own.
+- Extracts and bundles `node.exe` from the supplied Node ZIP.
+- Compiles `installer.iss`, which uses the branded multi-resolution icon and
+  offers Start Menu and optional Desktop shortcuts.
+
+The installed database and logs live in `%LOCALAPPDATA%\BoardgameCafe`, not
+under Program Files, so normal users can run the application without elevated
+permissions.
+
+To regenerate the included icon after changing its source, run:
+
+```powershell
+python .\packaging\windows\assets\generate_icon.py
+```

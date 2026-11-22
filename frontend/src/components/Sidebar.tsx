@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { getStoredUser, canAccessManagement, isSuperAdmin } from '@/lib/auth';
+import { getStoredUser, canAccessManagement, isSuperAdmin, isSalonRole } from '@/lib/auth';
 import { useState, useEffect } from 'react';
 import { User } from '@/types';
 
@@ -11,13 +11,17 @@ export default function Sidebar() {
   const [user, setUser] = useState<User | null>(null);
 
   useEffect(() => {
-    setUser(getStoredUser());
+    const sync = () => setUser(getStoredUser());
+    sync();
+    window.addEventListener('auth_updated', sync);
+    return () => window.removeEventListener('auth_updated', sync);
   }, []);
 
   const isMgmt = canAccessManagement(user?.role);
   const isSuper = isSuperAdmin(user?.role);
+  const isSalon = isSalonRole(user?.role);
 
-  const mainNav = [
+  const allMainNav = [
     { href: '/', label: 'داشبورد اصلی', icon: '📊' },
     { href: '/tables', label: 'میزها و نشست‌ها', icon: '🪑' },
     { href: '/boardgames', label: 'آرشیو بردگیم‌ها', icon: '🎲' },
@@ -29,6 +33,10 @@ export default function Sidebar() {
     { href: '/reservations', label: 'رزرواسیون', icon: '📅' },
     { href: '/customers', label: 'مشتریان و باشگاه', icon: '👥' },
   ];
+
+  const mainNav = isSalon
+    ? allMainNav.filter((item) => item.href === '/' || item.href === '/reservations' || item.href === '/customers')
+    : allMainNav;
 
   const inventoryNav = [
     { href: '/inventory', label: 'داشبورد انبار', icon: '📊' },
@@ -45,7 +53,7 @@ export default function Sidebar() {
     { href: '/employees', label: 'پرسنل و شیفت‌ها', icon: '👔' },
     { href: '/reports', label: 'گزارش‌های تحلیلی', icon: '📈' },
     { href: '/backup', label: 'پشتیبان‌گیری و بازیابی', icon: '💾' },
-    { href: '/settings', label: 'تنظیمات باشگاه و سیستم', icon: '⚙️' },
+    ...(isSuper ? [{ href: '/settings', label: 'تنظیمات باشگاه و سیستم', icon: '⚙️' }] : []),
     { href: '/audit', label: 'لاگ رویدادها', icon: '📜' },
   ];
 

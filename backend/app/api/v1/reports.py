@@ -256,6 +256,8 @@ def get_dashboard_stats(
         .count()
     )
 
+    is_salon = getattr(current_user, "role", None) == "salon"
+    is_admin = getattr(current_user, "role", None) == "admin"
     return DashboardStats(
         active_tables_count=active_tables,
         available_tables_count=available_tables,
@@ -264,13 +266,13 @@ def get_dashboard_stats(
         today_visits_count=total_today_visitors,
         today_club_members_count=club_members_today,
         today_guests_count=guests_today,
-        today_revenue=today_rev,
-        today_cafe_sales=today_cafe_sales,
-        today_game_sales=today_game_sales,
-        boardgame_team_share=float(boardgame_team_share),
-        boardgame_team_cafe_share_rate=cafe_share_rate,
-        boardgame_team_game_share_rate=game_share_rate,
-        today_non_boardgame_cafe_sales=float(non_boardgame_cafe_sales),
+        today_revenue=0.0 if is_salon else today_rev,
+        today_cafe_sales=0.0 if is_salon else today_cafe_sales,
+        today_game_sales=0.0 if is_salon else today_game_sales,
+        boardgame_team_share=float(boardgame_team_share) if is_admin else 0.0,
+        boardgame_team_cafe_share_rate=cafe_share_rate if is_admin else 0.0,
+        boardgame_team_game_share_rate=game_share_rate if is_admin else 0.0,
+        today_non_boardgame_cafe_sales=0.0 if is_salon else float(non_boardgame_cafe_sales),
         non_boardgame_tables_count=non_boardgame_tables,
         active_reservations_count=today_reservations,
         on_duty_employees_count=on_duty_employees

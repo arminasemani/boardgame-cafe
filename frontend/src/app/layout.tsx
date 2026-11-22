@@ -4,6 +4,7 @@ import Header from '@/components/Header';
 import Sidebar from '@/components/Sidebar';
 import MobileBottomNav from '@/components/MobileBottomNav';
 import ToastContainer from '@/components/Toast';
+import AppGuard from '@/components/AppGuard';
 
 export const metadata: Metadata = {
   title: 'سامانه مدیریت کافه بردگیم | Boardgame Café Management',
@@ -39,7 +40,7 @@ export default function RootLayout({
         <div className="flex-1 flex w-full">
           <Sidebar />
           <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-7xl mx-auto w-full pb-24 lg:pb-10 overflow-y-auto">
-            {children}
+            <AppGuard>{children}</AppGuard>
           </main>
         </div>
         <MobileBottomNav />

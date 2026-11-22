@@ -90,3 +90,27 @@ export function canAccessManagement(userRole?: UserRole): boolean {
 export function isSuperAdmin(userRole?: UserRole): boolean {
   return userRole === 'admin';
 }
+
+export function isSalonRole(userRole?: UserRole | string): boolean {
+  return userRole === 'salon';
+}
+
+export function canRemoveTableItems(userRole?: UserRole | string): boolean {
+  return userRole !== 'salon';
+}
+
+export function canAccessRoute(pathname: string, userRole?: UserRole | string): boolean {
+  if (!userRole || userRole !== 'salon') return true;
+  const clean = (pathname || '/').replace(/\/+$/, '') || '/';
+  return clean === '/' || clean === '/reservations' || clean === '/customers' || clean === '/login';
+}
+
+export function getRoleLabel(userRole?: string): string {
+  const labels: Record<string, string> = {
+    admin: 'مدیر کل',
+    manager: 'مدیر کافه',
+    staff: 'پرسنل / بازی‌یار',
+    salon: 'سالن دار',
+  };
+  return (userRole && labels[userRole]) || userRole || 'پرسنل';
+}

@@ -32,6 +32,10 @@ services:
       - DATABASE_URL=postgresql+psycopg2://postgres:postgres@db:5432/boardgame_cafe
       - SECRET_KEY=boardgame_cafe_super_secret_jwt_key_2026_production
       - BACKEND_CORS_ORIGINS=["http://localhost:3000","http://127.0.0.1:3000"]
+      - LICENSE_PUBLIC_KEY=0E3zHXkDukq/Saes7rdfLrIGmrgDv47oCzIHed0EzWw=
+      - LICENSE_PUBLIC_KEY_PATH=${LICENSE_PUBLIC_KEY_PATH:-}
+      - LICENSE_PRODUCT_ID=${LICENSE_PRODUCT_ID:-boardgame-cafe-erp}
+      - LICENSE_ENFORCEMENT_ENABLED=${LICENSE_ENFORCEMENT_ENABLED:-true}
     ports:
       - "8000:8000"
 

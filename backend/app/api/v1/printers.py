@@ -2,7 +2,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user, require_manager_or_admin
+from app.api.deps import get_db, get_current_user, require_admin
 from app.models.user import User
 from app.models.printer import KitchenPrinter
 from app.schemas.printer import KitchenPrinterCreate, KitchenPrinterUpdate, KitchenPrinterOut
@@ -26,7 +26,7 @@ def list_printers(
 def create_printer(
     payload: KitchenPrinterCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin)
+    current_user: User = Depends(require_admin)
 ):
     printer = KitchenPrinter(
         name=payload.name.strip(),
@@ -70,7 +70,7 @@ def update_printer(
     printer_id: int,
     payload: KitchenPrinterUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin)
+    current_user: User = Depends(require_admin)
 ):
     printer = db.query(KitchenPrinter).filter(KitchenPrinter.id == printer_id).first()
     if not printer:
@@ -113,7 +113,7 @@ def update_printer(
 def delete_printer(
     printer_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin)
+    current_user: User = Depends(require_admin)
 ):
     printer = db.query(KitchenPrinter).filter(KitchenPrinter.id == printer_id).first()
     if not printer:
@@ -146,7 +146,7 @@ def delete_printer(
 def test_printer(
     printer_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin)
+    current_user: User = Depends(require_admin)
 ):
     printer = db.query(KitchenPrinter).filter(KitchenPrinter.id == printer_id).first()
     if not printer:

@@ -4,12 +4,13 @@ from app.api.v1 import (
     reservations, customers, products, orders, employees,
     reports, audit, checkouts, settings, invoices, backup,
     inventory, game_services, printers, kitchen_tickets,
-    table_groups, payment_methods
+    table_groups, payment_methods, license
 )
 
 api_router = APIRouter()
 
 api_router.include_router(auth.router, prefix="/auth", tags=["Authentication"])
+api_router.include_router(license.router, prefix="/license", tags=["License"])
 api_router.include_router(users.router, prefix="/users", tags=["Users"])
 api_router.include_router(tables.router, prefix="/tables", tags=["Tables"])
 api_router.include_router(table_groups.router, prefix="/table-groups", tags=["Table Groups / Tabs"])

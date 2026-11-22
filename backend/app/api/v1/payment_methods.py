@@ -2,7 +2,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user, require_manager_or_admin
+from app.api.deps import get_db, get_current_user, require_admin
 from app.models.user import User
 from app.models.payment_method import PaymentMethod
 from app.models.invoice import Payment, Invoice
@@ -45,7 +45,7 @@ def list_payment_methods(
 def create_payment_method(
     payload: PaymentMethodCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin)
+    current_user: User = Depends(require_admin)
 ):
     clean_code = payload.code.strip().lower()
     existing = db.query(PaymentMethod).filter(PaymentMethod.code == clean_code).first()
@@ -79,7 +79,7 @@ def create_payment_method(
 def reorder_payment_methods(
     payload: PaymentMethodReorder,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin)
+    current_user: User = Depends(require_admin)
 ):
     for item in payload.items:
         db.query(PaymentMethod).filter(PaymentMethod.id == item.id).update(
@@ -104,7 +104,7 @@ def update_payment_method(
     method_id: int,
     payload: PaymentMethodUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin)
+    current_user: User = Depends(require_admin)
 ):
     pm = db.query(PaymentMethod).filter(PaymentMethod.id == method_id).first()
     if not pm:
@@ -146,7 +146,7 @@ def update_payment_method(
 def delete_payment_method(
     method_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin)
+    current_user: User = Depends(require_admin)
 ):
     pm = db.query(PaymentMethod).filter(PaymentMethod.id == method_id).first()
     if not pm:

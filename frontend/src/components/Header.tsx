@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { getStoredUser, clearAuth } from '@/lib/auth';
+import { getStoredUser, clearAuth, getRoleLabel } from '@/lib/auth';
 import { User } from '@/types';
 import { api } from '@/lib/api';
 import { showToast } from '@/components/Toast';
@@ -99,12 +99,6 @@ export default function Header() {
     router.push('/login');
   }
 
-  const roleLabels: Record<string, string> = {
-    admin: 'مدیر کل',
-    manager: 'مدیر کافه',
-    staff: 'پرسنل / بازی‌یار',
-  };
-
   return (
     <header className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 sticky top-0 z-30 px-4 md:px-6 py-3 flex items-center justify-between shadow-xs transition-colors">
       {/* Brand & Title */}
@@ -163,7 +157,7 @@ export default function Header() {
             </span>
             <div className="text-right leading-tight">
               <div className="text-xs font-bold text-slate-800 dark:text-slate-100">{user.full_name}</div>
-              <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">{roleLabels[user.role] || user.role}</div>
+              <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">{getRoleLabel(user.role)}</div>
             </div>
           </div>
         )}

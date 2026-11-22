@@ -89,6 +89,13 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     let errorDetail = 'خطایی در برقراری ارتباط با سرور رخ داد';
     try {
       const errJson = await response.json();
+      if (response.status === 403 && errJson?.code === 'LICENSE_INVALID' && typeof window !== 'undefined') {
+        try {
+          window.dispatchEvent(new Event('license_invalid'));
+        } catch {
+          // Ignored
+        }
+      }
       if (errJson.detail) {
         if (typeof errJson.detail === 'string') {
           errorDetail = errJson.detail;
@@ -979,5 +986,15 @@ export const api = {
     },
     retry: (ticketId: number) =>
       request<any>(`/kitchen-tickets/${ticketId}/retry`, { method: 'POST' }),
+  },
+
+  license: {
+    getStatus: () => request<any>('/license/status'),
+    activate: (license_key: string) =>
+      request<{ message: string; license: any }>('/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ license_key }),
+      }),
+    getAudit: (limit: number = 25) => request<any[]>(`/license/audit?limit=${limit}`),
   },
 };

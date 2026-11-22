@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from app.api.deps import get_db, get_current_user, require_manager_or_admin
+from app.api.deps import get_db, get_current_user, require_admin
 from app.models.user import User
 from app.models.setting import AppSetting
 from app.schemas.setting import SettingsOut, SettingsUpdate
@@ -88,7 +88,7 @@ def get_settings(
 def update_settings(
     payload: SettingsUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_manager_or_admin)
+    current_user: User = Depends(require_admin)
 ):
     # Handle cafe_name update
     if payload.cafe_name is not None and payload.cafe_name.strip():

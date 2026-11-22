@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
-from app.api.deps import get_db, get_current_user, require_staff_or_above
+from app.api.deps import get_db, get_current_user, require_staff_or_above, require_salon_or_above
 from app.models.user import User
 from app.models.reservation import Reservation
 from app.models.table import CafeTable
@@ -48,7 +48,7 @@ def list_reservations(
 def create_reservation(
     res_in: ReservationCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     table = db.query(CafeTable).filter(CafeTable.id == res_in.table_id).with_for_update().first()
     if not table:
@@ -123,7 +123,7 @@ def update_reservation(
     reservation_id: int,
     res_in: ReservationUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     res = db.query(Reservation).filter(Reservation.id == reservation_id).first()
     if not res:
@@ -185,7 +185,7 @@ def update_reservation(
 def delete_reservation(
     reservation_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     res = db.query(Reservation).filter(Reservation.id == reservation_id).first()
     if not res:

@@ -6,7 +6,8 @@ import { api } from '@/lib/api';
 import { MembershipLevel, PaymentMethod, KitchenPrinter } from '@/types';
 import { toPersianDigits, formatPrice } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
-import { canAccessManagement, getStoredUser } from '@/lib/auth';
+import LicenseSettingsSection from '@/components/LicenseSettingsSection';
+import { isSuperAdmin, getStoredUser } from '@/lib/auth';
 
 export default function SettingsPage() {
   const [levels, setLevels] = useState<MembershipLevel[]>([]);
@@ -84,7 +85,7 @@ export default function SettingsPage() {
   const [testingPrinterId, setTestingPrinterId] = useState<number | null>(null);
 
   const currentUser = getStoredUser();
-  const isMgmt = canAccessManagement(currentUser?.role);
+  const isMgmt = isSuperAdmin(currentUser?.role);
 
   useEffect(() => {
     loadData();
@@ -775,6 +776,8 @@ export default function SettingsPage() {
           </div>
         </form>
       </div>
+
+      <LicenseSettingsSection />
 
       {/* Tax Settings Card - تنظیمات مالیات */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">

@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     DEFAULT_HOURLY_RATE_PER_PERSON: float = 80000.0  # Tomans per hour per player
     POINTS_AWARD_RATE: float = 0.01  # 1% of total spend converted to points
 
+    # License Verification (Public Key ONLY — NEVER store private key in app)
+    LICENSE_PRODUCT_ID: str = os.getenv("LICENSE_PRODUCT_ID", "boardgame-cafe-erp")
+    LICENSE_PUBLIC_KEY: str = os.getenv("LICENSE_PUBLIC_KEY", "")
+    LICENSE_PUBLIC_KEY_PATH: str = os.getenv("LICENSE_PUBLIC_KEY_PATH", "")
+    LICENSE_CLOCK_STATE_PATH: str = os.getenv("LICENSE_CLOCK_STATE_PATH", "/tmp/.bgc_license_clock_state.json")
+    LICENSE_CLOCK_TOLERANCE_SECONDS: int = int(os.getenv("LICENSE_CLOCK_TOLERANCE_SECONDS", "300"))
+    LICENSE_ENFORCEMENT_ENABLED: bool = os.getenv("LICENSE_ENFORCEMENT_ENABLED", "true").lower() not in ("0", "false", "no")
+
     class Config:
         case_sensitive = True
         env_file = ".env"
