@@ -2,13 +2,14 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { api } from '@/lib/api';
-import { Product, Order, TableVisual, ProductCategory, SessionParticipant } from '@/types';
+import { Product, Order, TableVisual, ProductCategory, SessionParticipant, KitchenPrinter } from '@/types';
 import { toPersianDigits, formatPrice, formatDateTime } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 
 export default function OrdersPage() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [printers, setPrinters] = useState<KitchenPrinter[]>([]);
   const [tables, setTables] = useState<TableVisual[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,6 +32,8 @@ export default function OrdersPage() {
   const [editProdCategory, setEditProdCategory] = useState('Drinks');
   const [editProdAvailable, setEditProdAvailable] = useState(true);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [editProdPrinterIds, setEditProdPrinterIds] = useState<number[]>([]);
+  const [newProdPrinterIds, setNewProdPrinterIds] = useState<number[]>([]);
   const [editIsNewCategoryMode, setEditIsNewCategoryMode] = useState(false);
   const [editCustomCategory, setEditCustomCategory] = useState('');
 
@@ -55,12 +58,14 @@ export default function OrdersPage() {
   async function loadData() {
     setLoading(true);
     try {
-      const [prodsData, tblsData, ordsData] = await Promise.all([
+      const [prodsData, printersData, tblsData, ordsData] = await Promise.all([
         api.products.list(),
+        api.printers.list().catch(() => []),
         api.tables.getVisual(),
         api.orders.list(),
       ]);
       setProducts(prodsData);
+      setPrinters(printersData || []);
       setTables(tblsData);
       setOrders(ordsData);
       if (tblsData.length > 0 && selectedTableId === '') {
@@ -163,6 +168,7 @@ export default function OrdersPage() {
     setNewCustomCategory('');
     setIsNewCategoryMode(false);
     setNewProdAvailable(true);
+    setNewProdPrinterIds(printers.filter((pr) => pr.is_active && pr.is_kitchen_selected).map((pr) => pr.id));
     setIsAddProductOpen(true);
   }
 
@@ -185,6 +191,7 @@ export default function OrdersPage() {
         name: newProdName.trim(),
         persian_name: newProdName.trim(),
         category: finalCategory,
+        printer_ids: newProdPrinterIds,
         price: Number(newProdPrice),
         is_available: newProdAvailable,
       });
@@ -203,6 +210,7 @@ export default function OrdersPage() {
     setEditProdName(p.persian_name);
     setEditProdPrice(p.price);
     setEditProdCategory(p.category);
+    setEditProdPrinterIds(p.has_custom_printers ? (p.printer_ids || []) : printers.filter((pr) => pr.is_active && pr.is_kitchen_selected).map((pr) => pr.id));
     setEditCustomCategory('');
     setEditIsNewCategoryMode(false);
     setEditProdAvailable(p.is_available);
@@ -219,6 +227,7 @@ export default function OrdersPage() {
         persian_name: editProdName.trim(),
         price: Number(editProdPrice),
         category: finalCategory || editProdCategory,
+        printer_ids: editProdPrinterIds,
         is_available: editProdAvailable,
       });
       showToast(`کالای '${editProdName}' بروزرسانی شد (سفارش‌های قبلی نرخ تاریخی خود را حفظ می‌کنند)`, 'success');
@@ -597,6 +606,21 @@ export default function OrdersPage() {
                 <div>
                   <div className="font-extrabold text-xs text-slate-900">{p.persian_name}</div>
                   <div className="text-[10px] text-slate-400 font-mono">{p.name} • {p.category}</div>
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {p.has_custom_printers ? (
+                      (p.printers && p.printers.length > 0) ? (
+                        p.printers.map((pr) => (
+                          <span key={pr.id} className="text-[9px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 font-bold">
+                            🖨️ {pr.name}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">بدون چاپگر</span>
+                      )
+                    ) : (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100">چاپگر پیش‌فرض آشپزخانه</span>
+                    )}
+                  </div>
                   <div className="text-xs font-black text-amber-900 mt-1 font-mono">{formatPrice(p.price)}</div>
                 </div>
                 <button
@@ -659,6 +683,40 @@ export default function OrdersPage() {
                 className="rounded border-slate-300 text-amber-800"
               />
               <label htmlFor="prodAvail" className="font-bold text-slate-700">موجود و فعال در منو</label>
+            </div>
+
+            <div className="pt-1 border-t border-slate-100">
+              <label className="block text-[11px] font-bold text-slate-700 mb-1.5">چاپگرهای آشپزخانه / بار (انتخاب صفر، یک یا چند چاپگر):</label>
+              {printers.length === 0 ? (
+                <div className="text-[10px] text-slate-400">هیچ چاپگری در تنظیمات تعریف نشده است.</div>
+              ) : (
+                <div className="space-y-1 max-h-32 overflow-y-auto p-1.5 bg-slate-50 rounded-lg border border-slate-200">
+                  {printers.map((pr) => {
+                    const checked = editProdPrinterIds.includes(pr.id);
+                    return (
+                      <label key={pr.id} className="flex items-center gap-2 text-[11px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setEditProdPrinterIds([...editProdPrinterIds, pr.id]);
+                            } else {
+                              setEditProdPrinterIds(editProdPrinterIds.filter((id) => id !== pr.id));
+                            }
+                          }}
+                          className="rounded border-slate-300 text-amber-800"
+                        />
+                        <span className="font-bold text-slate-700">{pr.name}</span>
+                        {!pr.is_active && <span className="text-[9px] text-rose-500">(غیرفعال)</span>}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="text-[10px] text-slate-400 mt-1">
+                بدون انتخاب = عدم ارسال فیش؛ انتخاب چند چاپگر = ارسال همزمان به همه (مثلاً آشپزخانه و بار)
+              </div>
             </div>
 
             <div className="flex gap-2 pt-2 border-t border-slate-100">
@@ -774,6 +832,36 @@ export default function OrdersPage() {
               <label htmlFor="newProdAvail" className="font-bold text-slate-700 cursor-pointer">
                 موجود و قابل سفارش در منو
               </label>
+            </div>
+
+            <div className="pt-1 border-t border-slate-100">
+              <label className="block text-[11px] font-bold text-slate-700 mb-1.5">چاپگرهای آشپزخانه / بار:</label>
+              {printers.length === 0 ? (
+                <div className="text-[10px] text-slate-400">هیچ چاپگری در تنظیمات تعریف نشده است.</div>
+              ) : (
+                <div className="space-y-1 max-h-32 overflow-y-auto p-1.5 bg-slate-50 rounded-lg border border-slate-200">
+                  {printers.map((pr) => {
+                    const checked = newProdPrinterIds.includes(pr.id);
+                    return (
+                      <label key={pr.id} className="flex items-center gap-2 text-[11px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setNewProdPrinterIds([...newProdPrinterIds, pr.id]);
+                            } else {
+                              setNewProdPrinterIds(newProdPrinterIds.filter((id) => id !== pr.id));
+                            }
+                          }}
+                          className="rounded border-slate-300 text-amber-800"
+                        />
+                        <span className="font-bold text-slate-700">{pr.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="flex gap-2 pt-2 border-t border-slate-100">

@@ -1925,7 +1925,7 @@ function safeIsoString(val?: any): string {
       {/* ========================================================================= */}
       {showTablePrintModal && (
         <div className="print-modal-root fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-transparent print:static">
-          <style media="print">{`@page { size: A4; margin: 5mm 6mm; }`}</style>
+          <style media="print">{`@page { size: A4 landscape; margin: 6mm 7mm; }`}</style>
           <div className="printable-modal-box bg-white rounded-3xl shadow-2xl max-w-5xl w-full p-6 sm:p-8 border border-slate-200 my-4 max-h-[92vh] overflow-y-auto print:max-w-none print:w-full print:p-0 print:border-none print:shadow-none print:m-0 print:overflow-visible">
             {/* Top Toolbar (Hidden during print) */}
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 mb-6 print:hidden">
@@ -2008,17 +2008,17 @@ function safeIsoString(val?: any): string {
               <div className="table-report-print-wrapper border border-slate-300 rounded-xl overflow-x-auto print:overflow-visible print:border-black print:rounded-none">
                 <table className="invoices-report-table w-full text-right text-[11px] print:text-[7.5pt] border-collapse" style={{ tableLayout: 'fixed', width: '100%' }}>
                   <colgroup>
-                    <col style={{ width: '3.5%' }} />
-                    <col style={{ width: '13.5%' }} />
-                    <col style={{ width: '11%' }} />
-                    <col style={{ width: '8.5%' }} />
+                    <col style={{ width: '3%' }} />
+                    <col style={{ width: '14.5%' }} />
+                    <col style={{ width: '10.5%' }} />
+                    <col style={{ width: '7.5%' }} />
                     <col style={{ width: '11.5%' }} />
                     <col style={{ width: '10%' }} />
                     <col style={{ width: '10%' }} />
                     <col style={{ width: '8%' }} />
                     <col style={{ width: '11%' }} />
-                    <col style={{ width: '6.5%' }} />
-                    <col style={{ width: '6.5%' }} />
+                    <col style={{ width: '8%' }} />
+                    <col style={{ width: '6%' }} />
                   </colgroup>
                   <thead className="bg-slate-100 border-b-2 border-slate-400 print:border-black text-slate-800 print:text-black font-extrabold text-[11px] print:text-[7.5pt]">
                     <tr>
@@ -2045,10 +2045,10 @@ function safeIsoString(val?: any): string {
                           style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
                         >
                           <td className="p-1.5 print:p-1 text-center font-mono text-[10px] print:text-[7.5pt] border-l border-slate-200 print:border-black">{toPersianDigits(idx + 1)}</td>
-                          <td className="p-1.5 print:p-1 text-center font-mono font-bold text-slate-900 print:text-black border-l border-slate-200 print:border-black break-all">
+                          <td className="print-wrap p-1.5 print:p-1 text-center font-mono font-bold text-slate-900 print:text-black border-l border-slate-200 print:border-black break-all">
                             <span className={isVoid ? 'line-through text-slate-400 print:text-black' : ''}>{inv.invoice_number}</span>
                           </td>
-                          <td className="p-1.5 print:p-1 text-center font-mono text-[10px] print:text-[7pt] border-l border-slate-200 print:border-black">{formatDateTime(inv.created_at)}</td>
+                          <td className="print-wrap p-1.5 print:p-1 text-center font-mono text-[10px] print:text-[6.8pt] border-l border-slate-200 print:border-black">{formatDateTime(inv.created_at)}</td>
                           <td className="p-1.5 print:p-1 text-center font-bold border-l border-slate-200 print:border-black">
                             {getTableDisplayName(inv.table)}
                             {inv.is_non_boardgame && (
@@ -2058,12 +2058,12 @@ function safeIsoString(val?: any): string {
                             )}
                           </td>
                           <td className="p-1.5 print:p-1 text-right font-medium border-l border-slate-200 print:border-black">{inv.customer ? inv.customer.name : 'مشتری مهمان'}</td>
-                          <td className="p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{Math.round(inv.game_service_fee || 0).toLocaleString('fa-IR')}</td>
-                          <td className="p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{Math.round(inv.orders_fee || 0).toLocaleString('fa-IR')}</td>
-                          <td className="p-1.5 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-200 print:border-black">
+                          <td className="print-num p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{Math.round(inv.game_service_fee || 0).toLocaleString('fa-IR')}</td>
+                          <td className="print-num p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{Math.round(inv.orders_fee || 0).toLocaleString('fa-IR')}</td>
+                          <td className="print-num p-1.5 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-200 print:border-black">
                             {inv.discount_amount > 0 ? `-${Math.round(inv.discount_amount).toLocaleString('fa-IR')}` : '۰'}
                           </td>
-                          <td className="p-1.5 print:p-1 font-mono font-black text-slate-950 print:text-black border-l border-slate-200 print:border-black">
+                          <td className="print-num p-1.5 print:p-1 font-mono font-black text-slate-950 print:text-black border-l border-slate-200 print:border-black">
                             <span className={isVoid ? 'line-through text-slate-400 print:text-black' : ''}>{Math.round(inv.final_amount || 0).toLocaleString('fa-IR')}</span>
                           </td>
                           <td className="p-1.5 print:p-1 text-center font-medium border-l border-slate-200 print:border-black">
@@ -2091,10 +2091,10 @@ function safeIsoString(val?: any): string {
                       <td colSpan={5} className="p-2 print:p-1 text-right font-black border-l border-slate-300 print:border-black">
                         جمع کل فاکتورهای معتبر ({toPersianDigits(validInvoices.length)} فاکتور):
                       </td>
-                      <td className="p-2 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{Math.round(totalFilteredGameFees || 0).toLocaleString('fa-IR')}</td>
-                      <td className="p-2 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{Math.round(totalFilteredOrdersFees || 0).toLocaleString('fa-IR')}</td>
-                      <td className="p-2 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-300 print:border-black">-{Math.round(totalFilteredDiscounts || 0).toLocaleString('fa-IR')}</td>
-                      <td className="p-2 print:p-1 font-mono font-black text-xs print:text-[8pt] text-emerald-950 print:text-black text-left border-l border-slate-300 print:border-black">
+                      <td className="print-num p-2 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{Math.round(totalFilteredGameFees || 0).toLocaleString('fa-IR')}</td>
+                      <td className="print-num p-2 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{Math.round(totalFilteredOrdersFees || 0).toLocaleString('fa-IR')}</td>
+                      <td className="print-num p-2 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-300 print:border-black">-{Math.round(totalFilteredDiscounts || 0).toLocaleString('fa-IR')}</td>
+                      <td className="print-num p-2 print:p-1 font-mono font-black text-xs print:text-[7.2pt] text-emerald-950 print:text-black text-left border-l border-slate-300 print:border-black">
                         {Math.round(totalFilteredNetRevenue || 0).toLocaleString('fa-IR')}
                       </td>
                       <td colSpan={2} className="p-2 print:p-1 text-center text-slate-500 print:text-black font-medium">
@@ -2231,9 +2231,9 @@ function safeIsoString(val?: any): string {
                   {/* Compact 4-Column POS Items Table (Fits 80mm / 58mm Roll) */}
                   <table className="pos-receipt-table w-full text-right text-[10px] mb-2 border-collapse border border-slate-400 print:border-black" style={{ tableLayout: 'fixed', width: '100%' }}>
                     <colgroup>
-                      <col style={{ width: '38%' }} />
+                      <col style={{ width: '36%' }} />
                       <col style={{ width: '14%' }} />
-                      <col style={{ width: '22%' }} />
+                      <col style={{ width: '24%' }} />
                       <col style={{ width: '26%' }} />
                     </colgroup>
                     <thead>
@@ -2256,47 +2256,58 @@ function safeIsoString(val?: any): string {
                         return (
                           <>
                             {gsItems.length > 0 && (
-                              <tr>
-                                <td className="p-1 border-l border-slate-300 print:border-black break-words">
-                                  <div className="font-extrabold">ورودی بردگیم</div>
-                                  {invPlayers.length >= 1 && invPlayers.length <= 5 && (
-                                    <table className="w-full mt-1 border-t border-dashed border-slate-300 print:border-black text-[8.5px]">
-                                      <thead>
-                                        <tr className="text-slate-600 print:text-black">
-                                          <th className="py-0.5 text-right font-bold">بازیکن</th>
-                                          <th className="py-0.5 text-center font-bold">مدت</th>
-                                          <th className="py-0.5 text-left font-bold">مبلغ</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody>
-                                        {invPlayers.map((pl, pIdx) => (
-                                          <tr key={pIdx} className="border-t border-slate-100 print:border-black/30">
-                                            <td className="py-0.5">
-                                              {pl.name || `بازیکن ${toPersianDigits(pIdx + 1)}`}{' '}
-                                              <span className="text-[8px]">({pl.membershipStatus === 'member' ? 'عضو' : 'غیرعضو'})</span>
-                                            </td>
-                                            <td className="py-0.5 text-center font-mono">
-                                              {toPersianDigits(pl.duration)} {pl.durationUnit === 'hours' ? 'س' : 'د'}
-                                            </td>
-                                            <td className="py-0.5 text-left font-mono font-bold">
-                                              {Math.round(pl.finalAmount || 0).toLocaleString('fa-IR')}
-                                            </td>
+                              <>
+                                <tr>
+                                  <td className="p-1 border-l border-slate-300 print:border-black break-words">
+                                    <div className="font-extrabold">ورودی بردگیم</div>
+                                  </td>
+                                  <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">
+                                    {toPersianDigits(playerCount)} نفر
+                                  </td>
+                                  <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono">
+                                    {Math.round(avgGsUnit || 0).toLocaleString('fa-IR')}
+                                  </td>
+                                  <td className="print-num p-1 text-left font-mono font-bold">
+                                    {Math.round(totalGsFee || 0).toLocaleString('fa-IR')}
+                                  </td>
+                                </tr>
+                                {invPlayers.length >= 1 && invPlayers.length <= 5 && (
+                                  <tr className="players-subrow bg-slate-50/70 print:bg-transparent">
+                                    <td colSpan={4} className="p-1 border-t border-dashed border-slate-300 print:border-black">
+                                      <table className="w-full text-[8.5px] print:text-[6.8pt]" style={{ tableLayout: 'fixed', width: '100%' }}>
+                                        <colgroup>
+                                          <col style={{ width: '48%' }} />
+                                          <col style={{ width: '22%' }} />
+                                          <col style={{ width: '30%' }} />
+                                        </colgroup>
+                                        <thead>
+                                          <tr className="text-slate-600 print:text-black border-b border-slate-200 print:border-black/40">
+                                            <th className="py-0.5 text-right font-bold border-0">بازیکن</th>
+                                            <th className="py-0.5 text-center font-bold border-0">مدت</th>
+                                            <th className="py-0.5 text-left font-bold border-0">مبلغ (تومان)</th>
                                           </tr>
-                                        ))}
-                                      </tbody>
-                                    </table>
-                                  )}
-                                </td>
-                                <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">
-                                  {toPersianDigits(playerCount)} نفر
-                                </td>
-                                <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">
-                                  {Math.round(avgGsUnit || 0).toLocaleString('fa-IR')}
-                                </td>
-                                <td className="p-1 text-left font-mono font-bold">
-                                  {Math.round(totalGsFee || 0).toLocaleString('fa-IR')}
-                                </td>
-                              </tr>
+                                        </thead>
+                                        <tbody>
+                                          {invPlayers.map((pl, pIdx) => (
+                                            <tr key={pIdx} className="border-t border-slate-100 print:border-black/20">
+                                              <td className="py-0.5 border-0 break-words">
+                                                {pl.name || `بازیکن ${toPersianDigits(pIdx + 1)}`}{' '}
+                                                <span className="text-[7.5px]">({pl.membershipStatus === 'member' ? 'عضو' : 'غیرعضو'})</span>
+                                              </td>
+                                              <td className="py-0.5 text-center font-mono border-0">
+                                                {toPersianDigits(pl.duration)} {pl.durationUnit === 'hours' ? 'س' : 'د'}
+                                              </td>
+                                              <td className="print-num py-0.5 text-left font-mono font-bold border-0">
+                                                {Math.round(pl.finalAmount || 0).toLocaleString('fa-IR')}
+                                              </td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    </td>
+                                  </tr>
+                                )}
+                              </>
                             )}
                             {prodItems.map((it, itemIdx) => {
                               const unitP = it.unit_price || (it.quantity ? Math.round((it.total_price || 0) / it.quantity) : it.total_price);

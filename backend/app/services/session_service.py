@@ -437,6 +437,49 @@ def stop_session_segment(
 
     return seg
 
+
+
+def _ensure_boardgame_visit_and_recalc_membership(
+    db: Session,
+    customer: Customer,
+    session_obj: Optional[GameSession],
+    now: datetime,
+) -> None:
+    """
+    Ensures a boardgame CustomerVisit is recorded for this club member and
+    re-evaluates attendance-based / points-based membership levels (respecting Paid > Attendance > Points).
+    """
+    if not customer or not getattr(customer, "is_club_member", True):
+        return
+    window_start = (
+        to_utc_naive(session_obj.start_time) - timedelta(minutes=10)
+        if (session_obj and getattr(session_obj, "start_time", None))
+        else now - timedelta(hours=6)
+    )
+    existing_visit = (
+        db.query(CustomerVisit)
+        .filter(
+            CustomerVisit.customer_id == customer.id,
+            CustomerVisit.arrival_time >= window_start,
+        )
+        .first()
+    )
+    if not existing_visit:
+        db.add(
+            CustomerVisit(
+                customer_id=customer.id,
+                arrival_time=to_utc_naive(session_obj.start_time) if (session_obj and session_obj.start_time) else now,
+                departure_time=now,
+                table_id=session_obj.table_id if session_obj else None,
+                number_of_people=1,
+                notes=f"حضور بردگیم نشست #{session_obj.id}" if session_obj else "حضور بردگیم",
+            )
+        )
+        customer.total_visits = int(customer.total_visits or 0) + 1
+        db.flush()
+    recalculate_customer_membership(db, customer, now=now)
+
+
 def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
     session = db.query(GameSession).filter(GameSession.id == session_id).with_for_update().first()
     if not session:
@@ -926,15 +969,17 @@ def settle_individual_participant(
         participant.points_earned = pts
         
         c = participant.customer
-        if c and pts > 0:
-            award_customer_points(
-                db=db,
-                customer=c,
-                points_change=pts,
-                reason=f"تسویه اختصاصی روی میز {participant.session.table.table_number if participant.session and participant.session.table else ''}",
-                session_id=session_id
-            )
-        recalculate_customer_stats(db, c.id)
+        if c:
+            if pts > 0:
+                award_customer_points(
+                    db=db,
+                    customer=c,
+                    points_change=pts,
+                    reason=f"تسویه اختصاصی روی میز {participant.session.table.table_number if participant.session and participant.session.table else ''}",
+                    session_id=session_id
+                )
+            _ensure_boardgame_visit_and_recalc_membership(db, c, participant.session, now)
+            recalculate_customer_stats(db, c.id)
 
     # Create individual paid Invoice for this participant
     inv_num = f"INV-INDIV-{session_id}-{participant.id}-{int(now.timestamp())}"
@@ -1553,10 +1598,22 @@ def complete_session_checkout(
         created_at=now
     ))
 
-    # Recalculate customer points and stats
-    for cid, pts in points_distribution.items():
+    # Recalculate customer points, attendance-based membership, and stats for ALL club customers in this boardgame settlement
+    settled_cids = set(points_distribution.keys())
+    if customer_id:
+        settled_cids.add(customer_id)
+    if session.customer_id:
+        settled_cids.add(session.customer_id)
+    for p in (session.participants or []):
+        if p.customer_id and p.is_club_member:
+            settled_cids.add(p.customer_id)
+
+    for cid in settled_cids:
         c_obj = db.query(Customer).filter(Customer.id == cid).first()
-        if c_obj and pts > 0:
+        if not c_obj:
+            continue
+        pts = points_distribution.get(cid, 0)
+        if pts > 0:
             award_customer_points(
                 db=db,
                 customer=c_obj,
@@ -1564,6 +1621,7 @@ def complete_session_checkout(
                 reason=f"تسویه فاکتور {inv.invoice_number} میز {session.table.table_number if session.table else ''}",
                 session_id=session.id
             )
+        _ensure_boardgame_visit_and_recalc_membership(db, c_obj, session, now)
         recalculate_customer_stats(db, cid)
 
     # If full close, also record Checkout record for backward compatibility

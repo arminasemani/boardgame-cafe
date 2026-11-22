@@ -1,7 +1,8 @@
+from app.core.jalali import gregorian_to_jalali, get_jalali_month_date_range, JALALI_MONTH_NAMES
 from app.services.session_service import to_utc_naive
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta, date
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 import io
 from app.services.excel_export_service import (
@@ -727,59 +728,94 @@ def export_tables_report_excel(
         headers={"Content-Disposition": f"attachment; filename={filename}"}
     )
 
+def _compute_period_revenue(db: Session, start_dt: datetime, end_dt: datetime) -> dict:
+    valid_invs = db.query(Invoice).filter(
+        Invoice.created_at >= start_dt,
+        Invoice.created_at <= end_dt,
+        Invoice.is_voided == False,
+        Invoice.is_deleted == False,
+        Invoice.status.notin_(["VOID", "CANCELLED"]),
+        Invoice.payment_status.in_(["paid", "PAID"])
+    ).all()
+    inv_rev = sum(float(inv.final_amount or 0.0) - float(getattr(inv, "tax_amount", 0.0) or 0.0) for inv in valid_invs)
+    game_rev = sum(float(inv.game_service_fee or 0.0) for inv in valid_invs)
+    cafe_inv_rev = sum(float(inv.orders_fee or 0.0) for inv in valid_invs)
+    invoiced_oi_ids = {it.order_item_id for inv in valid_invs for it in (inv.items or []) if it.order_item_id}
+    day_ords = db.query(Order).filter(
+        Order.created_at >= start_dt,
+        Order.created_at <= end_dt,
+        Order.payment_status == "paid",
+        Order.status != "cancelled",
+        Order.session_id.is_(None)
+    ).all()
+    ord_rev = sum(
+        float(o.total_price or 0.0)
+        for o in day_ords
+        if not any(it.id in invoiced_oi_ids for it in (o.items or []))
+    )
+    return {
+        "revenue": round(float(inv_rev) + float(ord_rev), 2),
+        "game_revenue": round(float(game_rev), 2),
+        "cafe_revenue": round(float(cafe_inv_rev) + float(ord_rev), 2),
+        "invoice_count": len(valid_invs),
+    }
+
+
 @router.get("/financial", response_model=FinancialReports)
 def get_financial_reports(
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
+    days: int = Query(7, ge=1, le=90),
+    jalali_year: Optional[int] = Query(None, ge=1300, le=1500),
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
     now = datetime.utcnow()
-    
-    # Last 7 days daily revenue
-    daily_revenue = []
-    for i in range(6, -1, -1):
+    cur_jy, _, _ = gregorian_to_jalali(now.year, now.month, now.day)
+    target_jy = jalali_year or cur_jy
+
+    # Compute last 30 days once and slice for 7-day and requested `days`
+    max_days = max(30, days)
+    all_daily = []
+    for i in range(max_days - 1, -1, -1):
         target_day = (now - timedelta(days=i)).date()
         start = datetime.combine(target_day, datetime.min.time())
         end = datetime.combine(target_day, datetime.max.time())
-        inv_rev = (
-            db.query(func.coalesce(func.sum(Invoice.final_amount - Invoice.tax_amount), 0.0))
-            .filter(
-                Invoice.created_at >= start,
-                Invoice.created_at <= end,
-                Invoice.is_voided == False,
-                Invoice.is_deleted == False,
-                Invoice.status.notin_(["VOID", "CANCELLED"]),
-                Invoice.payment_status.in_(["paid", "PAID"])
-            )
-            .scalar()
-        )
-        day_invs = db.query(Invoice).filter(
-            Invoice.created_at >= start,
-            Invoice.created_at <= end,
-            Invoice.is_voided == False,
-            Invoice.is_deleted == False,
-            Invoice.status.notin_(["VOID", "CANCELLED"]),
-            Invoice.payment_status.in_(["paid", "PAID"])
-        ).all()
-        invoiced_oi_ids = {it.order_item_id for inv in day_invs for it in inv.items if it.order_item_id}
-        day_ords = db.query(Order).filter(
-            Order.created_at >= start,
-            Order.created_at <= end,
-            Order.payment_status == "paid",
-            Order.status != "cancelled",
-            Order.session_id.is_(None)
-        ).all()
-        ord_rev = sum(
-            float(o.total_price or 0.0)
-            for o in day_ords
-            if not any(it.id in invoiced_oi_ids for it in o.items)
-        )
-        daily_revenue.append({
+        rev_info = _compute_period_revenue(db, start, end)
+        jy, jm, jd = gregorian_to_jalali(target_day.year, target_day.month, target_day.day)
+        all_daily.append({
             "date": target_day.isoformat(),
+            "jalali_date": f"{jy:04d}/{jm:02d}/{jd:02d}",
             "day_name": target_day.strftime("%A"),
-            "revenue": float(inv_rev or 0.0) + float(ord_rev or 0.0)
+            "revenue": rev_info["revenue"],
+            "invoice_count": rev_info["invoice_count"],
         })
+
+    daily_revenue_7 = all_daily[-7:]
+    daily_revenue_30 = all_daily[-30:]
+    daily_revenue = all_daily[-days:]
+
+    # 12-month Jalali income report for target_jy (always includes all 12 months including 0-income months)
+    monthly_revenue_jalali = []
+    for jm in range(1, 13):
+        m_start, m_end = get_jalali_month_date_range(target_jy, jm)
+        m_info = _compute_period_revenue(db, m_start, m_end)
+        monthly_revenue_jalali.append({
+            "month_number": jm,
+            "month": JALALI_MONTH_NAMES[jm - 1],
+            "jalali_year": target_jy,
+            "revenue": m_info["revenue"],
+            "game_revenue": m_info["game_revenue"],
+            "cafe_revenue": m_info["cafe_revenue"],
+            "invoice_count": m_info["invoice_count"],
+        })
+
+    # Available Jalali years from existing invoices + current year
+    min_inv_dt = db.query(func.min(Invoice.created_at)).filter(Invoice.is_deleted == False).scalar()
+    min_jy = gregorian_to_jalali(min_inv_dt.year, min_inv_dt.month, min_inv_dt.day)[0] if min_inv_dt else cur_jy
+    start_yr = min(min_jy, cur_jy - 2, target_jy)
+    end_yr = max(cur_jy, target_jy)
+    available_jalali_years = list(range(end_yr, start_yr - 1, -1))
 
     gf_q = db.query(func.coalesce(func.sum(Invoice.game_service_fee), 0.0)).filter(
         Invoice.is_voided == False, Invoice.is_deleted == False,
@@ -851,10 +887,17 @@ def get_financial_reports(
         avg_spend = 0.0
 
     return FinancialReports(
-        daily_revenue_last_7_days=daily_revenue,
+        daily_revenue_last_7_days=daily_revenue_7,
+        daily_revenue_last_30_days=daily_revenue_30,
+        daily_revenue=daily_revenue,
+        selected_days=days,
         monthly_revenue_last_6_months=[
-            {"month": "ماه جاری", "revenue": total_revenue_all}
+            {"month": m["month"], "revenue": m["revenue"]}
+            for m in monthly_revenue_jalali
         ],
+        monthly_revenue_jalali=monthly_revenue_jalali,
+        selected_jalali_year=target_jy,
+        available_jalali_years=available_jalali_years,
         revenue_by_category=category_revenue,
         average_spend_per_customer=avg_spend
     )

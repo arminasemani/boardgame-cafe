@@ -1,6 +1,8 @@
 from typing import List, Optional
 from datetime import datetime, timedelta, date
+import io
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, func
 
@@ -16,6 +18,8 @@ from app.schemas.employee import (
 )
 from app.services.audit_service import log_action
 from app.services.session_service import to_utc_naive
+from app.core.jalali import parse_jalali_or_gregorian_date, format_date_shamsi
+from app.services.excel_export_service import build_employee_shifts_excel
 
 router = APIRouter()
 
@@ -33,6 +37,7 @@ def _verify_staff_shift_ownership(current_user: User, emp: Employee):
 @router.get("", response_model=List[EmployeeOut])
 def list_employees(
     is_active: Optional[bool] = None,
+    include_deleted: bool = False,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_manager_or_admin)
 ):
@@ -50,6 +55,8 @@ def list_employees(
             ),
         )
     )
+    if not include_deleted:
+        query = query.filter(Employee.is_deleted == False)
     if is_active is not None:
         query = query.filter(Employee.is_active == is_active)
     rows = query.group_by(Employee.id).order_by(Employee.name).all()
@@ -68,6 +75,99 @@ def list_employees(
             emp_out.active_shift = EmployeeShiftOut.from_orm(active_shift)
         results.append(emp_out)
     return results
+
+
+@router.get("/trash", response_model=List[EmployeeOut])
+@router.get("/recycle-bin", response_model=List[EmployeeOut])
+def list_deleted_employees(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_manager_or_admin)
+):
+    deleted = (
+        db.query(Employee)
+        .filter(Employee.is_deleted == True)
+        .order_by(desc(Employee.deleted_at), Employee.name)
+        .all()
+    )
+    return [EmployeeOut.from_orm(emp) for emp in deleted]
+
+
+@router.post("/{employee_id}/restore", response_model=EmployeeOut)
+def restore_employee(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin)
+):
+    emp = db.query(Employee).filter(Employee.id == employee_id, Employee.is_deleted == True).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="کارمند حذف‌شده در سطل زباله یافت نشد")
+    if emp.role == "admin" and manager.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="فقط مدیرکل (Super Admin) مجاز به بازیابی کارمند با نقش مدیرکل است"
+        )
+    emp.is_deleted = False
+    emp.deleted_at = None
+    emp.deleted_by_id = None
+    emp.is_active = True
+    if emp.user_id:
+        u = db.query(User).filter(User.id == emp.user_id).first()
+        if u:
+            u.is_active = True
+    db.commit()
+    db.refresh(emp)
+    log_action(
+        db,
+        username=manager.username,
+        action="RESTORE_EMPLOYEE",
+        entity="Employee",
+        entity_id=str(emp.id),
+        details=f"بازیابی کارمند {emp.name} از سطل زباله پرسنل",
+        user_id=manager.id
+    )
+    return emp
+
+
+@router.delete("/{employee_id}/permanent")
+def permanently_delete_employee(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin)
+):
+    emp = db.query(Employee).filter(Employee.id == employee_id).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="کارمند یافت نشد")
+    if emp.role == "admin" and manager.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="فقط مدیرکل (Super Admin) مجاز به حذف دائمی کارمند با نقش مدیرکل است"
+        )
+
+    if emp.user_id == manager.id or (emp.username and emp.username == manager.username):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="نمی‌توانید رکورد پرسنلی حساب کاربری خودتان را حذف کنید"
+        )
+
+    name = emp.name
+    # Remove boardgame trainer links cleanly before permanent delete
+    db.query(BoardgamePersonnel).filter(BoardgamePersonnel.employee_id == employee_id).delete(synchronize_session=False)
+    if emp.user_id:
+        u = db.query(User).filter(User.id == emp.user_id).first()
+        if u:
+            u.is_active = False
+    db.delete(emp)
+    db.commit()
+    log_action(
+        db,
+        username=manager.username,
+        action="PERMANENT_DELETE_EMPLOYEE",
+        entity="Employee",
+        entity_id=str(employee_id),
+        details=f"حذف دائمی و برگشت‌ناپذیر کارمند {name}",
+        user_id=manager.id
+    )
+    return {"message": f"کارمند '{name}' به صورت دائمی حذف شد"}
 
 @router.post("", response_model=EmployeeOut)
 def create_employee(
@@ -167,7 +267,7 @@ def clock_in(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
-    emp = db.query(Employee).filter(Employee.id == employee_id).first()
+    emp = db.query(Employee).filter(Employee.id == employee_id, Employee.is_deleted == False).first()
     if not emp:
         raise HTTPException(status_code=404, detail="کارمند یافت نشد")
     _verify_staff_shift_ownership(current_user, emp)
@@ -317,24 +417,81 @@ def get_attendance_summary(
         ]
     }
 
+def _parse_shift_date_param(raw_val: Optional[str]) -> Optional[date]:
+    if not raw_val:
+        return None
+    parsed = parse_jalali_or_gregorian_date(raw_val)
+    if parsed is None:
+        raise HTTPException(status_code=400, detail=f"فرمت تاریخ نامعتبر است: {raw_val}")
+    return parsed
+
+
+@router.get("/shifts/export/excel")
+def export_shifts_excel(
+    employee_id: Optional[int] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin)
+):
+    parsed_start = _parse_shift_date_param(start_date)
+    parsed_end = _parse_shift_date_param(end_date)
+    if parsed_start and parsed_end and parsed_end < parsed_start:
+        raise HTTPException(status_code=400, detail="تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد")
+
+    query = db.query(EmployeeShift).join(Employee, EmployeeShift.employee_id == Employee.id)
+    if employee_id:
+        query = query.filter(EmployeeShift.employee_id == employee_id)
+    if parsed_start:
+        query = query.filter(EmployeeShift.start_time >= datetime.combine(parsed_start, datetime.min.time()))
+    if parsed_end:
+        query = query.filter(EmployeeShift.start_time <= datetime.combine(parsed_end, datetime.max.time()))
+
+    shifts = query.order_by(desc(EmployeeShift.start_time)).all()
+    rows = [
+        {
+            "id": s.id,
+            "employee_id": s.employee_id,
+            "employee_name": s.employee.name if s.employee else f"کارمند #{s.employee_id}",
+            "employee_role": s.employee.role if s.employee else "staff",
+            "start_time": s.start_time,
+            "end_time": s.end_time,
+            "duration_minutes": s.duration_minutes,
+            "notes": s.notes or "",
+        }
+        for s in shifts
+    ]
+    start_j = format_date_shamsi(datetime.combine(parsed_start, datetime.min.time())) if parsed_start else ""
+    end_j = format_date_shamsi(datetime.combine(parsed_end, datetime.min.time())) if parsed_end else ""
+    excel_bytes = build_employee_shifts_excel(rows, start_date_jalali=start_j, end_date_jalali=end_j)
+    filename = f"staff_shifts_{datetime.utcnow().strftime('%Y%m%d_%H%M')}.xlsx"
+    return StreamingResponse(
+        io.BytesIO(excel_bytes),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
+
+
 @router.get("/shifts/all", response_model=List[EmployeeShiftDetailOut])
 @router.get("/shifts/history", response_model=List[EmployeeShiftDetailOut])
 def list_all_shifts(
     employee_id: Optional[int] = None,
-    start_date: Optional[date] = None,
-    end_date: Optional[date] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
+    parsed_start = _parse_shift_date_param(start_date)
+    parsed_end = _parse_shift_date_param(end_date)
     query = db.query(EmployeeShift).join(Employee, EmployeeShift.employee_id == Employee.id)
     if employee_id:
         query = query.filter(EmployeeShift.employee_id == employee_id)
-    if start_date:
-        query = query.filter(EmployeeShift.start_time >= datetime.combine(start_date, datetime.min.time()))
-    if end_date:
-        query = query.filter(EmployeeShift.start_time <= datetime.combine(end_date, datetime.max.time()))
+    if parsed_start:
+        query = query.filter(EmployeeShift.start_time >= datetime.combine(parsed_start, datetime.min.time()))
+    if parsed_end:
+        query = query.filter(EmployeeShift.start_time <= datetime.combine(parsed_end, datetime.max.time()))
 
     shifts = query.order_by(desc(EmployeeShift.start_time)).offset(skip).limit(limit).all()
     results = []
@@ -433,19 +590,34 @@ def delete_employee(
             detail="فقط مدیرکل (Super Admin) مجاز به حذف کارمند با نقش مدیرکل است"
         )
 
+    if emp.user_id == manager.id or (emp.username and emp.username == manager.username):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="نمی‌توانید رکورد پرسنلی حساب کاربری خودتان را حذف کنید"
+        )
+    if emp.is_deleted:
+        raise HTTPException(status_code=400, detail="این کارمند قبلاً به سطل زباله منتقل شده است")
+
     name = emp.name
-    db.delete(emp)
+    emp.is_deleted = True
+    emp.deleted_at = datetime.utcnow()
+    emp.deleted_by_id = manager.id
+    emp.is_active = False
+    if emp.user_id:
+        u = db.query(User).filter(User.id == emp.user_id).first()
+        if u:
+            u.is_active = False
     db.commit()
     log_action(
         db,
         username=manager.username,
-        action="DELETE_EMPLOYEE",
+        action="SOFT_DELETE_EMPLOYEE",
         entity="Employee",
         entity_id=str(employee_id),
-        details=f"حذف کارمند {name}",
+        details=f"انتقال کارمند {name} به سطل زباله (حذف نرم)",
         user_id=manager.id
     )
-    return {"message": f"کارمند '{name}' با موفقیت حذف شد"}
+    return {"message": f"کارمند '{name}' به سطل زباله منتقل شد"}
 
 @router.post("/{employee_id}/account", response_model=EmployeeOut)
 def set_employee_account(

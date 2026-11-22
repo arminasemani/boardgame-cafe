@@ -36,7 +36,9 @@ export interface MembershipLevel {
   id: number;
   name: string;
   persian_name: string;
-  tier_type?: 'points' | 'purchase';
+  tier_type?: 'points' | 'attendance' | 'purchase';
+  min_visits?: number;
+  visit_period?: 'week' | 'month' | null;
   min_points: number;
   min_spend?: number;
   discount_percent: number;
@@ -61,6 +63,7 @@ export interface Customer {
   registration_date: string;
   membership_level_id?: number;
   membership_level?: MembershipLevel;
+  paid_membership_expires_at?: string | null;
   points: number;
   total_visits: number;
   total_game_hours: number;
@@ -232,6 +235,7 @@ export interface TableVisual extends CafeTable {
   current_players?: number;
   current_customer_name?: string;
   current_customer_phone?: string;
+  non_boardgame_customer_id?: number | null;
   session_start_time?: string;
   current_duration_minutes?: number;
   unpaid_orders_count: number;
@@ -290,6 +294,9 @@ export interface Product {
   category: ProductCategory;
   price: number;
   is_available: boolean;
+  has_custom_printers?: boolean;
+  printer_ids?: number[];
+  printers?: Array<{ id: number; name: string; connection_type: string; is_active: boolean }>;
   description?: string;
   image_url?: string;
 }
@@ -433,6 +440,7 @@ export interface Invoice {
   taxable_base?: number;
   tax_amount?: number;
   tax_label?: string;
+  default_invoice_printer_id?: number | null;
   is_manual?: boolean;
   is_historical?: boolean;
   checkout_time?: string;

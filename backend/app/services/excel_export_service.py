@@ -621,3 +621,343 @@ def build_tables_report_excel(tables_stats: List[Dict[str, Any]], detailed_sessi
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def build_employee_shifts_excel(
+    shifts: List[Dict[str, Any]],
+    start_date_jalali: str = "",
+    end_date_jalali: str = "",
+) -> bytes:
+    """
+    Builds a formatted Persian RTL .xlsx Excel file for filtered employee shifts.
+    """
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+    from app.core.jalali import format_date_shamsi
+
+    role_labels = {
+        "admin": "مدیرکل",
+        "manager": "مدیر",
+        "staff": "پرسنل",
+    }
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "شیفت‌های پرسنل"
+    ws.sheet_view.rightToLeft = True
+
+    thin_side = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    title_font = Font(name="Tahoma", size=13, bold=True, color="FFFFFF")
+    title_fill = PatternFill(start_color="92400E", end_color="92400E", fill_type="solid")
+    sub_font = Font(name="Tahoma", size=10, bold=True, color="334155")
+    sub_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+    header_font = Font(name="Tahoma", size=10, bold=True, color="FFFFFF")
+    header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    cell_font = Font(name="Tahoma", size=10, color="0F172A")
+    zebra_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    total_font = Font(name="Tahoma", size=10, bold=True, color="0F172A")
+    total_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+
+    headers = [
+        "ردیف",
+        "نام پرسنل",
+        "نقش",
+        "تاریخ شروع (شمسی)",
+        "ساعت ورود",
+        "تاریخ پایان (شمسی)",
+        "ساعت خروج",
+        "مدت (ساعت)",
+        "مدت (دقیقه)",
+        "وضعیت",
+        "توضیحات",
+    ]
+    col_count = len(headers)
+
+    # Title Row
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=col_count)
+    title_cell = ws.cell(row=1, column=1, value="گزارش شیفت‌های کاری پرسنل")
+    title_cell.font = title_font
+    title_cell.fill = title_fill
+    title_cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 28
+
+    # Filter Metadata Row
+    period_label = (
+        f"بازه تاریخ شمسی: از {start_date_jalali or 'ابتدا'} تا {end_date_jalali or 'اکنون'}"
+    )
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=col_count)
+    sub_cell = ws.cell(row=2, column=1, value=period_label)
+    sub_cell.font = sub_font
+    sub_cell.fill = sub_fill
+    sub_cell.alignment = Alignment(horizontal="right", vertical="center")
+    ws.row_dimensions[2].height = 22
+
+    # Headers Row
+    header_row = 3
+    ws.row_dimensions[header_row].height = 24
+    for col_idx, h_text in enumerate(headers, start=1):
+        c = ws.cell(row=header_row, column=col_idx, value=h_text)
+        c.font = header_font
+        c.fill = header_fill
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = border
+
+    total_minutes = 0.0
+    row_num = header_row + 1
+    for idx, sh in enumerate(shifts, start=1):
+        st = sh.get("start_time")
+        et = sh.get("end_time")
+        dur_min = float(sh.get("duration_minutes") or 0.0)
+        total_minutes += dur_min
+        dur_hrs = round(dur_min / 60.0, 2) if dur_min else 0.0
+
+        st_date = format_date_shamsi(st) if st else "—"
+        st_time = st.strftime("%H:%M") if st else "—"
+        et_date = format_date_shamsi(et) if et else "—"
+        et_time = et.strftime("%H:%M") if et else "—"
+        status_label = "تکمیل‌شده" if et else "در حال انجام"
+        role_code = sh.get("employee_role") or "staff"
+        role_fa = role_labels.get(role_code, role_code)
+
+        row_values = [
+            idx,
+            sh.get("employee_name") or "—",
+            role_fa,
+            st_date,
+            st_time,
+            et_date,
+            et_time,
+            dur_hrs,
+            round(dur_min, 1),
+            status_label,
+            sh.get("notes") or "—",
+        ]
+        ws.row_dimensions[row_num].height = 21
+        for col_idx, val in enumerate(row_values, start=1):
+            c = ws.cell(row=row_num, column=col_idx, value=val)
+            c.font = cell_font
+            c.border = border
+            if idx % 2 == 0:
+                c.fill = zebra_fill
+            if col_idx in (1, 3, 4, 5, 6, 7, 8, 9, 10):
+                c.alignment = Alignment(horizontal="center", vertical="center")
+            else:
+                c.alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
+            if col_idx == 8:
+                c.number_format = "0.00"
+            elif col_idx == 9:
+                c.number_format = "0.0"
+        row_num += 1
+
+    # Totals Row
+    ws.row_dimensions[row_num].height = 24
+    ws.merge_cells(start_row=row_num, start_column=1, end_row=row_num, end_column=7)
+    lbl = ws.cell(row=row_num, column=1, value=f"جمع کل ({len(shifts)} شیفت):")
+    lbl.font = total_font
+    lbl.fill = total_fill
+    lbl.alignment = Alignment(horizontal="right", vertical="center")
+    for ci in range(1, col_count + 1):
+        cell_i = ws.cell(row=row_num, column=ci)
+        cell_i.font = total_font
+        cell_i.fill = total_fill
+        cell_i.border = border
+
+    hrs_cell = ws.cell(row=row_num, column=8, value=round(total_minutes / 60.0, 2))
+    hrs_cell.alignment = Alignment(horizontal="center", vertical="center")
+    hrs_cell.number_format = "0.00"
+
+    mins_cell = ws.cell(row=row_num, column=9, value=round(total_minutes, 1))
+    mins_cell.alignment = Alignment(horizontal="center", vertical="center")
+    mins_cell.number_format = "0.0"
+
+    ws.freeze_panes = "A4"
+
+    widths = [7, 22, 12, 18, 12, 18, 12, 14, 14, 15, 28]
+    for col_idx, w in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(col_idx)].width = w
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def build_customers_excel(
+    customers: List[Dict[str, Any]],
+    levels: List[Dict[str, Any]],
+) -> bytes:
+    """
+    Builds a 2-sheet RTL Persian .xlsx workbook:
+      Sheet 1: لیست مشتریان باشگاه
+      Sheet 2: سطوح عضویت باشگاه
+    """
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+    from app.core.jalali import format_date_shamsi
+
+    tier_type_labels = {
+        "purchase": "اشتراک خریدنی",
+        "attendance": "حضور محور",
+        "points": "امتیاز محور",
+    }
+
+    wb = Workbook()
+    thin = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    title_font = Font(name="Tahoma", size=13, bold=True, color="FFFFFF")
+    title_fill = PatternFill(start_color="92400E", end_color="92400E", fill_type="solid")
+    hdr_font = Font(name="Tahoma", size=10, bold=True, color="FFFFFF")
+    hdr_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    cell_font = Font(name="Tahoma", size=10, color="0F172A")
+    zebra_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+
+    # ---- Sheet 1: Customers ----
+    ws1 = wb.active
+    ws1.title = "لیست مشتریان باشگاه"
+    ws1.sheet_view.rightToLeft = True
+
+    c_headers = [
+        "ردیف",
+        "نام مشتری",
+        "شماره تماس",
+        "وضعیت عضویت",
+        "سطح عضویت",
+        "نوع سطح",
+        "درصد تخفیف",
+        "امتیاز",
+        "تعداد حضور",
+        "ساعت بازی",
+        "مجموع خرید (تومان)",
+        "تاریخ عضویت (شمسی)",
+        "توضیحات",
+    ]
+    ws1.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(c_headers))
+    t1 = ws1.cell(row=1, column=1, value="گزارش لیست مشتریان باشگاه")
+    t1.font = title_font
+    t1.fill = title_fill
+    t1.alignment = Alignment(horizontal="center", vertical="center")
+    ws1.row_dimensions[1].height = 28
+
+    ws1.row_dimensions[2].height = 24
+    for ci, h in enumerate(c_headers, start=1):
+        c = ws1.cell(row=2, column=ci, value=h)
+        c.font = hdr_font
+        c.fill = hdr_fill
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = border
+
+    for idx, cust in enumerate(customers, start=1):
+        r = idx + 2
+        ws1.row_dimensions[r].height = 21
+        tt = cust.get("tier_type") or ""
+        reg_dt = cust.get("registration_date")
+        vals = [
+            idx,
+            cust.get("name") or "—",
+            cust.get("phone") or "—",
+            "عضو باشگاه" if cust.get("is_club_member", True) else "مهمان",
+            cust.get("level_persian_name") or "بدون سطح",
+            tier_type_labels.get(tt, "—") if tt else "—",
+            float(cust.get("discount_percent") or 0.0),
+            int(cust.get("points") or 0),
+            int(cust.get("total_visits") or 0),
+            round(float(cust.get("total_game_hours") or 0.0), 1),
+            int(round(float(cust.get("total_spending") or 0.0))),
+            format_date_shamsi(reg_dt) if reg_dt else "—",
+            cust.get("notes") or "—",
+        ]
+        for ci, v in enumerate(vals, start=1):
+            cell = ws1.cell(row=r, column=ci, value=v)
+            cell.font = cell_font
+            cell.border = border
+            if idx % 2 == 0:
+                cell.fill = zebra_fill
+            cell.alignment = Alignment(
+                horizontal="right" if ci in (2, 13) else "center",
+                vertical="center",
+                wrap_text=(ci == 13),
+            )
+            if ci == 11:
+                cell.number_format = "#,##0"
+
+    ws1.freeze_panes = "A3"
+    for ci, w in enumerate([7, 22, 16, 13, 18, 15, 13, 12, 12, 12, 18, 16, 26], start=1):
+        ws1.column_dimensions[get_column_letter(ci)].width = w
+
+    # ---- Sheet 2: Membership Levels ----
+    ws2 = wb.create_sheet(title="سطوح عضویت باشگاه")
+    ws2.sheet_view.rightToLeft = True
+
+    l_headers = [
+        "ردیف",
+        "نام فارسی سطح",
+        "نام انگلیسی",
+        "نوع سطح",
+        "شرط احراز / هزینه",
+        "درصد تخفیف",
+        "تعداد اعضا",
+        "وضعیت",
+        "توضیحات",
+    ]
+    ws2.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(l_headers))
+    t2 = ws2.cell(row=1, column=1, value="فهرست سطوح عضویت باشگاه مشتریان (اولویت: خریدنی > حضور محور > امتیاز محور)")
+    t2.font = title_font
+    t2.fill = title_fill
+    t2.alignment = Alignment(horizontal="center", vertical="center")
+    ws2.row_dimensions[1].height = 28
+
+    ws2.row_dimensions[2].height = 24
+    for ci, h in enumerate(l_headers, start=1):
+        c = ws2.cell(row=2, column=ci, value=h)
+        c.font = hdr_font
+        c.fill = hdr_fill
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = border
+
+    for idx, lvl in enumerate(levels, start=1):
+        r = idx + 2
+        ws2.row_dimensions[r].height = 21
+        tt = lvl.get("tier_type") or "points"
+        if tt == "purchase":
+            cond = f"{int(round(float(lvl.get('min_spend') or 0))):,} تومان"
+        elif tt == "attendance":
+            per = "هفته" if lvl.get("visit_period") == "week" else "ماه"
+            cond = f"حداقل {int(lvl.get('min_visits') or 0)} حضور در {per}"
+        else:
+            cond = f"حداقل {int(lvl.get('min_points') or 0)} امتیاز"
+
+        vals = [
+            idx,
+            lvl.get("persian_name") or "—",
+            lvl.get("name") or "—",
+            tier_type_labels.get(tt, tt),
+            cond,
+            float(lvl.get("discount_percent") or 0.0),
+            int(lvl.get("members_count") or 0),
+            "فعال" if lvl.get("is_active", True) else "غیرفعال",
+            lvl.get("description") or lvl.get("benefits") or "—",
+        ]
+        for ci, v in enumerate(vals, start=1):
+            cell = ws2.cell(row=r, column=ci, value=v)
+            cell.font = cell_font
+            cell.border = border
+            if idx % 2 == 0:
+                cell.fill = zebra_fill
+            cell.alignment = Alignment(
+                horizontal="right" if ci in (2, 5, 9) else "center",
+                vertical="center",
+                wrap_text=(ci == 9),
+            )
+
+    ws2.freeze_panes = "A3"
+    for ci, w in enumerate([7, 20, 16, 15, 24, 13, 12, 12, 30], start=1):
+        ws2.column_dimensions[get_column_letter(ci)].width = w
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

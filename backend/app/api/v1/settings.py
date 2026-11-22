@@ -21,6 +21,18 @@ from app.services.audit_service import log_action
 
 router = APIRouter()
 
+
+def _get_default_invoice_printer_id(db: Session):
+    row = db.query(AppSetting).filter(AppSetting.key == "default_invoice_printer_id").first()
+    if row and row.value and str(row.value).strip():
+        try:
+            return int(str(row.value).strip())
+        except ValueError:
+            pass
+    from app.models.printer import KitchenPrinter
+    pr = db.query(KitchenPrinter).filter(KitchenPrinter.is_active == True, KitchenPrinter.is_invoice_selected == True).first()
+    return pr.id if pr else None
+
 def _set_setting_value(db: Session, key: str, val: str, desc: str = ""):
     row = db.query(AppSetting).filter(AppSetting.key == key).first()
     if row:
@@ -68,7 +80,8 @@ def get_settings(
         tax_enabled=tax_enabled,
         tax_percent=tax_rate,
         tax_rate=tax_rate,
-        tax_label=tax_label
+        tax_label=tax_label,
+        default_invoice_printer_id=_get_default_invoice_printer_id(db)
     )
 
 @router.put("", response_model=SettingsOut)
@@ -268,6 +281,40 @@ def update_settings(
             user_id=current_user.id
         )
 
+
+    # Handle default invoice printer setting
+    fields_set_all = getattr(payload, "model_fields_set", getattr(payload, "__fields_set__", set()))
+    if "default_invoice_printer_id" in fields_set_all:
+        from app.models.printer import KitchenPrinter
+        if payload.default_invoice_printer_id is not None:
+            pr_obj = db.query(KitchenPrinter).filter(KitchenPrinter.id == payload.default_invoice_printer_id).first()
+            if not pr_obj:
+                raise HTTPException(status_code=404, detail="چاپگر انتخاب‌شده برای فاکتور یافت نشد")
+            _set_setting_value(db, "default_invoice_printer_id", str(pr_obj.id), "چاپگر پیش‌فرض فاکتور")
+            db.query(KitchenPrinter).update({KitchenPrinter.is_invoice_selected: False}, synchronize_session=False)
+            pr_obj.is_invoice_selected = True
+            log_action(
+                db,
+                username=current_user.username,
+                action="CHANGE_SETTING",
+                entity="AppSetting",
+                entity_id="default_invoice_printer_id",
+                details=f"تنظیم چاپگر پیش‌فرض فاکتور به «{pr_obj.name}»",
+                user_id=current_user.id,
+            )
+        else:
+            _set_setting_value(db, "default_invoice_printer_id", "", "چاپگر پیش‌فرض فاکتور (مرورگر)")
+            db.query(KitchenPrinter).update({KitchenPrinter.is_invoice_selected: False}, synchronize_session=False)
+            log_action(
+                db,
+                username=current_user.username,
+                action="CHANGE_SETTING",
+                entity="AppSetting",
+                entity_id="default_invoice_printer_id",
+                details="تنظیم چاپگر پیش‌فرض فاکتور به حالت مرورگر (بدون چاپگر سخت‌افزاری)",
+                user_id=current_user.id,
+            )
+
     db.commit()
 
     rate = get_game_service_hourly_price(db)
@@ -304,5 +351,6 @@ def update_settings(
         tax_enabled=tax_enabled,
         tax_percent=tax_rate,
         tax_rate=tax_rate,
-        tax_label=tax_label
+        tax_label=tax_label,
+        default_invoice_printer_id=_get_default_invoice_printer_id(db)
     )

@@ -1844,15 +1844,18 @@ def print_invoice_html(
             items_html += f"""
             <tr>
                 <td class="col-idx">{_to_persian_digits_str(row_idx)}</td>
-                <td class="col-title">
-                    <div style="font-weight:800;">ورودی بردگیم</div>
-                    {subtable_html}
-                </td>
+                <td class="col-title"><div style="font-weight:800;">ورودی بردگیم</div></td>
                 <td class="col-qty">{qty_str}</td>
                 <td class="col-num">{_fmt_price_persian(avg_unit)}</td>
                 <td class="col-num col-total">{_fmt_price_persian(total_gs_fee)}</td>
             </tr>
             """
+            if subtable_html:
+                items_html += f"""
+            <tr class="players-subrow">
+                <td colspan="5" style="padding:2px 4px; background:#f8fafc;">{subtable_html}</td>
+            </tr>
+                """
 
         for it in prod_items:
             row_idx += 1
@@ -2037,10 +2040,10 @@ def print_invoice_html(
             font-weight: 800;
             border-bottom: 1.5px solid #000000;
         }}}}
-        .col-idx {{{{ width: 9%; text-align: center; font-variant-numeric: tabular-nums; }}}}
-        .col-title {{{{ width: 33%; text-align: right; font-weight: 500; }}}}
-        .col-qty {{{{ width: 16%; text-align: center; font-variant-numeric: tabular-nums; }}}}
-        .col-num {{{{ width: 21%; text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap !important; word-break: keep-all !important; overflow-wrap: normal !important; font-size: 7.5pt; }}}}
+        .col-idx {{{{ width: 7%; text-align: center; font-variant-numeric: tabular-nums; padding: 2px !important; }}}}
+        .col-title {{{{ width: 33%; text-align: right; font-weight: 500; word-break: break-word; overflow-wrap: anywhere; }}}}
+        .col-qty {{{{ width: 14%; text-align: center; font-variant-numeric: tabular-nums; font-size: 7pt; padding: 2px !important; }}}}
+        .col-num {{{{ width: 23%; text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 7pt; padding: 2px 3px !important; letter-spacing: -0.25px; }}}}
         .col-total {{{{ font-weight: 800; }}}}
         .num {{{{ font-variant-numeric: tabular-nums; }}}}
         .totals-box {{{{
@@ -2215,3 +2218,16 @@ def dispatch_invoice_pos(
     if not inv:
         raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
     return dispatch_pos_or_invoice_fallback(db, inv, inv.payment_method)
+
+
+@router.post("/{invoice_id}/print-default")
+def print_invoice_to_default_printer(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    from app.services.kitchen_printer_service import dispatch_invoice_to_default_printer
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id, Invoice.is_deleted == False).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
+    return dispatch_invoice_to_default_printer(db, inv)

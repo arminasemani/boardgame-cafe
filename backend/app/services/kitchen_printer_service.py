@@ -1,16 +1,17 @@
-import json
-import socket
 import datetime
+import json
 import os
 import re
+import socket
 from typing import Dict, List, Any, Optional, Tuple
 
 try:
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw, ImageFont, features as pil_features
 except ImportError:
     Image = Any
     ImageDraw = Any
     ImageFont = Any
+    pil_features = None
 
 try:
     from sqlalchemy.orm import Session
@@ -22,6 +23,261 @@ except ImportError:
     KitchenTicket = Any
     KitchenTicketDispatch = Any
     User = Any
+
+try:
+    from app.core.jalali import format_datetime_shamsi
+except ImportError:
+    def format_datetime_shamsi(dt: Optional[datetime.datetime]) -> str:
+        return dt.strftime("%Y/%m/%d %H:%M") if dt else ""
+
+
+# ============================================================================
+# PURE-PYTHON PERSIAN / ARABIC CONTEXTUAL SHAPING & BIDI VISUAL ORDERING
+# Guarantees connected, right-to-left Persian rendering in Pillow even without
+# libraqm, arabic_reshaper, or python-bidi installed.
+# ============================================================================
+
+# (isolated, final, initial, medial) Unicode Presentation Forms-B glyphs
+_PERSIAN_GLYPH_MAP: Dict[str, Tuple[str, str, Optional[str], Optional[str]]] = {
+    "\u0621": ("\uFE80", "\uFE80", None, None),          # ء
+    "\u0622": ("\uFE81", "\uFE82", None, None),          # آ
+    "\u0623": ("\uFE83", "\uFE84", None, None),          # أ
+    "\u0624": ("\uFE85", "\uFE86", None, None),          # ؤ
+    "\u0625": ("\uFE87", "\uFE88", None, None),          # إ
+    "\u0626": ("\uFE89", "\uFE8A", "\uFE8B", "\uFE8C"),  # ئ
+    "\u0627": ("\uFE8D", "\uFE8E", None, None),          # ا
+    "\u0628": ("\uFE8F", "\uFE90", "\uFE91", "\uFE92"),  # ب
+    "\u0629": ("\uFE93", "\uFE94", None, None),          # ة
+    "\u062A": ("\uFE95", "\uFE96", "\uFE97", "\uFE98"),  # ت
+    "\u062B": ("\uFE99", "\uFE9A", "\uFE9B", "\uFE9C"),  # ث
+    "\u062C": ("\uFE9D", "\uFE9E", "\uFE9F", "\uFEA0"),  # ج
+    "\u062D": ("\uFEA1", "\uFEA2", "\uFEA3", "\uFEA4"),  # ح
+    "\u062E": ("\uFEA5", "\uFEA6", "\uFEA7", "\uFEA8"),  # خ
+    "\u062F": ("\uFEA9", "\uFEAA", None, None),          # د
+    "\u0630": ("\uFEAB", "\uFEAC", None, None),          # ذ
+    "\u0631": ("\uFEAD", "\uFEAE", None, None),          # ر
+    "\u0632": ("\uFEAF", "\uFEB0", None, None),          # ز
+    "\u0633": ("\uFEB1", "\uFEB2", "\uFEB3", "\uFEB4"),  # س
+    "\u0634": ("\uFEB5", "\uFEB6", "\uFEB7", "\uFEB8"),  # ش
+    "\u0635": ("\uFEB9", "\uFEBA", "\uFEBB", "\uFEBC"),  # ص
+    "\u0636": ("\uFEBD", "\uFEBE", "\uFEBF", "\uFEC0"),  # ض
+    "\u0637": ("\uFEC1", "\uFEC2", "\uFEC3", "\uFEC4"),  # ط
+    "\u0638": ("\uFEC5", "\uFEC6", "\uFEC7", "\uFEC8"),  # ظ
+    "\u0639": ("\uFEC9", "\uFECA", "\uFECB", "\uFECC"),  # ع
+    "\u063A": ("\uFECD", "\uFECE", "\uFECF", "\uFED0"),  # غ
+    "\u0640": ("\u0640", "\u0640", "\u0640", "\u0640"),  # ـ tatweel
+    "\u0641": ("\uFED1", "\uFED2", "\uFED3", "\uFED4"),  # ف
+    "\u0642": ("\uFED5", "\uFED6", "\uFED7", "\uFED8"),  # ق
+    "\u0643": ("\uFED9", "\uFEDA", "\uFEDB", "\uFEDC"),  # ك
+    "\u0644": ("\uFEDD", "\uFEDE", "\uFEDF", "\uFEE0"),  # ل
+    "\u0645": ("\uFEE1", "\uFEE2", "\uFEE3", "\uFEE4"),  # م
+    "\u0646": ("\uFEE5", "\uFEE6", "\uFEE7", "\uFEE8"),  # ن
+    "\u0647": ("\uFEE9", "\uFEEA", "\uFEEB", "\uFEEC"),  # ه
+    "\u0648": ("\uFEED", "\uFEEE", None, None),          # و
+    "\u0649": ("\uFEEF", "\uFEF0", None, None),          # ى
+    "\u064A": ("\uFEF1", "\uFEF2", "\uFEF3", "\uFEF4"),  # ي
+    # Persian-specific letters
+    "\u067E": ("\uFB56", "\uFB57", "\uFB58", "\uFB59"),  # پ
+    "\u0686": ("\uFB7A", "\uFB7B", "\uFB7C", "\uFB7D"),  # چ
+    "\u0698": ("\uFB8A", "\uFB8B", None, None),          # ژ
+    "\u06A9": ("\uFB8E", "\uFB8F", "\uFB90", "\uFB91"),  # ک
+    "\u06AF": ("\uFB92", "\uFB93", "\uFB94", "\uFB95"),  # گ
+    "\u06CC": ("\uFBFC", "\uFBFD", "\uFBFE", "\uFBFF"),  # ی
+    "\u06C0": ("\uFBA4", "\uFBA5", None, None),          # ۀ
+}
+
+# Lam-Alef ligatures: (isolated, final)
+_LAM_ALEF_LIGATURES: Dict[str, Tuple[str, str]] = {
+    "\u0622": ("\uFEF5", "\uFEF6"),  # لآ
+    "\u0623": ("\uFEF7", "\uFEF8"),  # لأ
+    "\u0625": ("\uFEF9", "\uFEFA"),  # لإ
+    "\u0627": ("\uFEFB", "\uFEFC"),  # لا
+}
+
+_TRANSPARENT_MARKS = set(
+    chr(c) for c in range(0x064B, 0x0660)
+) | {"\u0670"}
+
+_MIRROR_BRACKETS = {
+    "(": ")",
+    ")": "(",
+    "[": "]",
+    "]": "[",
+    "{": "}",
+    "}": "{",
+    "<": ">",
+    ">": "<",
+    "«": "»",
+    "»": "«",
+}
+
+_ASCII_TO_PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+
+def _can_join_left(ch: str) -> bool:
+    forms = _PERSIAN_GLYPH_MAP.get(ch)
+    return bool(forms and forms[2] is not None)
+
+
+def _can_join_right(ch: str) -> bool:
+    return ch in _PERSIAN_GLYPH_MAP
+
+
+def shape_persian_text(text: str) -> str:
+    """
+    Applies Arabic/Persian contextual letter joining (isolated, initial, medial,
+    final) and Lam-Alef ligatures using Unicode Presentation Forms-B.
+    Preserves ZWNJ (\u200c) as a non-joining boundary (and strips it after shaping).
+    """
+    if not text:
+        return ""
+
+    chars = list(text)
+    out: List[str] = []
+    n = len(chars)
+    i = 0
+
+    while i < n:
+        ch = chars[i]
+
+        if ch == "\u200c":  # ZWNJ breaks joining without emitting a visible glyph
+            i += 1
+            continue
+
+        if ch not in _PERSIAN_GLYPH_MAP:
+            out.append(ch)
+            i += 1
+            continue
+
+        # Find previous non-transparent character
+        prev_ch = None
+        j = i - 1
+        while j >= 0 and chars[j] in _TRANSPARENT_MARKS:
+            j -= 1
+        if j >= 0:
+            prev_ch = chars[j]
+        prev_joins = bool(prev_ch and _can_join_left(prev_ch))
+
+        # Handle Lam + Alef ligatures
+        if ch == "\u0644":
+            k = i + 1
+            while k < n and chars[k] in _TRANSPARENT_MARKS:
+                k += 1
+            if k < n and chars[k] in _LAM_ALEF_LIGATURES:
+                lig_iso, lig_fin = _LAM_ALEF_LIGATURES[chars[k]]
+                out.append(lig_fin if prev_joins else lig_iso)
+                i = k + 1
+                continue
+
+        # Find next non-transparent character
+        next_ch = None
+        k = i + 1
+        while k < n and chars[k] in _TRANSPARENT_MARKS:
+            k += 1
+        if k < n:
+            next_ch = chars[k]
+        next_joins = bool(next_ch and _can_join_right(next_ch))
+
+        iso, fin, ini, med = _PERSIAN_GLYPH_MAP[ch]
+        if prev_joins and next_joins and med is not None:
+            out.append(med)
+        elif prev_joins and fin is not None:
+            out.append(fin)
+        elif next_joins and ini is not None:
+            out.append(ini)
+        else:
+            out.append(iso)
+
+        i += 1
+
+    return "".join(out)
+
+
+def _is_rtl_char(ch: str) -> bool:
+    o = ord(ch)
+    return (
+        0x0600 <= o <= 0x06FF
+        or 0x0750 <= o <= 0x077F
+        or 0x08A0 <= o <= 0x08FF
+        or 0xFB50 <= o <= 0xFDFF
+        or 0xFE70 <= o <= 0xFEFF
+    )
+
+
+def _is_ltr_token_char(ch: str) -> bool:
+    o = ord(ch)
+    if (0x0030 <= o <= 0x0039) or (0x0041 <= o <= 0x005A) or (0x0061 <= o <= 0x007A):
+        return True
+    if (0x06F0 <= o <= 0x06F9) or (0x0660 <= o <= 0x0669):  # Persian / Arabic-Indic digits
+        return True
+    return False
+
+
+def reorder_bidi_rtl(shaped_text: str) -> str:
+    """
+    Converts a logically-ordered shaped RTL line into visual left-to-right order
+    suitable for LTR-only renderers (like Pillow without libraqm).
+    - Reverses RTL runs so Persian words read right-to-left.
+    - Preserves embedded LTR runs (numbers, prices like 1,250,000, dates like 1405/08/30,
+      ticket codes like KT-20261122, English names, IP:port) in natural left-to-right order.
+    - Mirrors paired brackets inside RTL context.
+    """
+    if not shaped_text:
+        return ""
+
+    # Tokenize into LTR runs (alphanumerics/digits joined by ./,:+-) vs single RTL/neutral chars
+    ltr_pattern = re.compile(
+        r"[A-Za-z0-9\u06F0-\u06F9\u0660-\u0669]+"
+        r"(?:[.,:/\-+_][A-Za-z0-9\u06F0-\u06F9\u0660-\u0669]+)*"
+    )
+
+    tokens: List[Tuple[str, bool]] = []  # (text, is_ltr_run)
+    pos = 0
+    for m in ltr_pattern.finditer(shaped_text):
+        if m.start() > pos:
+            for ch in shaped_text[pos:m.start()]:
+                tokens.append((_MIRROR_BRACKETS.get(ch, ch), False))
+        tokens.append((m.group(0), True))
+        pos = m.end()
+    if pos < len(shaped_text):
+        for ch in shaped_text[pos:]:
+            tokens.append((_MIRROR_BRACKETS.get(ch, ch), False))
+
+    # Reverse token list for RTL base direction; LTR runs keep internal character order intact
+    tokens.reverse()
+    return "".join(tok for tok, _ in tokens)
+
+
+def has_raqm_support() -> bool:
+    """Returns True if Pillow is compiled with libraqm for native BiDi/HarfBuzz shaping."""
+    try:
+        return bool(pil_features and pil_features.check("raqm"))
+    except Exception:
+        return False
+
+
+def prepare_persian_for_pillow(text: str, use_raqm: Optional[bool] = None) -> Tuple[str, bool]:
+    """
+    Prepares a Persian/mixed text line for Pillow rendering.
+    Returns (prepared_text, should_pass_direction_rtl).
+    If libraqm is available, returns the original logical text with direction="rtl".
+    Otherwise, shapes Persian letters into Presentation Forms-B and reorders visually
+    for LTR Pillow drawing so words like 'لاته' are ALWAYS connected and RTL.
+    """
+    if not text:
+        return "", False
+    raqm_ok = has_raqm_support() if use_raqm is None else bool(use_raqm)
+    if raqm_ok:
+        return text, True
+    # Try optional external libraries first if installed, otherwise use built-in pure-Python shaper
+    try:
+        import arabic_reshaper  # type: ignore
+        from bidi.algorithm import get_display  # type: ignore
+        return get_display(arabic_reshaper.reshape(text)), False
+    except Exception:
+        shaped = shape_persian_text(text)
+        visual = reorder_bidi_rtl(shaped)
+        return visual, False
 
 
 def compute_kitchen_diff(
@@ -68,12 +324,14 @@ def format_kitchen_ticket_text(
     table_name: str,
     diffs: List[Dict[str, Any]],
     user_name: str,
-    ticket_type: str = "change"
+    ticket_type: str = "change",
+    printer_name: Optional[str] = None,
 ) -> str:
-    now_str = datetime.datetime.now().strftime("%Y/%m/%d %H:%M:%S")
+    now_str = format_datetime_shamsi(datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
+    header_title = f"فیش سفارش {printer_name}" if printer_name else "فیش سفارش آشپزخانه / بار"
     lines = [
         "========================================",
-        "          فیش سفارش آشپزخانه / بار",
+        f"          {header_title}",
         "========================================",
         f"شماره فیش: {ticket_number}",
         f"میز / سفارش: {table_name}",
@@ -90,18 +348,18 @@ def format_kitchen_ticket_text(
         lines.append("اقلام افزایشی و جدید:")
         for item in additions:
             if item["change_type"] == "added":
-                lines.append(f"  [+] افزودن: {int(item['delta'])} عدد {item['title']}")
+                lines.append(f"[+] افزودن: {int(item['delta'])} عدد {item['title']}")
             else:
-                lines.append(f"  [+] افزایش: {item['title']} (از {int(item['old_quantity'])} به {int(item['new_quantity'])} | +{int(item['delta'])} عدد)")
+                lines.append(f"[+] افزایش: {item['title']} (از {int(item['old_quantity'])} به {int(item['new_quantity'])} | +{int(item['delta'])})")
         lines.append("----------------------------------------")
 
     if cancellations:
         lines.append("اقلام لغوشده و کاهشی:")
         for item in cancellations:
             if item["change_type"] == "cancelled":
-                lines.append(f"  [-] لغو کامل: {int(item['old_quantity'])} عدد {item['title']}")
+                lines.append(f"[-] لغو کامل: {int(item['old_quantity'])} عدد {item['title']}")
             else:
-                lines.append(f"  [-] کاهش تعداد: {item['title']} (از {int(item['old_quantity'])} به {int(item['new_quantity'])} | {int(item['delta'])} عدد)")
+                lines.append(f"[-] کاهش تعداد: {item['title']} (از {int(item['old_quantity'])} به {int(item['new_quantity'])} | {int(item['delta'])})")
         lines.append("----------------------------------------")
 
     if not additions and not cancellations:
@@ -115,11 +373,15 @@ def format_kitchen_ticket_text(
 
 def _get_font(size: int = 22):
     """
-    Finds and loads a font that properly supports Persian characters and punctuation.
+    Finds and loads a font that properly supports Persian characters and presentation forms.
     """
     font_candidates = [
+        "/usr/share/fonts/truetype/vazirmatn/Vazirmatn-Bold.ttf",
+        "/usr/share/fonts/truetype/vazirmatn/Vazirmatn-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "C:\\Windows\\Fonts\\tahoma.ttf",
+        "C:\\Windows\\Fonts\\arial.ttf",
         "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Bold.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
@@ -136,57 +398,123 @@ def _get_font(size: int = 22):
         return None
 
 
-def render_ticket_to_image(text: str, paper_width: str = "80mm") -> Any:
+def _measure_text_width(draw: Any, text: str, font: Any, use_rtl_dir: bool) -> int:
+    try:
+        if use_rtl_dir:
+            bbox = draw.textbbox((0, 0), text, font=font, direction="rtl")
+        else:
+            bbox = draw.textbbox((0, 0), text, font=font)
+        return max(0, int(bbox[2] - bbox[0]))
+    except Exception:
+        try:
+            bbox = draw.textbbox((0, 0), text, font=font)
+            return max(0, int(bbox[2] - bbox[0]))
+        except Exception:
+            return len(text) * 10
+
+
+def _wrap_logical_line(draw: Any, line: str, font: Any, max_width: int, use_raqm: bool) -> List[str]:
+    """Wraps a logical Persian/mixed line by words so it never clips off thermal roll width."""
+    prepared, use_rtl_dir = prepare_persian_for_pillow(line, use_raqm=use_raqm)
+    if _measure_text_width(draw, prepared, font, use_rtl_dir) <= max_width:
+        return [line]
+
+    words = line.split(" ")
+    wrapped: List[str] = []
+    current = ""
+    for w in words:
+        candidate = f"{current} {w}".strip() if current else w
+        cand_prep, cand_rtl = prepare_persian_for_pillow(candidate, use_raqm=use_raqm)
+        if _measure_text_width(draw, cand_prep, font, cand_rtl) <= max_width or not current:
+            current = candidate
+        else:
+            wrapped.append(current)
+            current = w
+    if current:
+        wrapped.append(current)
+    return wrapped or [line]
+
+
+def render_ticket_to_image(text: str, paper_width: str = "80mm", use_raqm: Optional[bool] = None) -> Any:
     """
-    Renders UTF-8 Persian ticket text into a clean 1-bit monochrome bitmap image
+    Renders UTF-8 Persian receipt text into a clean 1-bit monochrome bitmap image
     formatted specifically for POS thermal rolls (576 dots for 80mm, 384 dots for 58mm).
-    Guarantees that Persian letters are correctly connected, shaped, and aligned right-to-left.
+    Guarantees that Persian letters are correctly connected, shaped, and aligned right-to-left
+    regardless of whether libraqm is installed.
     """
     width = 384 if "58" in str(paper_width) else 576
-    font = _get_font(21)
-    title_font = _get_font(25)
+    margin_x = 14
+    usable_width = width - (margin_x * 2)
+    font = _get_font(20 if width == 576 else 17)
+    title_font = _get_font(24 if width == 576 else 20)
+    raqm_ok = has_raqm_support() if use_raqm is None else bool(use_raqm)
 
     raw_lines = text.strip().split("\n")
     while raw_lines and not raw_lines[-1].strip():
         raw_lines.pop()
 
-    line_height = 36
-    total_height = max(100, len(raw_lines) * line_height + 50)
+    # Pre-measure with a scratch draw surface to compute exact height after word wrapping
+    scratch_img = Image.new("1", (width, 64), color=1)
+    scratch_draw = ImageDraw.Draw(scratch_img)
+
+    render_ops: List[Tuple[str, str, Any]] = []  # (kind, text, font)
+    for line in raw_lines:
+        line_clean = line.strip()
+        if not line_clean:
+            render_ops.append(("blank", "", font))
+            continue
+        if set(line_clean) <= {"=", "-"}:
+            render_ops.append(("sep_double" if "=" in line_clean else "sep_single", "", font))
+            continue
+        cleaned_text = re.sub(r"[\U00010000-\U0010ffff]", "", line_clean).strip()
+        if not cleaned_text:
+            continue
+
+        is_header = any(w in cleaned_text for w in ["فیش سفارش", "تست اتصال", "صورت‌حساب", "رسید تسویه"])
+        active_font = title_font if is_header else font
+        wrapped_lines = _wrap_logical_line(scratch_draw, cleaned_text, active_font, usable_width, raqm_ok)
+        for wl in wrapped_lines:
+            render_ops.append(("header" if is_header else "body", wl, active_font))
+
+    line_height = 36 if width == 576 else 30
+    total_height = max(100, len(render_ops) * line_height + 60)
     img = Image.new("1", (width, total_height), color=1)  # 1 = white background
     draw = ImageDraw.Draw(img)
 
     y = 20
-    for line in raw_lines:
-        line_clean = line.strip()
-        if not line_clean:
+    for kind, logical_text, active_font in render_ops:
+        if kind == "blank":
             y += line_height // 2
             continue
-
-        # Horizontal separator lines
-        if set(line_clean) <= {"=", "-"}:
-            draw.line([(10, y + 14), (width - 10, y + 14)], fill=0, width=2 if "=" in line_clean else 1)
+        if kind in ("sep_double", "sep_single"):
+            draw.line(
+                [(margin_x, y + line_height // 2), (width - margin_x, y + line_height // 2)],
+                fill=0,
+                width=2 if kind == "sep_double" else 1,
+            )
             y += line_height
             continue
 
-        # Strip unrenderable high-unicode emojis if any
-        cleaned_text = re.sub(r'[\U00010000-\U0010ffff]', '', line_clean).strip()
-        if not cleaned_text:
-            continue
+        prepared, use_rtl_dir = prepare_persian_for_pillow(logical_text, use_raqm=raqm_ok)
+        text_w = _measure_text_width(draw, prepared, active_font, use_rtl_dir)
 
-        # Header titles centering
-        if any(w in cleaned_text for w in ["فیش سفارش", "آشپزخانه", "کافه", "صورت‌حساب"]):
-            try:
-                bbox = draw.textbbox((0, 0), cleaned_text, font=title_font, direction="rtl")
-                text_w = bbox[2] - bbox[0]
-                x = max(10, (width - text_w) // 2)
-                draw.text((x, y), cleaned_text, font=title_font, fill=0, direction="rtl")
-            except Exception:
-                draw.text((width - 15, y), cleaned_text, font=title_font or font, fill=0, anchor="ra")
+        if kind == "header":
+            x = max(margin_x, (width - text_w) // 2)
         else:
-            try:
-                draw.text((width - 15, y), cleaned_text, font=font, fill=0, anchor="ra", direction="rtl")
-            except Exception:
-                draw.text((width - 15, y), cleaned_text, font=font, fill=0, anchor="ra")
+            # Right-aligned for RTL Persian receipts
+            x = max(margin_x, width - margin_x - text_w)
+
+        try:
+            if use_rtl_dir:
+                draw.text((x, y), prepared, font=active_font, fill=0, direction="rtl")
+            else:
+                draw.text((x, y), prepared, font=active_font, fill=0)
+        except Exception:
+            # Fallback to pure-Python visual shaping if direction="rtl" ever fails at runtime
+            fallback_text, _ = prepare_persian_for_pillow(logical_text, use_raqm=False)
+            fb_w = _measure_text_width(draw, fallback_text, active_font, False)
+            fb_x = max(margin_x, (width - fb_w) // 2) if kind == "header" else max(margin_x, width - margin_x - fb_w)
+            draw.text((fb_x, y), fallback_text, font=active_font, fill=0)
 
         y += line_height
 
@@ -220,7 +548,6 @@ def image_to_escpos_raster(img: Any) -> bytes:
             for bit in range(8):
                 x = x_byte * 8 + bit
                 if x < w:
-                    # In 1-bit image: 0 is black (burn dot), 1 or 255 is white
                     if img.getpixel((x, y)) == 0:
                         byte_val |= (1 << (7 - bit))
             raw_bitmap.append(byte_val)
@@ -238,20 +565,18 @@ def send_to_network_printer(
     """
     Sends print job to network thermal printer over TCP socket.
     Renders Persian text into standard ESC/POS raster graphic dots, ensuring
-    perfect Persian/Arabic shaping and eliminating gibberish/corrupted encoding characters.
+    connected RTL Persian shaping and eliminating reversed/gibberish characters.
     """
     if not ip_address:
         return False, "آدرس IP پرینتر وارد نشده است"
 
     try:
-        # 1. Render Persian text into a high-contrast thermal bitmap
         img = render_ticket_to_image(text_content, paper_width=paper_width)
         raster_bytes = image_to_escpos_raster(img)
 
-        # 2. Build full ESC/POS payload with initialization and auto-cut
-        init_cmd = b"\x1b@"                    # Reset/initialize printer
-        feed_cmd = b"\x1b\x64\x04"            # Feed 4 lines
-        cut_cmd  = b"\x1d\x56\x42\x00"        # Full/partial cut
+        init_cmd = b"\x1b@"             # Reset/initialize printer
+        feed_cmd = b"\x1b\x64\x04"      # Feed 4 lines
+        cut_cmd = b"\x1d\x56\x42\x00"   # Full/partial cut
         full_payload = init_cmd + raster_bytes + feed_cmd + cut_cmd
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -286,6 +611,7 @@ def test_printer_connection(printer: Any) -> Dict[str, Any]:
     ip = printer.ip_address or ""
     port = printer.port or 9100
     p_width = getattr(printer, "paper_width", "80mm") or "80mm"
+    now_str = format_datetime_shamsi(datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
     test_text = (
         "========================================\n"
         "           تست اتصال چاپگر\n"
@@ -293,9 +619,9 @@ def test_printer_connection(printer: Any) -> Dict[str, Any]:
         f"نام چاپگر: {printer.name}\n"
         f"آدرس شبکه: {ip}:{port}\n"
         f"عرض کاغذ: {p_width}\n"
-        f"زمان تست: {datetime.datetime.now().strftime('%Y/%m/%d %H:%M:%S')}\n"
+        f"زمان تست: {now_str}\n"
         "----------------------------------------\n"
-        "تست فونت فارسی: گچپژ - پیتزا قارچ و گوشت\n"
+        "تست فونت فارسی: لاته - آمریکانو - پیتزا قارچ و گوشت\n"
         "ارتباط با پرینتر حرارتی برقرار و فونت فارسی صحیح است.\n"
         "========================================\n"
     )
@@ -311,13 +637,87 @@ def test_printer_connection(printer: Any) -> Dict[str, Any]:
     }
 
 
+def resolve_item_printers_map(
+    db: Any,
+    diffs: List[Dict[str, Any]],
+    current_items: Optional[List[Dict[str, Any]]] = None,
+    override_printer_ids: Optional[List[int]] = None,
+) -> Tuple[Dict[int, Tuple[Any, List[Dict[str, Any]]]], bool]:
+    """
+    Maps each target active KitchenPrinter.id -> (printer_obj, list_of_diffs_for_that_printer).
+    Supports per-menu-item multi-printer routing (0, 1, or multiple printers per product).
+    Backward compatibility:
+      - If override_printer_ids is provided, routes all diffs to those active printers.
+      - If a product has `has_custom_printers == True`, routes strictly to its assigned
+        active printers (so 0 assigned printers means no kitchen/bar ticket for that item).
+      - If a product has `has_custom_printers == False` (legacy item) or cannot be matched,
+        falls back to all active printers with `is_kitchen_selected == True`.
+    Returns (printer_id -> (printer, diffs), used_per_item_routing).
+    """
+    from app.models.printer import KitchenPrinter
+    from app.models.order import Product
+
+    active_printers = db.query(KitchenPrinter).filter(KitchenPrinter.is_active == True).all()
+    active_by_id = {p.id: p for p in active_printers}
+    default_kitchen_printers = [p for p in active_printers if getattr(p, "is_kitchen_selected", False)]
+
+    if override_printer_ids:
+        routed: Dict[int, Tuple[Any, List[Dict[str, Any]]]] = {}
+        for pid in override_printer_ids:
+            pr = active_by_id.get(pid)
+            if pr:
+                routed[pr.id] = (pr, list(diffs))
+        return routed, False
+
+    # Build lookup from item title -> product_id from current_items
+    title_to_product_id: Dict[str, int] = {}
+    for it in (current_items or []):
+        t = it.get("title")
+        pid = it.get("product_id")
+        if t and pid:
+            title_to_product_id[str(t)] = int(pid)
+
+    all_products = db.query(Product).all()
+    products_by_id = {p.id: p for p in all_products}
+    products_by_title = {p.persian_name: p for p in all_products if p.persian_name}
+
+    routed_map: Dict[int, Tuple[Any, List[Dict[str, Any]]]] = {}
+    used_custom = False
+
+    for d in diffs:
+        title = str(d.get("title") or "")
+        prod = None
+        if title in title_to_product_id:
+            prod = products_by_id.get(title_to_product_id[title])
+        if prod is None:
+            prod = products_by_title.get(title)
+
+        target_printers: List[Any]
+        if prod is not None and getattr(prod, "has_custom_printers", False):
+            used_custom = True
+            assigned_ids = list(getattr(prod, "printer_ids", []) or [])
+            target_printers = [active_by_id[pid] for pid in assigned_ids if pid in active_by_id]
+        else:
+            target_printers = default_kitchen_printers
+
+        for pr in target_printers:
+            if pr.id not in routed_map:
+                routed_map[pr.id] = (pr, [])
+            routed_map[pr.id][1].append(d)
+
+    return routed_map, used_custom
+
+
 def dispatch_ticket_to_printers(
     db: Any,
     ticket: Any,
-    printers: Optional[List[Any]] = None
+    printers: Optional[List[Any]] = None,
+    per_printer_content: Optional[Dict[int, str]] = None,
 ) -> Dict[str, Any]:
     """
-    Dispatches a KitchenTicket to all target kitchen printers.
+    Dispatches a KitchenTicket to all target kitchen/bar printers.
+    If per_printer_content is provided (printer_id -> formatted text), each printer
+    receives its own tailored receipt with only the items routed to it.
     Creates or updates KitchenTicketDispatch records per printer.
     """
     from app.models.printer import KitchenPrinter, KitchenTicketDispatch
@@ -332,6 +732,7 @@ def dispatch_ticket_to_printers(
     succeeded = 0
     failed = 0
     has_browser_printer = False
+    browser_contents: List[str] = []
 
     if attempted == 0:
         ticket.status = "submitted"
@@ -343,10 +744,12 @@ def dispatch_ticket_to_printers(
             "printers_succeeded": 0,
             "printers_failed": 0,
             "has_browser_printer": True,
-            "message": "هیچ پرینتر سخت‌افزاری انتخاب نشده است؛ فیش جهت چاپ دستی در مرورگر آماده شد."
+            "browser_contents": [ticket.raw_content],
+            "message": "هیچ پرینتر سخت‌افزاری برای اقلام این سفارش تنظیم نشده است؛ فیش جهت چاپ دستی در مرورگر آماده شد."
         }
 
     for pr in printers:
+        content_for_pr = (per_printer_content or {}).get(pr.id, ticket.raw_content)
         dispatch = (
             db.query(KitchenTicketDispatch)
             .filter(KitchenTicketDispatch.ticket_id == ticket.id, KitchenTicketDispatch.printer_id == pr.id)
@@ -369,10 +772,16 @@ def dispatch_ticket_to_printers(
             dispatch.status = "acknowledged"
             dispatch.error_message = None
             has_browser_printer = True
+            browser_contents.append(content_for_pr)
             succeeded += 1
         elif pr.connection_type == "network":
             p_width = getattr(pr, "paper_width", "80mm") or "80mm"
-            ok, err_msg = send_to_network_printer(pr.ip_address or "", pr.port or 9100, ticket.raw_content, paper_width=p_width)
+            ok, err_msg = send_to_network_printer(
+                pr.ip_address or "",
+                pr.port or 9100,
+                content_for_pr,
+                paper_width=p_width,
+            )
             if ok:
                 dispatch.status = "printed"
                 dispatch.error_message = None
@@ -404,28 +813,34 @@ def dispatch_ticket_to_printers(
         "printers_succeeded": succeeded,
         "printers_failed": failed,
         "has_browser_printer": has_browser_printer,
+        "browser_contents": browser_contents or [ticket.raw_content],
         "message": msg
     }
 
 
 def format_invoice_receipt_text(inv: Any, cafe_name: str = "کافه بردگیم") -> str:
-    now_str = datetime.datetime.now().strftime("%Y/%m/%d %H:%M")
+    now_str = format_datetime_shamsi(getattr(inv, "created_at", None) or datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
     lines = [
         "========================================",
         f"             {cafe_name}",
+        "           رسید تسویه حساب مشتری",
         "========================================",
         f"شماره فاکتور: {inv.invoice_number}",
-        f"زمان: {now_str}",
+        f"تاریخ و ساعت: {now_str}",
         "----------------------------------------",
     ]
     for item in getattr(inv, "items", []):
-        lines.append(f"{item.title} (x{int(item.quantity or 1)}): {int(item.total_price or 0):,} تومان")
+        qty_val = int(item.quantity or 1)
+        price_val = f"{int(round(float(item.total_price or 0))):,}".translate(_ASCII_TO_PERSIAN_DIGITS)
+        lines.append(f"{item.title} ({str(qty_val).translate(_ASCII_TO_PERSIAN_DIGITS)} عدد): {price_val} تومان")
     lines.extend([
         "----------------------------------------",
-        f"جمع کل: {int(inv.subtotal or 0):,} تومان",
-        f"تخفیف: {int(inv.discount_amount or 0):,} تومان",
-        f"مبلغ قابل پرداخت: {int(inv.final_amount or 0):,} تومان",
-        "========================================\n\n\n\n"
+        f"جمع کل: {f'{int(round(float(inv.subtotal or 0))):,}'.translate(_ASCII_TO_PERSIAN_DIGITS)} تومان",
+        f"تخفیف: {f'{int(round(float(inv.discount_amount or 0))):,}'.translate(_ASCII_TO_PERSIAN_DIGITS)} تومان",
+        f"مبلغ قابل پرداخت: {f'{int(round(float(inv.final_amount or 0))):,}'.translate(_ASCII_TO_PERSIAN_DIGITS)} تومان",
+        "========================================",
+        f"از همراهی شما سپاسگزاریم • {cafe_name}",
+        "\n\n\n\n"
     ])
     return "\n".join(lines)
 
@@ -456,59 +871,126 @@ def send_to_pos_tcp(pos_port: str, invoice_id: str, amount: float, timeout: int 
         return False, f"خطا در ارتباط با کارتخوان شبکه ({pos_port}): {str(e)}"
 
 
-def dispatch_pos_or_invoice_fallback(db: Any, invoice: Any, payment_method_code: str) -> Dict[str, Any]:
+def get_default_invoice_printer(db: Any) -> Tuple[Optional[Any], Optional[str]]:
     """
-    If payment_method has a configured pos_port, dispatches amount & invoice_id to the POS via TCP.
-    If pos_port is empty/unconfigured, falls back to the default invoice thermal printer(s).
+    Resolves the configured default invoice printer:
+    1. Checks `default_invoice_printer_id` in AppSetting.
+    2. Falls back to active KitchenPrinter with `is_invoice_selected == True`.
+    Returns (printer_or_None, warning_or_error_message).
     """
-    from app.models.payment_method import PaymentMethod
     from app.models.printer import KitchenPrinter
     from app.models.setting import AppSetting
 
-    pm = db.query(PaymentMethod).filter(PaymentMethod.code == payment_method_code).first()
-    pos_port = (pm.pos_port or "").strip() if pm else ""
+    setting_row = db.query(AppSetting).filter(AppSetting.key == "default_invoice_printer_id").first()
+    if setting_row and setting_row.value and str(setting_row.value).strip():
+        try:
+            pr_id = int(str(setting_row.value).strip())
+            pr = db.query(KitchenPrinter).filter(KitchenPrinter.id == pr_id).first()
+            if not pr:
+                return None, "چاپگر پیش‌فرض فاکتور تنظیم‌شده در سیستم یافت نشد؛ چاپ از طریق مرورگر انجام می‌شود."
+            if not pr.is_active:
+                return None, f"چاپگر پیش‌فرض فاکتور «{pr.name}» غیرفعال است؛ چاپ از طریق مرورگر انجام می‌شود."
+            return pr, None
+        except ValueError:
+            pass
 
-    if pos_port:
-        ok, err = send_to_pos_tcp(pos_port, invoice.invoice_number or str(invoice.id), invoice.final_amount)
-        return {
-            "mode": "pos",
-            "success": ok,
-            "browser_print": False,
-            "message": "مبلغ و شناسه فاکتور به کارتخوان (POS) ارسال شد و دستگاه آماده پرداخت است." if ok else err
-        }
+    fallback_pr = (
+        db.query(KitchenPrinter)
+        .filter(KitchenPrinter.is_active == True, KitchenPrinter.is_invoice_selected == True)
+        .first()
+    )
+    if fallback_pr:
+        return fallback_pr, None
+    return None, "چاپگر پیش‌فرض فاکتور تنظیم نشده است؛ چاپ از طریق دیالوگ پرینت مرورگر انجام می‌شود."
 
-    inv_printers = db.query(KitchenPrinter).filter(
-        KitchenPrinter.is_active == True,
-        KitchenPrinter.is_invoice_selected == True
-    ).all()
 
-    if not inv_printers:
+def dispatch_invoice_to_default_printer(db: Any, invoice: Any) -> Dict[str, Any]:
+    """
+    Sends a settled invoice directly to the configured default invoice printer.
+    Handles missing/inactive/offline/unconfigured printers gracefully with clear
+    Persian error messages and browser print fallback.
+    """
+    from app.models.setting import AppSetting
+
+    printer, config_err = get_default_invoice_printer(db)
+    if not printer:
         return {
             "mode": "browser_fallback",
             "success": True,
+            "printer_name": None,
             "browser_print": True,
-            "message": "پورت POS تنظیم نشده است؛ چاپ فاکتور از طریق پرینتر پیش‌فرض مرورگر انجام می‌شود."
+            "warning": config_err,
+            "message": config_err or "چاپگر پیش‌فرض فاکتور تنظیم نشده است؛ چاپ از طریق مرورگر انجام می‌شود.",
+        }
+
+    if printer.connection_type == "browser":
+        return {
+            "mode": "invoice_printer_browser",
+            "success": True,
+            "printer_id": printer.id,
+            "printer_name": printer.name,
+            "browser_print": True,
+            "message": f"چاپگر پیش‌فرض فاکتور «{printer.name}» (مرورگر) برای چاپ انتخاب شد.",
         }
 
     cafe_name_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
     cafe_name = cafe_name_row.value if cafe_name_row and cafe_name_row.value else "کافه بردگیم"
     receipt_text = format_invoice_receipt_text(invoice, cafe_name=cafe_name)
+    p_width = getattr(printer, "paper_width", "80mm") or "80mm"
 
-    succeeded = 0
-    has_browser = False
-    for pr in inv_printers:
-        if pr.connection_type == "browser":
-            has_browser = True
-            succeeded += 1
-        else:
-            p_width = getattr(pr, "paper_width", "80mm") or "80mm"
-            ok, _ = send_to_network_printer(pr.ip_address or "", pr.port or 9100, receipt_text, paper_width=p_width)
-            if ok:
-                succeeded += 1
+    ok, err = send_to_network_printer(
+        printer.ip_address or "",
+        printer.port or 9100,
+        receipt_text,
+        paper_width=p_width,
+    )
+    if ok:
+        return {
+            "mode": "invoice_printer_network",
+            "success": True,
+            "printer_id": printer.id,
+            "printer_name": printer.name,
+            "browser_print": False,
+            "message": f"فاکتور با موفقیت به چاپگر پیش‌فرض «{printer.name}» ارسال و چاپ شد.",
+        }
 
     return {
-        "mode": "invoice_printer_fallback",
-        "success": succeeded > 0,
-        "browser_print": has_browser or succeeded == 0,
-        "message": f"پورت POS خالی بود؛ فاکتور به چاپگر حرارتی پیش‌فرض فاکتور ارسال شد ({succeeded}/{len(inv_printers)})."
+        "mode": "invoice_printer_error",
+        "success": False,
+        "printer_id": printer.id,
+        "printer_name": printer.name,
+        "browser_print": True,
+        "error": err,
+        "message": f"خطا در چاپ روی چاپگر پیش‌فرض «{printer.name}»: {err} — می‌توانید از چاپ مرورگر استفاده کنید.",
     }
+
+
+def dispatch_pos_or_invoice_fallback(db: Any, invoice: Any, payment_method_code: str) -> Dict[str, Any]:
+    """
+    If payment_method has a configured pos_port, dispatches amount & invoice_id to the POS via TCP
+    and ALSO dispatches the invoice to the configured default invoice printer if present.
+    If pos_port is empty/unconfigured, dispatches directly to the default invoice printer.
+    """
+    from app.models.payment_method import PaymentMethod
+
+    pm = db.query(PaymentMethod).filter(PaymentMethod.code == payment_method_code).first()
+    pos_port = (pm.pos_port or "").strip() if pm else ""
+
+    if pos_port:
+        pos_ok, pos_err = send_to_pos_tcp(pos_port, invoice.invoice_number or str(invoice.id), invoice.final_amount)
+        inv_res = dispatch_invoice_to_default_printer(db, invoice)
+        return {
+            "mode": "pos",
+            "success": pos_ok,
+            "pos_success": pos_ok,
+            "invoice_print": inv_res,
+            "browser_print": inv_res.get("browser_print", False),
+            "printer_name": inv_res.get("printer_name"),
+            "message": (
+                f"مبلغ به کارتخوان ارسال شد. {inv_res.get('message', '')}".strip()
+                if pos_ok
+                else f"{pos_err} | {inv_res.get('message', '')}".strip()
+            ),
+        }
+
+    return dispatch_invoice_to_default_printer(db, invoice)

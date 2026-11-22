@@ -174,6 +174,7 @@ export const api = {
         body: JSON.stringify({ target_table_id: targetTableId, notes }),
       }),
     getPlayers: (tableId: number) => request<any[]>(`/tables/${tableId}/players`),
+    setNonBoardgameCustomer: (tableId: number, customerId: number | null) => request<any>(`/tables/${tableId}/non-boardgame-customer`, { method: 'PUT', body: JSON.stringify({ customer_id: customerId }) }),
     occupyNonBoardgame: (tableId: number) =>
       request<any>(`/tables/${tableId}/occupy-non-boardgame`, { method: 'POST' }),
     getCheckoutPreview: (tableId: number) =>
@@ -320,6 +321,7 @@ export const api = {
     delete: (id: number) => request<any>(`/invoices/${id}`, { method: 'DELETE' }),
     permanentDelete: (id: number) => request<any>(`/invoices/${id}/permanent`, { method: 'DELETE' }),
     restore: (id: number) => request<any>(`/invoices/${id}/restore`, { method: 'POST' }),
+    printDefault: (id: number) => request(`/invoices/${id}/print-default`, { method: 'POST' }),
     dispatchPos: (id: number) => request<any>(`/invoices/${id}/dispatch-pos`, { method: 'POST' }),
     exportExcel: async (params?: any, filename?: string) => {
       const q = new URLSearchParams();
@@ -399,6 +401,31 @@ export const api = {
       request<any>(`/customers/membership-levels/${levelId}`, { method: 'PUT', body: JSON.stringify(data) }),
     deleteMembershipLevel: (levelId: number) =>
       request<any>(`/customers/membership-levels/${levelId}`, { method: 'DELETE' }),
+    exportExcel: async (params?: { search?: string; membership_level_id?: number; is_club_member?: boolean }, filename?: string) => {
+      const token = getToken();
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      const url = `${getBaseUrl()}/customers/export/excel${qs ? `?${qs}` : ''}`;
+      const response = await fetch(url, { headers });
+      if (!response.ok) throw new Error("خطا در دریافت فایل اکسل باشگاه مشتریان");
+      const blob = await response.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = downloadUrl;
+      a.download = filename || `club_customers_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+    },
+    removePaidLevel: (id: number, reason?: string) => request(`/customers/${id}/remove-paid-level`, { method: 'POST', body: JSON.stringify({ reason }) }),
     upgradeSubscription: (id: number, levelIdentifier: string | number, notes?: string) => {
       const body = typeof levelIdentifier === 'number'
         ? { level_id: levelIdentifier, notes }
@@ -444,6 +471,40 @@ export const api = {
     create: (data: any) => request<any>('/employees', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: any) => request<any>(`/employees/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (employeeId: number) => request<any>(`/employees/${employeeId}`, { method: 'DELETE' }),
+    listTrash: () => request<any[]>('/employees/trash'),
+    restore: (employeeId: number) => request<any>(`/employees/${employeeId}/restore`, { method: 'POST' }),
+    permanentDelete: (employeeId: number) => request<any>(`/employees/${employeeId}/permanent`, { method: 'DELETE' }),
+    exportShiftsExcel: async (params?: { employee_id?: number; start_date?: string; end_date?: string }, filename?: string) => {
+      const token = getToken();
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      const url = `${getBaseUrl()}/employees/shifts/export/excel${qs ? `?${qs}` : ''}`;
+      const response = await fetch(url, { headers });
+      if (!response.ok) {
+        let errMsg = "خطا در دریافت فایل اکسل شیفت‌های پرسنل";
+        try {
+          const errJson = await response.json();
+          if (errJson?.detail) errMsg = errJson.detail;
+        } catch {}
+        throw new Error(errMsg);
+      }
+      const blob = await response.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = downloadUrl;
+      a.download = filename || `staff_shifts_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+    },
     getMyStatus: () => request<any>('/employees/my-status'),
     getAttendanceSummary: (period = 'daily') => request<any>(`/employees/attendance/summary?period=${period}`),
     clockIn: (employeeId: number, notes?: string) =>

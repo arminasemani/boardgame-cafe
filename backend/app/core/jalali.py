@@ -2,8 +2,30 @@
 Pure Python Jalali (Shamsi) Date Conversion Utilities
 Zero external dependencies.
 """
-from typing import Optional, Tuple
-from datetime import datetime
+from typing import Optional, Tuple, List
+from datetime import datetime, date, timedelta
+
+JALALI_MONTH_NAMES: List[str] = [
+    "فروردین",
+    "اردیبهشت",
+    "خرداد",
+    "تیر",
+    "مرداد",
+    "شهریور",
+    "مهر",
+    "آبان",
+    "آذر",
+    "دی",
+    "بهمن",
+    "اسفند",
+]
+
+_PERSIAN_TO_ASCII = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def normalize_digits(text: str) -> str:
+    return (text or "").translate(_PERSIAN_TO_ASCII)
+
 
 def gregorian_to_jalali(gy: int, gm: int, gd: int) -> Tuple[int, int, int]:
     g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
@@ -25,6 +47,7 @@ def gregorian_to_jalali(gy: int, gm: int, gd: int) -> Tuple[int, int, int]:
     jm = (1 + days // 31) if days < 186 else (7 + (days - 186) // 30)
     jd = (1 + days % 31) if days < 186 else (1 + (days - 186) % 30)
     return jy, jm, jd
+
 
 def jalali_to_gregorian(jy: int, jm: int, jd: int) -> Tuple[int, int, int]:
     if jy > 979:
@@ -58,11 +81,51 @@ def jalali_to_gregorian(jy: int, jm: int, jd: int) -> Tuple[int, int, int]:
         gd -= v
     return gy, gm, gd
 
+
+def get_jalali_month_date_range(jy: int, jm: int) -> Tuple[datetime, datetime]:
+    """
+    Returns inclusive (start_datetime, end_datetime) in Gregorian UTC-naive
+    for the given Jalali year (jy) and month (jm: 1..12).
+    """
+    start_gy, start_gm, start_gd = jalali_to_gregorian(jy, jm, 1)
+    start_dt = datetime(start_gy, start_gm, start_gd, 0, 0, 0)
+    if jm < 12:
+        next_gy, next_gm, next_gd = jalali_to_gregorian(jy, jm + 1, 1)
+    else:
+        next_gy, next_gm, next_gd = jalali_to_gregorian(jy + 1, 1, 1)
+    next_dt = datetime(next_gy, next_gm, next_gd, 0, 0, 0)
+    end_dt = next_dt - timedelta(microseconds=1)
+    return start_dt, end_dt
+
+
+def parse_jalali_or_gregorian_date(value: Optional[str]) -> Optional[date]:
+    """
+    Parses a date string in either Jalali (e.g. '1405/08/30', '۱۴۰۵-۰۸-۳۰')
+    or Gregorian ('2026-11-21', '2026/11/21') into a Python `date`.
+    Years < 1700 are treated as Jalali and converted to Gregorian.
+    """
+    if not value:
+        return None
+    cleaned = normalize_digits(str(value).strip())
+    if not cleaned:
+        return None
+    sep = "/" if "/" in cleaned else "-"
+    parts = [p for p in cleaned.split(sep) if p]
+    if len(parts) != 3:
+        return None
+    y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
+    if y < 1700:
+        gy, gm, gd = jalali_to_gregorian(y, m, d)
+        return date(gy, gm, gd)
+    return date(y, m, d)
+
+
 def format_datetime_shamsi(dt: Optional[datetime]) -> str:
     if not dt:
         return ""
     jy, jm, jd = gregorian_to_jalali(dt.year, dt.month, dt.day)
     return f"{jy:04d}/{jm:02d}/{jd:02d} {dt.hour:02d}:{dt.minute:02d}"
+
 
 def format_date_shamsi(dt: Optional[datetime]) -> str:
     if not dt:

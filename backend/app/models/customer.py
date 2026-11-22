@@ -9,8 +9,10 @@ class MembershipLevel(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(50), unique=True, nullable=False)  # Bronze, Silver, Gold, Platinum or custom name
     persian_name = Column(String(50), nullable=False)        # برنزی, نقره‌ای, طلایی, یا نام دلخواه
-    tier_type = Column(String(30), default="points", nullable=False)  # "points" (امتیاز محور) | "purchase" (خریدنی / اشتراکی)
+    tier_type = Column(String(30), default="points", nullable=False)  # "points" | "attendance" | "purchase"
     min_points = Column(Integer, nullable=False, default=0)
+    min_visits = Column(Integer, nullable=False, default=0)  # حداقل تعداد حضور برای سطوح حضور محور
+    visit_period = Column(String(20), nullable=True, default="month")  # "week" | "month"
     min_spend = Column(Float, nullable=False, default=0.0)  # حداقل مبلغ خرید یا هزینه خرید اشتراک به تومان
     discount_percent = Column(Float, nullable=False, default=0.0)
     description = Column(Text, nullable=True)               # توضیحات کامل سطح و شرایط احراز
@@ -32,9 +34,10 @@ class Customer(Base):
     is_club_member = Column(Boolean, default=True, nullable=False)  # True = Club Member, False = Non-member/Guest
     registration_date = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
     membership_level_id = Column(Integer, ForeignKey("membership_levels.id", ondelete="SET NULL"), nullable=True)
+    paid_membership_expires_at = Column(DateTime, nullable=True)
     points = Column(Integer, default=0, nullable=False)
     notes = Column(String(500), nullable=True)
-    
+
     # Aggregated stats (auto-updated)
     total_visits = Column(Integer, default=0, nullable=False)
     total_game_hours = Column(Float, default=0.0, nullable=False)

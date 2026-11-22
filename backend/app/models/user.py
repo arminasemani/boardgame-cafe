@@ -17,7 +17,7 @@ class User(Base):
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
     # Relationships
-    employee = relationship("Employee", back_populates="user", uselist=False)
+    employee = relationship("Employee", foreign_keys="Employee.user_id", back_populates="user", uselist=False)
     audit_logs = relationship("AuditLog", back_populates="user")
     boardgame_links = relationship(
         "BoardgamePersonnel",

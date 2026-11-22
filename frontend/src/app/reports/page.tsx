@@ -105,6 +105,8 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true);
 
   const [financial, setFinancial] = useState<any>(null);
+  const [dailyDays, setDailyDays] = useState<7 | 30>(7);
+  const [selectedJalaliYear, setSelectedJalaliYear] = useState<number | undefined>(undefined);
   const [boardgames, setBoardgames] = useState<any>(null);
   const [tables, setTables] = useState<any>(null);
   const [customers, setCustomers] = useState<any>(null);
@@ -315,28 +317,148 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              {/* Daily Revenue Chart / Visual Bars */}
+              {/* Daily Revenue Chart / Visual Bars (7-day & 30-day toggle) */}
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-                <h3 className="font-black text-sm text-slate-900 mb-4">درآمد روزانه (۷ روز گذشته)</h3>
-                <div className="space-y-3">
-                  {financial.daily_revenue_last_7_days?.map((d: any, idx: number) => {
-                    const maxVal = Math.max(...financial.daily_revenue_last_7_days.map((x: any) => x.revenue || 1));
-                    const pct = Math.min(100, Math.round(((d.revenue || 0) / maxVal) * 100));
-                    return (
-                      <div key={idx} className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="font-bold text-slate-700">{d.date} ({d.day_name})</span>
-                          <span className="font-black text-emerald-800">{formatPrice(d.revenue)}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <h3 className="font-black text-sm text-slate-900">
+                    درآمد روزانه ({dailyDays === 30 ? '۳۰ روز گذشته' : '۷ روز گذشته'})
+                  </h3>
+                  <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDailyDays(7);
+                        loadFinancialData(finStart, finEnd, finPreset, 7, selectedJalaliYear);
+                      }}
+                      className={`px-3 py-1 rounded-lg transition-all ${
+                        dailyDays === 7 ? 'bg-white text-amber-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      ۷ روز اخیر
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDailyDays(30);
+                        loadFinancialData(finStart, finEnd, finPreset, 30, selectedJalaliYear);
+                      }}
+                      className={`px-3 py-1 rounded-lg transition-all ${
+                        dailyDays === 30 ? 'bg-white text-amber-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      ۳۰ روز اخیر
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-2.5 max-h-[420px] overflow-y-auto pl-1">
+                  {(() => {
+                    const series =
+                      dailyDays === 30
+                        ? (financial.daily_revenue_last_30_days || financial.daily_revenue || financial.daily_revenue_last_7_days || [])
+                        : (financial.daily_revenue_last_7_days || []);
+                    const maxVal = Math.max(1, ...series.map((x: any) => Number(x.revenue || 0)));
+                    return series.map((d: any, idx: number) => {
+                      const rev = Number(d.revenue || 0);
+                      const pct = rev > 0 ? Math.min(100, Math.round((rev / maxVal) * 100)) : 0;
+                      return (
+                        <div key={idx} className="space-y-1">
+                          <div className="flex justify-between text-xs">
+                            <span className="font-bold text-slate-700 font-mono">
+                              {toPersianDigits(d.jalali_date || d.date)}
+                            </span>
+                            <span className="font-black text-emerald-800">{formatPrice(rev)}</span>
+                          </div>
+                          <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
+                            <div
+                              className="bg-gradient-to-r from-amber-600 to-rose-500 h-full rounded-full transition-all duration-500"
+                              style={{ width: `${rev > 0 ? Math.max(4, pct) : 0}%` }}
+                            />
+                          </div>
                         </div>
-                        <div className="w-full bg-slate-100 h-3 rounded-full overflow-hidden">
-                          <div
-                            className="bg-gradient-to-r from-amber-600 to-rose-500 h-full rounded-full transition-all duration-500"
-                            style={{ width: `${Math.max(5, pct)}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+
+              {/* Monthly Income Report by Jalali/Shamsi Year (All 12 Months) */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="font-black text-sm text-slate-900">
+                      گزارش درآمد ماهانه سال شمسی ({toPersianDigits(selectedJalaliYear || financial.selected_jalali_year || '')})
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      نمایش درآمد کل، بازی و کافه به تفکیک هر ۱۲ ماه سال شمسی (شامل ماه‌های با درآمد صفر)
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <span className="text-slate-600">انتخاب سال شمسی:</span>
+                    <select
+                      value={selectedJalaliYear || financial.selected_jalali_year || ''}
+                      onChange={(e) => {
+                        const yr = Number(e.target.value);
+                        setSelectedJalaliYear(yr);
+                        loadFinancialData(finStart, finEnd, finPreset, dailyDays, yr);
+                      }}
+                      className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-mono font-bold text-slate-800"
+                    >
+                      {(financial.available_jalali_years || [financial.selected_jalali_year || 1405]).map((yr: number) => (
+                        <option key={yr} value={yr}>
+                          سال {toPersianDigits(yr)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-right text-xs">
+                    <thead className="bg-slate-50 text-slate-600 font-extrabold border-b border-slate-200">
+                      <tr>
+                        <th className="py-2.5 px-3">ماه شمسی</th>
+                        <th className="py-2.5 px-3 text-center">تعداد فاکتور</th>
+                        <th className="py-2.5 px-3 text-left">درآمد بازی</th>
+                        <th className="py-2.5 px-3 text-left">درآمد کافه</th>
+                        <th className="py-2.5 px-3 text-left">جمع درآمد ماه</th>
+                        <th className="py-2.5 px-3 w-36">نمودار</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(() => {
+                        const months = financial.monthly_revenue_jalali || [];
+                        const maxM = Math.max(1, ...months.map((m: any) => Number(m.revenue || 0)));
+                        return months.map((m: any) => {
+                          const rev = Number(m.revenue || 0);
+                          const pct = rev > 0 ? Math.min(100, Math.round((rev / maxM) * 100)) : 0;
+                          return (
+                            <tr key={m.month_number} className="hover:bg-slate-50/70">
+                              <td className="py-2 px-3 font-bold text-slate-800">{m.month}</td>
+                              <td className="py-2 px-3 text-center font-mono text-slate-600">
+                                {toPersianDigits(m.invoice_count || 0)}
+                              </td>
+                              <td className="py-2 px-3 text-left font-mono text-slate-700">
+                                {formatPrice(m.game_revenue || 0)}
+                              </td>
+                              <td className="py-2 px-3 text-left font-mono text-slate-700">
+                                {formatPrice(m.cafe_revenue || 0)}
+                              </td>
+                              <td className={`py-2 px-3 text-left font-mono font-black ${rev > 0 ? 'text-emerald-800' : 'text-slate-400'}`}>
+                                {formatPrice(rev)}
+                              </td>
+                              <td className="py-2 px-3">
+                                <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                                  <div
+                                    className="bg-emerald-600 h-full rounded-full"
+                                    style={{ width: `${rev > 0 ? Math.max(5, pct) : 0}%` }}
+                                  />
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        });
+                      })()}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>

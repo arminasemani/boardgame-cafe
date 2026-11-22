@@ -21,6 +21,9 @@ export default function DashboardPage() {
   const router = useRouter();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [tables, setTables] = useState<TableVisual[]>([]);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [clubCustomers, setClubCustomers] = useState<any[]>([]);
+  const [savingNbgCustTableId, setSavingNbgCustTableId] = useState<number | null>(null);
   const [tableGroups, setTableGroups] = useState<TableGroup[]>([]);
   const [activeGroupTab, setActiveGroupTab] = useState<number | 'ALL' | 'UNASSIGNED'>('ALL');
   const [cafeName, setCafeName] = useState<string>("کافه بردگیم");
@@ -102,6 +105,21 @@ export default function DashboardPage() {
     }
   }
 
+
+  async function handleAssignNonBoardgameCustomer(tableId: number, customerIdStr: string) {
+    setSavingNbgCustTableId(tableId);
+    try {
+      const cid = customerIdStr ? Number(customerIdStr) : null;
+      await api.tables.setNonBoardgameCustomer(tableId, cid);
+      showToast(cid ? 'مشتری باشگاه به میز غیربردگیم متصل شد (نام مشتری در فاکتور درج می‌شود)' : 'مشتری میز غیربردگیم حذف شد', 'success');
+      loadData();
+    } catch (err: any) {
+      showToast(err.message || 'خطا در تنظیم مشتری میز غیربردگیم', 'error');
+    } finally {
+      setSavingNbgCustTableId(null);
+    }
+  }
+
   async function handleStopGame(table: TableVisual) {
     if (!confirm(`آیا از توقف بازی روی میز شماره ${toPersianDigits(table.table_number)} اطمینان دارید؟ زمان بازی بازیکنان متوقف شده و بردگیم به قفسه بازمی‌گردد اما میز تا تسویه نهایی باز خواهد ماند.`)) {
       return;
@@ -162,8 +180,10 @@ export default function DashboardPage() {
       return;
     }
     loadData();
+    api.customers.list({ limit: 500 }).then((c) => setClubCustomers(c || [])).catch(() => {});
     const interval = setInterval(loadData, 20000); // Polling every 20s
-    return () => clearInterval(interval);
+    const clockInterval = setInterval(() => setNowTick(Date.now()), 15000);
+    return () => { clearInterval(interval); clearInterval(clockInterval); };
   }, []);
 
   async function loadData() {
@@ -419,18 +439,41 @@ export default function DashboardPage() {
                 return t.group_id === activeGroupTab;
               })
               .map((t) => {
-              const statusCfg = tableStatusLabels[t.status] || tableStatusLabels.Available;
               const isOccupied = t.status === 'Occupied';
               const isNonBoardgame = t.status === 'Non-boardgame' || t.status === 'غیر بردگیم';
+              const upRes = t.upcoming_reservation;
+              const isPendingOrConfirmedRes = Boolean(
+                upRes && (upRes.status === 'Pending' || upRes.status === 'Confirmed')
+              );
+              const liveMinsUntil = isPendingOrConfirmedRes && upRes?.start_time
+                ? Math.round((new Date(upRes.start_time).getTime() - nowTick) / 60000)
+                : null;
+              const isBeforeResEnd = isPendingOrConfirmedRes && upRes?.end_time
+                ? nowTick <= new Date(upRes.end_time).getTime()
+                : false;
+              const inAlertWindow = Boolean(
+                (t.reservation_alert_state === 'occupied_warning' || t.reservation_alert_state === 'empty_reserved') ||
+                (isPendingOrConfirmedRes && liveMinsUntil !== null && liveMinsUntil <= 30 && isBeforeResEnd)
+              );
+              const isOccupiedResAlert = inAlertWindow && (isOccupied || isNonBoardgame);
+              const isEmptyResAlert = inAlertWindow && !isOccupied && !isNonBoardgame;
+              const effectiveStatus = isEmptyResAlert ? 'Reserved' : t.status;
+              const statusCfg = tableStatusLabels[effectiveStatus] || tableStatusLabels.Available;
+
               return (
                 <div
                   key={t.id}
-                  className={`rounded-2xl border transition-all relative overflow-hidden bg-white p-4 shadow-xs flex flex-col justify-between ${
-                    isOccupied
-                      ? 'border-rose-300 ring-2 ring-rose-500/10'
+                  data-reservation-alert={isOccupiedResAlert ? 'occupied_warning' : isEmptyResAlert ? 'empty_reserved' : 'none'}
+                  className={`rounded-2xl border transition-all relative overflow-hidden p-4 shadow-xs flex flex-col justify-between ${
+                    isOccupiedResAlert
+                      ? 'animate-reservation-warning bg-amber-50/70 border-amber-500 ring-2 ring-amber-400/35'
+                      : isEmptyResAlert
+                      ? 'bg-amber-50/60 border-amber-400 ring-2 ring-amber-400/25'
+                      : isOccupied
+                      ? 'bg-white border-rose-300 ring-2 ring-rose-500/10'
                       : isNonBoardgame
-                      ? 'border-purple-300 ring-2 ring-purple-500/10'
-                      : 'border-slate-200 hover:border-slate-300'
+                      ? 'bg-white border-purple-300 ring-2 ring-purple-500/10'
+                      : 'bg-white border-slate-200 hover:border-slate-300'
                   }`}
                 >
                   {/* Table Header */}
@@ -461,6 +504,26 @@ export default function DashboardPage() {
                         {statusCfg.label}
                       </span>
                     </div>
+
+                    {/* 30-Minute Upcoming Reservation Alert Banner */}
+                    {inAlertWindow && upRes && (
+                      <div
+                        className={`mt-2 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 ${
+                          isOccupiedResAlert
+                            ? 'bg-amber-100/90 border-amber-400 text-amber-950'
+                            : 'bg-amber-100/70 border-amber-300 text-amber-900'
+                        }`}
+                      >
+                        <span className="truncate">
+                          ⏰ رزرو {upRes.customer_name} ({toPersianDigits(upRes.number_of_people)} نفر)
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/80 text-amber-950">
+                          {liveMinsUntil !== null && liveMinsUntil > 0
+                            ? `${toPersianDigits(liveMinsUntil)} دقیقه دیگر`
+                            : 'زمان رزرو رسیده'}
+                        </span>
+                      </div>
+                    )}
 
                     {/* Occupied State Details */}
                     {isOccupied && (
@@ -575,6 +638,25 @@ export default function DashboardPage() {
                         </div>
                         <div className="text-[11px] text-slate-500">
                           بدون سرویس بازی • امکان ثبت سفارشات کافه و تسویه مستقل
+                        </div>
+
+                        <div className="pt-1.5 border-t border-purple-200/60 space-y-1">
+                          <label className="block text-[10px] font-bold text-purple-900">
+                            👤 مشتری باشگاه (درج در فاکتور، بدون محاسبه در سطوح حضور محور):
+                          </label>
+                          <select
+                            value={t.non_boardgame_customer_id ? String(t.non_boardgame_customer_id) : ''}
+                            disabled={savingNbgCustTableId === t.id}
+                            onChange={(e) => handleAssignNonBoardgameCustomer(t.id, e.target.value)}
+                            className="w-full px-2 py-1.5 bg-white border border-purple-200 rounded-lg text-[11px] font-bold text-slate-800"
+                          >
+                            <option value="">مشتری مهمان (بدون اتصال به باشگاه)</option>
+                            {clubCustomers.map((c) => (
+                              <option key={c.id} value={String(c.id)}>
+                                {c.name}{c.phone ? ` (${toPersianDigits(c.phone)})` : ''}
+                              </option>
+                            ))}
+                          </select>
                         </div>
 
                         {t.unpaid_orders_count > 0 ? (

@@ -332,7 +332,7 @@ export default function CheckoutModal({
         res = await api.tables.checkout(effectiveTableId, {
           payment_method: paymentMethod,
           custom_discount_amount: customDiscount || 0,
-          customer_id: customerIds[0] || undefined,
+          customer_id: customerIds[0] || preview?.customer_id || undefined,
           notes: notes || undefined,
           selected_order_item_ids: selectedOrderItemIds,
         });
@@ -367,8 +367,16 @@ export default function CheckoutModal({
           }
           if (posRes && posRes.browser_print === false && posRes.success) {
             shouldBrowserPrint = false;
+          } else if (posRes && posRes.browser_print === true) {
+            shouldBrowserPrint = true;
           }
-        } catch (_) {}
+        } catch (printErr: any) {
+          showToast(
+            printErr?.message || 'خطا در ارتباط با چاپگر پیش‌فرض فاکتور؛ چاپ از طریق مرورگر انجام می‌شود.',
+            'error'
+          );
+          shouldBrowserPrint = true;
+        }
       }
 
       if (withPrint || isPosMethod) {
@@ -488,7 +496,7 @@ export default function CheckoutModal({
                           ورودی بازی ({p.name || 'بازیکن'})
                         </td>
                         <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{durationText}</td>
-                        <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(hourlyRateVal || 0).toLocaleString('fa-IR')}</td>
+                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{Math.round(hourlyRateVal || 0).toLocaleString('fa-IR')}</td>
                         <td className="p-1 text-left font-mono font-bold">{Math.round(fee || 0).toLocaleString('fa-IR')}</td>
                       </tr>
                     );
@@ -507,7 +515,7 @@ export default function CheckoutModal({
                             {gs.participant_name ? ` (${gs.participant_name})` : ''}
                           </td>
                           <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(qty)}</td>
-                          <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(unitP || 0).toLocaleString('fa-IR')}</td>
+                          <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{Math.round(unitP || 0).toLocaleString('fa-IR')}</td>
                           <td className="p-1 text-left font-mono font-bold">{Math.round(gs.total_price || 0).toLocaleString('fa-IR')}</td>
                         </tr>
                       );
@@ -518,7 +526,7 @@ export default function CheckoutModal({
                       <tr key="special-services">
                         <td className="p-1 border-l border-slate-300 print:border-black">خدمات ویژه مافیا و رویدادها</td>
                         <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">۱</td>
-                        <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(rawServicesFee || 0).toLocaleString('fa-IR')}</td>
+                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{Math.round(rawServicesFee || 0).toLocaleString('fa-IR')}</td>
                         <td className="p-1 text-left font-mono font-bold">{Math.round(rawServicesFee || 0).toLocaleString('fa-IR')}</td>
                       </tr>
                     );
@@ -535,7 +543,7 @@ export default function CheckoutModal({
                           {o.product_name || o.title || 'آیتم کافه'}
                         </td>
                         <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(qty)}</td>
-                        <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(unitPrice || 0).toLocaleString('fa-IR')}</td>
+                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{Math.round(unitPrice || 0).toLocaleString('fa-IR')}</td>
                         <td className="p-1 text-left font-mono font-bold">{Math.round(o.total_price || 0).toLocaleString('fa-IR')}</td>
                       </tr>
                     );

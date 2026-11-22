@@ -24,6 +24,9 @@ class SettingsOut(BaseModel):
     tax_rate: float = 0.0
     tax_label: str = "مالیات ارزش افزوده"
 
+    # Default Invoice Printer Configuration
+    default_invoice_printer_id: Optional[int] = None
+
     # Google Sheets Real-Time Sync Configuration
     google_sheets_url: Optional[str] = ""
     google_sheets_sheet_name: Optional[str] = "Sheet1"
@@ -56,6 +59,9 @@ class SettingsUpdate(BaseModel):
     tax_percent: Optional[float] = Field(None, ge=0.0, le=100.0)
     tax_rate: Optional[float] = Field(None, ge=0.0, le=100.0)
     tax_label: Optional[str] = None
+
+    # Default Invoice Printer Configuration
+    default_invoice_printer_id: Optional[int] = None
 
     # Google Sheets Real-Time Sync Configuration
     google_sheets_url: Optional[str] = None
