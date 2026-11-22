@@ -11,7 +11,7 @@ class Employee(Base):
     name = Column(String(100), nullable=False)
     phone = Column(String(20), unique=True, index=True, nullable=False)
     username = Column(String(50), nullable=True)
-    role = Column(String(20), default="staff", nullable=False)  # admin, manager, staff
+    role = Column(String(20), default="staff", nullable=False)  # admin, manager, staff, salon
     is_active = Column(Boolean, default=True, nullable=False)
     is_deleted = Column(Boolean, default=False, nullable=False, index=True)
     deleted_at = Column(DateTime, nullable=True)

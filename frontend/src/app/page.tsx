@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
-import { getStoredUser } from '@/lib/auth';
+import { getStoredUser, canRemoveTableItems, isSalonRole, isSuperAdmin } from '@/lib/auth';
 import { DashboardStats, TableVisual, TableGroup } from '@/types';
 import { toPersianDigits, formatPrice, tableStatusLabels } from '@/lib/utils';
 import LiveTimer from '@/components/LiveTimer';
@@ -217,26 +217,38 @@ export default function DashboardPage() {
   const cafeRate = stats?.boardgame_team_cafe_share_rate ?? 0.15;
   const gameRate = stats?.boardgame_team_game_share_rate ?? 0.80;
 
+  const currentUserRole = getStoredUser()?.role;
+  const isSalon = isSalonRole(currentUserRole);
+  const isAdmin = isSuperAdmin(currentUserRole);
+
   const kpis = [
     { label: 'میزهای در حال بازی', val: stats?.active_tables_count, total: stats?.total_tables_count, icon: '🔥', color: 'from-rose-500 to-amber-600', sub: 'میز فعال' },
     { label: 'میزهای خالی و آماده', val: stats?.available_tables_count, total: stats?.total_tables_count, icon: '🟢', color: 'from-emerald-500 to-teal-600', sub: 'آماده پذیرش' },
-    {
-      label: 'فروش کل امروز',
-      val: formatPrice(stats?.today_revenue || 0),
-      icon: '💰',
-      color: 'from-amber-600 to-yellow-500',
-      isCurrency: true,
-      sub: `کافه: ${formatPrice(stats?.today_cafe_sales || 0)} • بازی: ${formatPrice(stats?.today_game_sales || 0)}`,
-    },
-    {
-      label: 'دریافتی تیم بردگیم',
-      val: formatPrice(stats?.boardgame_team_share || 0),
-      icon: '🎯',
-      color: 'from-emerald-600 to-teal-600',
-      isCurrency: true,
-      sub: `کافه × ${toPersianDigits(cafeRate)} + بازی × ${toPersianDigits(gameRate)}`,
-      highlight: true,
-    },
+    ...(!isSalon
+      ? [
+          {
+            label: 'فروش کل امروز',
+            val: formatPrice(stats?.today_revenue || 0),
+            icon: '💰',
+            color: 'from-amber-600 to-yellow-500',
+            isCurrency: true,
+            sub: `کافه: ${formatPrice(stats?.today_cafe_sales || 0)} • بازی: ${formatPrice(stats?.today_game_sales || 0)}`,
+          },
+        ]
+      : []),
+    ...(isAdmin
+      ? [
+          {
+            label: 'دریافتی تیم بردگیم',
+            val: formatPrice(stats?.boardgame_team_share || 0),
+            icon: '🎯',
+            color: 'from-emerald-600 to-teal-600',
+            isCurrency: true,
+            sub: `کافه × ${toPersianDigits(cafeRate)} + بازی × ${toPersianDigits(gameRate)}`,
+            highlight: true,
+          },
+        ]
+      : []),
     { label: 'ورودی مشتریان امروز', val: stats?.today_visits_count, icon: '👥', color: 'from-blue-600 to-indigo-600', sub: 'نفر / گروه' },
     { label: 'پرسنل حاضر در شیفت', val: stats?.on_duty_employees_count, icon: '👔', color: 'from-slate-700 to-slate-900', sub: 'نفر فعال' },
   ];
@@ -308,11 +320,12 @@ export default function DashboardPage() {
       </div>
 
       {/* Today Sales & Boardgame Team Share Breakdown Bar */}
+      {!isSalon && (
       <div className="bg-gradient-to-l from-slate-900 via-amber-950 to-slate-900 text-white rounded-2xl p-4 sm:p-5 shadow-sm border border-amber-900/30 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <span className="text-xl">💰</span>
-            <span className="font-extrabold text-sm text-amber-200">تحلیل مالی فروش و سهم تیم بردگیم امروز</span>
+            <span className="font-extrabold text-sm text-amber-200">{isAdmin ? 'تحلیل مالی فروش و سهم تیم بردگیم امروز' : 'خلاصه فروش امروز'}</span>
           </div>
           <p className="text-xs text-slate-300">
             مجموع فروش امروز: <strong className="text-white font-mono">{formatPrice(stats?.today_revenue || 0)}</strong>
@@ -320,6 +333,7 @@ export default function DashboardPage() {
           </p>
         </div>
 
+{isAdmin && (
         <div className="bg-white/10 backdrop-blur-xs rounded-xl p-3 border border-white/15 flex items-center justify-between md:justify-end gap-5">
           <div className="text-right">
             <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1">
@@ -340,7 +354,9 @@ export default function DashboardPage() {
             ⚙️
           </Link>
         </div>
+        )}
       </div>
+      )}
 
       {/* Visual Tables Section */}
       <div>
@@ -762,6 +778,7 @@ export default function DashboardPage() {
                             <span>🧾</span> تسویه کافه
                           </button>
                         </div>
+                        {canRemoveTableItems(getStoredUser()?.role) && (
                         <button
                           type="button"
                           onClick={() => handleCancelSession(t)}
@@ -770,6 +787,7 @@ export default function DashboardPage() {
                         >
                           <span>❌</span> آزادسازی و لغو میز
                         </button>
+                        )}
                       </div>
                     ) : (
                       <button

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
-from app.api.deps import get_db, get_current_user, require_staff_or_above
+from app.api.deps import get_db, get_current_user, require_staff_or_above, require_salon_or_above
 from app.models.user import User
 from app.models.order import Order, OrderItem, Product
 from app.models.table import CafeTable
@@ -54,7 +54,7 @@ def get_order(
 def create_order(
     order_in: OrderCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     if not order_in.items:
         raise HTTPException(status_code=400, detail="حداقل یک قلم کالا در سفارش الزامی است")
@@ -123,7 +123,7 @@ def update_order_item(
     item_id: int,
     item_in: OrderItemUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     order = db.query(Order).filter(Order.id == order_id).first()
     if not order:
@@ -138,6 +138,11 @@ def update_order_item(
         raise HTTPException(status_code=400, detail="امکان ویرایش آیتم تسویه‌شده وجود ندارد")
 
     old_qty = item.quantity
+    if current_user.role == "salon" and (item_in.quantity <= 0 or item_in.quantity < old_qty):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="نقش سالن دار مجاز به حذف یا کاهش تعداد آیتم از میز/فاکتور نیست",
+        )
     if item_in.quantity <= 0:
         db.delete(item)
     else:
@@ -171,7 +176,7 @@ def add_item_to_order(
     order_id: int,
     item_in: OrderItemCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     order = db.query(Order).filter(Order.id == order_id).first()
     if not order:
@@ -257,7 +262,7 @@ def pay_order(
     payment_method: str = Query("card"),
     tax_enabled: Optional[bool] = Query(None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
     if not order:

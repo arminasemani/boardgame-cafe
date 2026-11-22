@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { Customer, CustomerDetailOut, MembershipLevel } from '@/types';
 import { toPersianDigits, formatPrice, formatDate, formatDateTime, membershipColors } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
-import { canAccessManagement, getStoredUser } from '@/lib/auth';
+import { canAccessManagement, getStoredUser, isSalonRole } from '@/lib/auth';
 
 export default function CustomersPage() {
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -43,6 +43,7 @@ export default function CustomersPage() {
 
   const currentUser = getStoredUser();
   const isMgmt = canAccessManagement(currentUser?.role);
+  const isSalon = isSalonRole(currentUser?.role);
 
   useEffect(() => {
     loadCustomers();
@@ -242,6 +243,7 @@ export default function CustomersPage() {
           <p className="text-xs text-slate-500 mt-1">مدیریت اعضا، سوابق بازی‌ها، سطوح عضویت و امتیازات وفاداری</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {!isSalon && (
           <button
             type="button"
             onClick={handleExportCustomersExcel}
@@ -250,6 +252,7 @@ export default function CustomersPage() {
           >
             <span>📥</span> {exportingExcel ? 'در حال تولید اکسل...' : 'خروجی اکسل (.xlsx)'}
           </button>
+          )}
           <button
             onClick={() => setIsRegisterOpen(true)}
             className="py-2.5 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
@@ -286,7 +289,7 @@ export default function CustomersPage() {
             <option value="">همه سطوح عضویت</option>
             {levels.map((lvl) => (
               <option key={lvl.id} value={lvl.id}>
-                سطح {lvl.persian_name} ({lvl.tier_type === 'attendance' ? `حضور محور - ${toPersianDigits(lvl.min_visits || 0)} حضور/${lvl.visit_period === 'week' ? 'هفته' : 'ماه'}` : (lvl.tier_type === 'purchase' || (lvl.tier_type !== 'points' && (lvl.name.toLowerCase() === 'gold' || lvl.name.toLowerCase() === 'platinum' || lvl.persian_name === 'طلایی' || lvl.persian_name === 'پلاتینیومی'))) ? 'اشتراک خریدنی' : `امتیاز محور - ${toPersianDigits(lvl.min_points)}+ امتیاز`})
+                {isSalon ? `سطح ${lvl.persian_name}` : `سطح ${lvl.persian_name} (${lvl.tier_type === 'attendance' ? `حضور محور - ${toPersianDigits(lvl.min_visits || 0)} حضور/${lvl.visit_period === 'week' ? 'هفته' : 'ماه'}` : (lvl.tier_type === 'purchase' || (lvl.tier_type !== 'points' && (lvl.name.toLowerCase() === 'gold' || lvl.name.toLowerCase() === 'platinum' || lvl.persian_name === 'طلایی' || lvl.persian_name === 'پلاتینیومی'))) ? 'اشتراک خریدنی' : `امتیاز محور - ${toPersianDigits(lvl.min_points)}+ امتیاز`})`}
               </option>
             ))}
           </select>
@@ -307,11 +310,15 @@ export default function CustomersPage() {
                   <th className="py-3.5 px-4">نام مشتری</th>
                   <th className="py-3.5 px-4">شماره موبایل</th>
                   <th className="py-3.5 px-4">سطح عضویت</th>
-                  <th className="py-3.5 px-4">امتیاز وفاداری</th>
-                  <th className="py-3.5 px-4">تعداد مراجعه</th>
-                  <th className="py-3.5 px-4">ساعت بازی</th>
-                  <th className="py-3.5 px-4">مجموع خرید</th>
-                  <th className="py-3.5 px-4 text-center">عملیات</th>
+                  {!isSalon && (
+                    <>
+                      <th className="py-3.5 px-4">امتیاز وفاداری</th>
+                      <th className="py-3.5 px-4">تعداد مراجعه</th>
+                      <th className="py-3.5 px-4">ساعت بازی</th>
+                      <th className="py-3.5 px-4">مجموع خرید</th>
+                      <th className="py-3.5 px-4 text-center">عملیات</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -327,6 +334,8 @@ export default function CustomersPage() {
                           {lvlName}
                         </span>
                       </td>
+                      {!isSalon && (
+                        <>
                       <td className="py-3.5 px-4 font-bold text-amber-900">
                         {toPersianDigits(c.points)} ⭐
                       </td>
@@ -372,6 +381,8 @@ export default function CustomersPage() {
                           )}
                         </div>
                       </td>
+                        </>
+                      )}
                     </tr>
                   );
                 })}
@@ -540,6 +551,8 @@ export default function CustomersPage() {
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-left"
                 />
               </div>
+              {!isSalon && (
+                <>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">امتیاز اولیه هدیه (اختیاری):</label>
                 <input
@@ -560,6 +573,8 @@ export default function CustomersPage() {
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
                 />
               </div>
+                </>
+              )}
 
               <div className="flex gap-2 pt-2">
                 <button

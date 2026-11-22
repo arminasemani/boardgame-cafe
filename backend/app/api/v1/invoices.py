@@ -9,7 +9,7 @@ from app.services.excel_export_service import build_invoices_excel
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, or_, func
 
-from app.api.deps import get_db, get_current_user, require_staff_or_above, require_manager_or_admin
+from app.api.deps import get_db, get_current_user, require_staff_or_above, require_manager_or_admin, require_salon_or_above
 from app.models.user import User
 from app.models.invoice import Invoice, InvoiceItem, Payment
 from app.models.customer import Customer, CustomerPointsTransaction
@@ -85,7 +85,7 @@ def list_invoices(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_staff_or_above)
 ):
     if only_deleted or (status_filter and status_filter.upper() in ["DELETED", "TRASH"]):
         query = db.query(Invoice).filter(Invoice.is_deleted == True)
@@ -173,7 +173,7 @@ def export_invoices_excel(
     only_deleted: bool = False,
     export_type: str = "all",
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_staff_or_above)
 ):
     query = db.query(Invoice)
 
@@ -784,7 +784,7 @@ def create_manual_invoice(
 def get_invoice(
     invoice_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_staff_or_above)
 ):
     invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if not invoice:
@@ -1772,7 +1772,7 @@ def _fmt_price_persian(amount) -> str:
 def print_invoice_html(
     invoice_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if not invoice:
@@ -2211,7 +2211,7 @@ def print_invoice_html(
 def dispatch_invoice_pos(
     invoice_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_salon_or_above)
 ):
     from app.services.kitchen_printer_service import dispatch_pos_or_invoice_fallback
     inv = db.query(Invoice).filter(Invoice.id == invoice_id, Invoice.is_deleted == False).first()
@@ -2224,7 +2224,7 @@ def dispatch_invoice_pos(
 def print_invoice_to_default_printer(
     invoice_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_salon_or_above)
 ):
     from app.services.kitchen_printer_service import dispatch_invoice_to_default_printer
     inv = db.query(Invoice).filter(Invoice.id == invoice_id, Invoice.is_deleted == False).first()

@@ -79,23 +79,45 @@ def _ensure_level_positions_map(
 @router.get("", response_model=List[ShelfOut])
 def list_shelves(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_staff_or_above),
 ):
     shelves = db.query(Shelf).order_by(Shelf.name.asc()).all()
-    for s in shelves:
-        s.positions.sort(key=lambda p: (int(p.level or 0), int(p.position or 0)))
+    if shelves:
+        occupied_pos_ids = {
+            r[0]
+            for r in db.query(Boardgame.shelf_position_id)
+            .filter(Boardgame.shelf_position_id.isnot(None))
+            .all()
+        }
+        changed = False
+        for s in shelves:
+            s.positions.sort(key=lambda p: (int(p.level or 0), int(p.position or 0)))
+            for p in s.positions:
+                actual = p.id in occupied_pos_ids
+                if bool(p.is_occupied) != actual:
+                    p.is_occupied = actual
+                    changed = True
+        if changed:
+            db.commit()
     return shelves
 
 
 @router.get("/positions/available", response_model=List[ShelfPositionOut])
 def list_available_positions(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_staff_or_above),
 ):
+    occupied_pos_ids = [
+        r[0]
+        for r in db.query(Boardgame.shelf_position_id)
+        .filter(Boardgame.shelf_position_id.isnot(None))
+        .all()
+    ]
+    q = db.query(ShelfPosition)
+    if occupied_pos_ids:
+        q = q.filter(~ShelfPosition.id.in_(occupied_pos_ids))
     return (
-        db.query(ShelfPosition)
-        .filter(ShelfPosition.is_occupied == False)
-        .order_by(ShelfPosition.shelf_id.asc(), ShelfPosition.level.asc(), ShelfPosition.position.asc())
+        q.order_by(ShelfPosition.shelf_id.asc(), ShelfPosition.level.asc(), ShelfPosition.position.asc())
         .all()
     )
 
@@ -464,6 +486,84 @@ def add_shelf_slot(
     return pos_obj
 
 
+@router.delete("/positions/{position_id}")
+@router.delete("/{shelf_id}/positions/{position_id}")
+def delete_shelf_position(
+    position_id: int,
+    shelf_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin),
+):
+    """
+    حذف جایگاه خالی قفسه و شماره‌گذاری مجدد جایگاه‌های باقی‌مانده آن طبقه از ۱ بدون فاصله.
+    بررسی اشغال‌بودن صرفاً بر اساس اتصال واقعی بردگیم (Boardgame.shelf_position_id) انجام می‌شود
+    تا مقادیر قدیمی is_occupied مانع حذف جایگاه واقعاً خالی نشوند.
+    """
+    q = db.query(ShelfPosition).filter(ShelfPosition.id == position_id)
+    if shelf_id is not None:
+        q = q.filter(ShelfPosition.shelf_id == shelf_id)
+    pos = q.first()
+    if not pos:
+        raise HTTPException(status_code=404, detail="جایگاه قفسه یافت نشد")
+
+    assigned_count = (
+        db.query(Boardgame)
+        .filter(Boardgame.shelf_position_id == pos.id)
+        .count()
+    )
+    if assigned_count > 0:
+        if not pos.is_occupied:
+            pos.is_occupied = True
+            db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="نمی‌توان جایگاهی که دارای بردگیم است را حذف کرد",
+        )
+
+    label = pos.label
+    target_shelf_id = pos.shelf_id
+    target_level = pos.level
+    shelf_obj = db.query(Shelf).filter(Shelf.id == target_shelf_id).first()
+    shelf_name = shelf_obj.name if shelf_obj else f"قفسه {target_shelf_id}"
+
+    db.delete(pos)
+    db.flush()
+
+    # Renumber remaining positions on the same shelf & level sequentially starting from 1 (no gaps)
+    remaining = (
+        db.query(ShelfPosition)
+        .filter(ShelfPosition.shelf_id == target_shelf_id, ShelfPosition.level == target_level)
+        .order_by(ShelfPosition.position.asc(), ShelfPosition.id.asc())
+        .all()
+    )
+    # Two-phase renumber to avoid unique constraint collision on (shelf_id, level, position)
+    for idx, slot in enumerate(remaining, start=1):
+        slot.position = -idx
+    db.flush()
+    for idx, slot in enumerate(remaining, start=1):
+        slot.position = idx
+        slot.label = f"{shelf_name} ← طبقه {target_level} ← جایگاه {idx}"
+
+    _recompute_shelf_occupancy(db, {target_shelf_id})
+    db.commit()
+    log_action(
+        db,
+        username=manager.username,
+        action="DELETE_SHELF_POSITION",
+        entity="ShelfPosition",
+        entity_id=str(position_id),
+        details=f"حذف جایگاه {label} و شماره‌گذاری مجدد {len(remaining)} جایگاه باقی‌مانده طبقه {target_level}",
+        user_id=manager.id,
+    )
+    return {
+        "message": f"جایگاه '{label}' با موفقیت حذف شد",
+        "remaining_positions": [
+            {"id": s.id, "position": s.position, "label": s.label, "is_occupied": bool(s.is_occupied)}
+            for s in remaining
+        ],
+    }
+
+
 @router.delete("/{shelf_id}")
 def delete_shelf(
     shelf_id: int,
@@ -497,57 +597,3 @@ def delete_shelf(
         user_id=manager.id,
     )
     return {"message": f"قفسه '{name}' با موفقیت حذف شد"}
-
-
-@router.delete("/positions/{position_id}")
-@router.delete("/{shelf_id}/positions/{position_id}")
-def delete_shelf_position(
-    position_id: int,
-    shelf_id: int = None,
-    db: Session = Depends(get_db),
-    manager: User = Depends(require_manager_or_admin),
-):
-    q = db.query(ShelfPosition).filter(ShelfPosition.id == position_id)
-    if shelf_id is not None:
-        q = q.filter(ShelfPosition.shelf_id == shelf_id)
-    pos = q.first()
-    if not pos:
-        raise HTTPException(status_code=404, detail="جایگاه قفسه یافت نشد")
-    assigned_game = db.query(Boardgame).filter(Boardgame.shelf_position_id == pos.id).first()
-    if assigned_game:
-        raise HTTPException(status_code=400, detail="نمی‌توان جایگاهی که دارای بردگیم است را حذف کرد")
-    label = pos.label
-    target_shelf_id = pos.shelf_id
-    target_level = pos.level
-    shelf_obj = db.query(Shelf).filter(Shelf.id == target_shelf_id).first()
-    shelf_name = shelf_obj.name if shelf_obj else f"قفسه {target_shelf_id}"
-
-    db.delete(pos)
-    db.flush()
-
-    # Renumber remaining positions on the same shelf & level sequentially starting from 1
-    remaining = (
-        db.query(ShelfPosition)
-        .filter(ShelfPosition.shelf_id == target_shelf_id, ShelfPosition.level == target_level)
-        .order_by(ShelfPosition.position.asc(), ShelfPosition.id.asc())
-        .all()
-    )
-    # Two-phase renumber to avoid any unique constraint collision on (shelf_id, level, position)
-    for idx, slot in enumerate(remaining, start=1):
-        slot.position = -idx
-    db.flush()
-    for idx, slot in enumerate(remaining, start=1):
-        slot.position = idx
-        slot.label = f"{shelf_name} ← طبقه {target_level} ← جایگاه {idx}"
-
-    db.commit()
-    log_action(
-        db,
-        username=manager.username,
-        action="DELETE_SHELF_POSITION",
-        entity="ShelfPosition",
-        entity_id=str(position_id),
-        details=f"حذف جایگاه {label}",
-        user_id=manager.id,
-    )
-    return {"message": f"جایگاه '{label}' با موفقیت حذف شد"}

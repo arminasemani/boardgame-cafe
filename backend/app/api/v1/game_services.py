@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
-from app.api.deps import get_db, get_current_user, require_staff_or_above, require_manager_or_admin
+from app.api.deps import get_db, get_current_user, require_staff_or_above, require_manager_or_admin, require_salon_or_above
 from app.models.user import User
 from app.models.table import CafeTable
 from app.models.session import GameSession, SessionParticipant
@@ -207,7 +207,7 @@ def add_game_service_to_table(
     table_id: int,
     payload: SessionGameServiceCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
     if not table:

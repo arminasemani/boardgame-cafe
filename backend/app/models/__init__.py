@@ -20,6 +20,7 @@ from app.models.inventory import (
 from app.models.game_service import GameServiceItem, SessionGameService
 from app.models.printer import KitchenPrinter, KitchenTicket, KitchenTicketDispatch
 from app.models.payment_method import PaymentMethod
+from app.models.license import LicenseState, LicenseAuditLog
 
 __all__ = [
     "Base",
@@ -67,5 +68,7 @@ __all__ = [
     "KitchenPrinter",
     "KitchenTicket",
     "KitchenTicketDispatch",
-    "PaymentMethod"
+    "PaymentMethod",
+    "LicenseState",
+    "LicenseAuditLog",
 ]

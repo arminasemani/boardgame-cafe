@@ -315,7 +315,7 @@ def _sync_boardgame_personnel(db: Session, game: Boardgame, personnel_ids: Optio
 @router.get("/google-sheets/status", response_model=GoogleSheetsSyncStatusOut)
 def get_google_sheets_sync_status(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_staff_or_above),
 ):
     cfg = get_google_sheets_settings(db)
     pending_cnt = (
@@ -425,7 +425,7 @@ def google_sheets_on_edit_webhook(
 @router.get("/staff-proficiency", response_model=List[StaffProficiencyOut])
 def get_staff_proficiency(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_staff_or_above),
 ):
     total_games = db.query(func.count(Boardgame.id)).scalar() or 0
     rows = (

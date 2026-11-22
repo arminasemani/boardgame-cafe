@@ -375,6 +375,7 @@ function safeIsoString(val?: any): string {
     admin: "مدیر کل",
     manager: "مدیر کافه",
     staff: "پرسنل / بازی‌یار",
+    salon: "سالن دار",
   };
 
   return (
@@ -934,6 +935,7 @@ function safeIsoString(val?: any): string {
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
                 >
                   <option value="staff">پرسنل / بازی‌یار</option>
+                  <option value="salon">سالن دار</option>
                   <option value="manager">مدیر کافه</option>
                   <option value="admin">مدیر کل</option>
                 </select>
@@ -1019,6 +1021,7 @@ function safeIsoString(val?: any): string {
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
                 >
                   <option value="staff">پرسنل / بازی‌یار</option>
+                  <option value="salon">سالن دار</option>
                   <option value="manager">مدیر کافه</option>
                   <option value="admin">مدیر کل</option>
                 </select>

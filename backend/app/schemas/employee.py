@@ -28,7 +28,7 @@ class EmployeeBase(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     phone: str = Field(..., min_length=10, max_length=20)
     username: Optional[str] = None
-    role: Literal["admin", "manager", "staff"] = "staff"
+    role: Literal["admin", "manager", "staff", "salon"] = "staff"
     is_active: bool = True
     notes: Optional[str] = None
 
@@ -45,7 +45,7 @@ class EmployeeUpdate(BaseModel):
     name: Optional[str] = None
     phone: Optional[str] = None
     username: Optional[str] = None
-    role: Optional[Literal["admin", "manager", "staff"]] = None
+    role: Optional[Literal["admin", "manager", "staff", "salon"]] = None
     is_active: Optional[bool] = None
     notes: Optional[str] = None
 

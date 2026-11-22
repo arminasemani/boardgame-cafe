@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { TableVisual, Order, Product, ProductCategory } from '@/types';
 import { showToast } from '@/components/Toast';
+import { getStoredUser, canRemoveTableItems } from '@/lib/auth';
 import { toPersianDigits, formatPrice } from '@/lib/utils';
 
 interface TableCafeOrdersModalProps {
@@ -19,6 +20,7 @@ export default function TableCafeOrdersModal({
   onClose,
   onSuccess,
 }: TableCafeOrdersModalProps) {
+  const canRemoveItems = canRemoveTableItems(getStoredUser()?.role);
   const [orders, setOrders] = useState<Order[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -350,14 +352,16 @@ export default function TableCafeOrdersModal({
                       {/* Quantity Controls */}
                       <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
                         <div className="flex items-center border border-slate-200 rounded-lg bg-slate-50 overflow-hidden">
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateQty(order.id, it.id, it.quantity, -1)}
-                            className="w-7 h-7 flex items-center justify-center font-bold text-slate-700 hover:bg-slate-200 transition-colors text-sm"
-                            title="کاهش تعداد"
-                          >
-                            -
-                          </button>
+                          {canRemoveItems && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateQty(order.id, it.id, it.quantity, -1)}
+                              className="w-7 h-7 flex items-center justify-center font-bold text-slate-700 hover:bg-slate-200 transition-colors text-sm"
+                              title="کاهش تعداد"
+                            >
+                              -
+                            </button>
+                          )}
                           <span className="w-8 text-center font-bold font-mono text-slate-900 text-xs">
                             {toPersianDigits(it.quantity)}
                           </span>
@@ -371,14 +375,16 @@ export default function TableCafeOrdersModal({
                           </button>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteItem(order.id, it.id)}
-                          className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors text-xs font-bold flex items-center gap-1"
-                          title="حذف کامل این آیتم"
-                        >
-                          <span>🗑️</span>
-                        </button>
+                        {canRemoveItems && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteItem(order.id, it.id)}
+                            className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors text-xs font-bold flex items-center gap-1"
+                            title="حذف کامل این آیتم"
+                          >
+                            <span>🗑️</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

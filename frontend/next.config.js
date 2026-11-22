@@ -1,5 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Required for the Windows desktop installer. This produces a self-contained
+  // production server which is run with the bundled node.exe.
+  output: 'standalone',
   reactStrictMode: true,
   typescript: {
     // Allows production builds to successfully complete even if minor type discrepancies exist

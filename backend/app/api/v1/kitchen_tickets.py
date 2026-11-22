@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
-from app.api.deps import get_db, get_current_user, require_staff_or_above
+from app.api.deps import get_db, get_current_user, require_staff_or_above, require_salon_or_above
 from app.models.user import User
 from app.models.invoice import Invoice
 from app.models.order import Order
@@ -42,7 +42,7 @@ class KitchenDispatchRequest(BaseModel):
 def preview_kitchen_diff(
     payload: KitchenDiffRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     """
     Computes pending kitchen changes between last dispatched state and current items.
@@ -103,7 +103,7 @@ def preview_kitchen_diff(
 def dispatch_kitchen_ticket(
     payload: KitchenDispatchRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     """
     Generates and dispatches a kitchen/bar ticket using per-menu-item printer routing

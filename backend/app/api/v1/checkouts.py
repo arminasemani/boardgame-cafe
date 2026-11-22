@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
-from app.api.deps import get_db, get_current_user, require_manager_or_admin
+from app.api.deps import get_db, get_current_user, require_manager_or_admin, require_staff_or_above
 from app.models.user import User
 from app.models.invoice import Invoice
 from app.schemas.invoice import InvoiceOut, InvoiceUpdate
@@ -18,7 +18,7 @@ def list_checkouts(
     skip: int = 0,
     limit: int = 50,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_staff_or_above)
 ):
     return db.query(Invoice).filter(Invoice.is_deleted == False).order_by(desc(Invoice.created_at)).offset(skip).limit(limit).all()
 
@@ -26,7 +26,7 @@ def list_checkouts(
 def get_checkout(
     id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_staff_or_above)
 ):
     inv = db.query(Invoice).filter(Invoice.id == id, Invoice.is_deleted == False).first()
     if not inv:

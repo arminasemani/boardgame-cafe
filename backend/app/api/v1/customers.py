@@ -6,7 +6,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, desc, func
 
-from app.api.deps import get_db, get_current_user, require_staff_or_above, require_admin, require_manager_or_admin
+from app.api.deps import get_db, get_current_user, require_staff_or_above, require_admin, require_manager_or_admin, require_salon_or_above
 from app.models.user import User
 from app.models.customer import Customer, MembershipLevel, CustomerPointsTransaction, CustomerVisit
 from app.models.session import GameSession
@@ -27,6 +27,46 @@ from app.services.audit_service import log_action
 
 router = APIRouter()
 
+def _sanitize_customer_for_salon(c: Customer) -> dict:
+    """برای نقش سالن دار تنها نام، شماره تماس و سطح عضویت برگردانده می‌شود."""
+    lvl = getattr(c, "membership_level", None)
+    lvl_dict = None
+    if lvl is not None:
+        lvl_dict = {
+            "id": lvl.id,
+            "name": lvl.name,
+            "persian_name": lvl.persian_name,
+            "tier_type": getattr(lvl, "tier_type", "points") or "points",
+            "min_points": 0,
+            "min_visits": 0,
+            "visit_period": None,
+            "discount_percent": 0.0,
+            "price": 0.0,
+            "duration_days": 0,
+            "description": None,
+            "perk_description": None,
+            "display_order": getattr(lvl, "display_order", 0) or 0,
+            "is_active": bool(getattr(lvl, "is_active", True)),
+        }
+    return {
+        "id": c.id,
+        "name": c.name,
+        "phone": c.phone,
+        "is_club_member": bool(getattr(c, "is_club_member", True)),
+        "notes": None,
+        "registration_date": None,
+        "membership_level_id": c.membership_level_id,
+        "membership_level": lvl_dict,
+        "paid_membership_expires_at": None,
+        "points": 0,
+        "total_visits": 0,
+        "total_game_hours": 0.0,
+        "total_spending": 0.0,
+        "created_at": None,
+        "updated_at": None,
+    }
+
+
 
 @router.get("/membership-levels", response_model=List[MembershipLevelOut])
 @router.get("/membership-levels/all", response_model=List[MembershipLevelOut])
@@ -34,7 +74,7 @@ def list_membership_levels(
     active_only: bool = False,
     tier_type: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_salon_or_above)
 ):
     query = db.query(MembershipLevel)
     if active_only:
@@ -195,22 +235,35 @@ def list_customers(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_salon_or_above)
 ):
+    is_salon = getattr(current_user, "role", None) == "salon"
     query = db.query(Customer)
     if is_club_member is not None:
         query = query.filter(Customer.is_club_member == is_club_member)
     if search:
-        query = query.filter(
-            or_(
-                Customer.name.ilike(f"%{search}%"),
-                Customer.phone.ilike(f"%{search}%"),
-                Customer.notes.ilike(f"%{search}%")
+        if is_salon:
+            query = query.filter(
+                or_(
+                    Customer.name.ilike(f"%{search}%"),
+                    Customer.phone.ilike(f"%{search}%")
+                )
             )
-        )
+        else:
+            query = query.filter(
+                or_(
+                    Customer.name.ilike(f"%{search}%"),
+                    Customer.phone.ilike(f"%{search}%"),
+                    Customer.notes.ilike(f"%{search}%")
+                )
+            )
     target_lvl = membership_level_id or level_id
     if target_lvl:
         query = query.filter(Customer.membership_level_id == target_lvl)
+
+    if is_salon:
+        rows = query.order_by(Customer.name.asc()).offset(skip).limit(limit).all()
+        return [_sanitize_customer_for_salon(c) for c in rows]
 
     return query.order_by(desc(Customer.total_visits)).offset(skip).limit(limit).all()
 
@@ -219,8 +272,9 @@ def list_customers(
 def create_customer(
     cust_in: CustomerCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
+    is_salon = getattr(current_user, "role", None) == "salon"
     existing = db.query(Customer).filter(Customer.phone == cust_in.phone).first()
     if existing:
         raise HTTPException(
@@ -231,8 +285,8 @@ def create_customer(
     customer = Customer(
         name=cust_in.name,
         phone=cust_in.phone,
-        notes=cust_in.notes,
-        points=cust_in.points or 0
+        notes=None if is_salon else cust_in.notes,
+        points=0 if is_salon else (cust_in.points or 0)
     )
     db.add(customer)
     db.flush()
@@ -248,6 +302,8 @@ def create_customer(
         details=f"ثبت‌نام مشتری جدید {customer.name} با شماره {customer.phone}",
         user_id=current_user.id
     )
+    if is_salon:
+        return _sanitize_customer_for_salon(customer)
     return customer
 
 
@@ -336,7 +392,7 @@ def export_customers_excel(
 def get_customer_profile(
     customer_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_staff_or_above)
 ):
     customer = db.query(Customer).filter(Customer.id == customer_id).first()
     if not customer:

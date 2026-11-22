@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 
-from app.api.deps import get_db, get_current_user, require_manager_or_admin, require_staff_or_above
+from app.api.deps import get_db, get_current_user, require_manager_or_admin, require_staff_or_above, require_salon_or_above
 from app.models.user import User
 from app.models.table import CafeTable
 from app.models.boardgame import Boardgame
@@ -313,7 +313,7 @@ def change_table_game(
     table_id: int,
     payload: ChangeGameRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
     if not table:
@@ -340,7 +340,7 @@ def add_table_game(
     table_id: int,
     payload: ChangeGameRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
     if not table:
@@ -366,7 +366,7 @@ def stop_table_segment(
     table_id: int,
     segment_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
     if not table:
@@ -385,7 +385,7 @@ def stop_table_segment(
 def stop_table_game(
     table_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
     if not table:
@@ -409,7 +409,7 @@ def resume_table_game(
     table_id: int,
     payload: Optional[ResumeGameRequest] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
     if not table:
@@ -775,7 +775,7 @@ def occupy_table_non_boardgame(
     table_id: int,
     payload: Optional[NonBoardgameCustomerRequest] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
     if not table:
@@ -818,7 +818,7 @@ def set_non_boardgame_table_customer(
     table_id: int,
     payload: NonBoardgameCustomerRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
     if not table:
@@ -1123,7 +1123,7 @@ def checkout_table_endpoint(
     table_id: int,
     payload: CheckoutCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     inv = checkout_table_logic(
         db=db,
@@ -1178,7 +1178,7 @@ def update_table_participant_endpoint(
     player_id: int,
     payload: Any,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
     if not table:

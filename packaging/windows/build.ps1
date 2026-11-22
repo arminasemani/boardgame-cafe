@@ -1,0 +1,67 @@
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory = $true)]
+  [ValidateScript({ Test-Path $_ -PathType Leaf })]
+  [string]$NodeZip,
+  [string]$Python = "python",
+  [switch]$SkipInstaller
+)
+
+$ErrorActionPreference = 'Stop'
+$Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$Stage = Join-Path $PSScriptRoot 'staging'
+$Frontend = Join-Path $Root 'frontend'
+$Backend = Join-Path $Root 'backend'
+
+function Copy-Tree([string]$Source, [string]$Destination) {
+  New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+  Copy-Item -Path (Join-Path $Source '*') -Destination $Destination -Recurse -Force
+}
+
+Push-Location $Backend
+try {
+  # Build on 64-bit Windows with the same Python major/minor you support.
+  & $Python -m pip install --upgrade pip pyinstaller
+  & $Python -m pip install -r requirements.txt
+  & $Python -m PyInstaller --noconfirm --clean --onefile --name backend `
+    --paths . --collect-submodules app --collect-submodules uvicorn `
+    --hidden-import uvicorn.logging --hidden-import uvicorn.loops `
+    --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols `
+    --hidden-import uvicorn.protocols.http.h11_impl `
+    --hidden-import uvicorn.protocols.websockets --hidden-import uvicorn.lifespan.on `
+    run_backend.py
+} finally { Pop-Location }
+
+Push-Location $Frontend
+try {
+  npm ci
+  # Rewrites are compiled by Next, so point the production build at the local API.
+  $env:BACKEND_INTERNAL_URL = 'http://127.0.0.1:8000'
+  npm run build
+} finally { Pop-Location }
+
+Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+Copy-Item (Join-Path $Backend 'dist\backend.exe') (Join-Path $Stage 'backend.exe')
+Copy-Tree (Join-Path $Frontend '.next\standalone') (Join-Path $Stage 'frontend')
+Copy-Tree (Join-Path $Frontend '.next\static') (Join-Path $Stage 'frontend\.next\static')
+if (Test-Path (Join-Path $Frontend 'public')) { Copy-Tree (Join-Path $Frontend 'public') (Join-Path $Stage 'frontend\public') }
+
+$NodeExtract = Join-Path $env:TEMP ('boardgame-cafe-node-' + [guid]::NewGuid())
+Expand-Archive -LiteralPath $NodeZip -DestinationPath $NodeExtract -Force
+$NodeExe = Get-ChildItem -Path $NodeExtract -Filter node.exe -Recurse | Select-Object -First 1
+if (-not $NodeExe) { throw "NodeZip does not contain node.exe: $NodeZip" }
+Copy-Item $NodeExe.FullName (Join-Path $Stage 'frontend\node.exe')
+Remove-Item -Recurse -Force $NodeExtract
+
+Copy-Item (Join-Path $PSScriptRoot 'launcher\Start Boardgame Cafe.cmd') (Join-Path $Stage 'Start Boardgame Cafe.cmd')
+Copy-Tree (Join-Path $PSScriptRoot 'assets') (Join-Path $Stage 'assets')
+
+if (-not $SkipInstaller) {
+  $Iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+  if (-not $Iscc) { throw 'Inno Setup 6+ is required. Install it, then run this script again.' }
+  Push-Location $PSScriptRoot
+  try { & $Iscc.Source 'installer.iss' } finally { Pop-Location }
+}
+
+Write-Host "Offline package ready: $(Join-Path $PSScriptRoot 'output')"

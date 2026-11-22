@@ -6,7 +6,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, func
 
-from app.api.deps import get_db, get_current_user, require_manager_or_admin, require_staff_or_above
+from app.api.deps import get_db, get_current_user, require_manager_or_admin, require_staff_or_above, require_salon_or_above
 from app.core.security import get_password_hash
 from app.models.user import User
 from app.models.employee import Employee, EmployeeShift
@@ -265,7 +265,7 @@ def clock_in(
     employee_id: int,
     shift_in: ShiftClockIn,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     emp = db.query(Employee).filter(Employee.id == employee_id, Employee.is_deleted == False).first()
     if not emp:
@@ -308,7 +308,7 @@ def clock_out(
     employee_id: int,
     shift_in: ShiftClockOut,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_staff_or_above)
+    current_user: User = Depends(require_salon_or_above)
 ):
     emp = db.query(Employee).filter(Employee.id == employee_id).first()
     if not emp:

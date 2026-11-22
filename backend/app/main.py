@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.database import engine, Base
 from app.api.v1 import api_router
+from app.services.license_service import LicenseEnforcementMiddleware
 import app.models  # ensure models are registered with Base.metadata
 
 # Create tables on startup if not already created (useful for quick local dev / SQLite)
@@ -31,6 +32,7 @@ try:
             # POS port & Invoice thermal printer flag
             _conn.execute(text("ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS pos_port VARCHAR(100)"))
             _conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS is_invoice_selected BOOLEAN NOT NULL DEFAULT FALSE"))
+            _conn.execute(text("ALTER TABLE cafe_tables ADD COLUMN IF NOT EXISTS non_boardgame_customer_id INTEGER"))
         elif engine.dialect.name == "sqlite":
             for stmt in [
                 "ALTER TABLE invoices ADD COLUMN is_manual BOOLEAN NOT NULL DEFAULT 0",
@@ -49,6 +51,7 @@ try:
                 "ALTER TABLE boardgames ADD COLUMN personnel_json TEXT",
                 "ALTER TABLE payment_methods ADD COLUMN pos_port VARCHAR(100)",
                 "ALTER TABLE kitchen_printers ADD COLUMN is_invoice_selected BOOLEAN NOT NULL DEFAULT 0",
+                "ALTER TABLE cafe_tables ADD COLUMN non_boardgame_customer_id INTEGER",
             ]:
                 try:
                     _conn.execute(text(stmt))
@@ -71,6 +74,9 @@ try:
     start_google_sheets_background_worker()
 except Exception:
     pass
+
+# License Enforcement Middleware (added before CORSMiddleware so CORS headers are always attached)
+app.add_middleware(LicenseEnforcementMiddleware)
 
 # CORS Middleware supporting both container and local origins
 app.add_middleware(

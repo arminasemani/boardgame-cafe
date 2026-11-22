@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { CheckoutPreview, Customer, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
+import { getStoredUser, canRemoveTableItems } from '@/lib/auth';
 import { toPersianDigits, formatPrice, formatDateTime, toJalaliDisplay } from '@/lib/utils';
 
 interface CheckoutModalProps {
@@ -23,6 +24,7 @@ export default function CheckoutModal({
   onClose,
   onSuccess,
 }: CheckoutModalProps) {
+  const canRemoveItems = canRemoveTableItems(getStoredUser()?.role);
   const effectiveSessionId = sessionId && sessionId > 0 ? sessionId : (table?.current_session_id || 0);
   const effectiveTableId = table?.id || tableId || 0;
   const [preview, setPreview] = useState<CheckoutPreview | null>(null);
@@ -789,14 +791,16 @@ export default function CheckoutModal({
                             سطح {cust.level}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleUnlinkCustomer(cust.id)}
-                          className="text-slate-400 hover:text-rose-600 text-xs px-1.5 py-0.5 rounded hover:bg-rose-50"
-                          title="حذف از این فاکتور"
-                        >
-                          ✕
-                        </button>
+                        {canRemoveItems && (
+                          <button
+                            type="button"
+                            onClick={() => handleUnlinkCustomer(cust.id)}
+                            className="text-slate-400 hover:text-rose-600 text-xs px-1.5 py-0.5 rounded hover:bg-rose-50"
+                            title="حذف از این فاکتور"
+                          >
+                            ✕
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>

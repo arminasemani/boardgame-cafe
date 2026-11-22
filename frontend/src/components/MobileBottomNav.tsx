@@ -1,19 +1,39 @@
 'use client';
 
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { getStoredUser, isSalonRole } from '@/lib/auth';
+import { User } from '@/types';
 
 export default function MobileBottomNav() {
   const pathname = usePathname();
+  const [user, setUser] = useState<User | null>(null);
 
-  const items = [
+  useEffect(() => {
+    const sync = () => setUser(getStoredUser());
+    sync();
+    window.addEventListener('auth_updated', sync);
+    return () => window.removeEventListener('auth_updated', sync);
+  }, []);
+
+  const allItems = [
     { href: '/', label: 'داشبورد', icon: '📊' },
     { href: '/tables', label: 'میزها', icon: '🪑' },
     { href: '/invoices', label: 'فاکتورها', icon: '🧾' },
     { href: '/boardgames', label: 'بازی‌ها', icon: '🎲' },
     { href: '/orders', label: 'سفارشات', icon: '☕' },
+    { href: '/reservations', label: 'رزرواسیون', icon: '📅' },
     { href: '/customers', label: 'مشتریان', icon: '👥' },
   ];
+
+  const items = isSalonRole(user?.role)
+    ? [
+        { href: '/', label: 'داشبورد', icon: '📊' },
+        { href: '/reservations', label: 'رزرواسیون', icon: '📅' },
+        { href: '/customers', label: 'مشتریان', icon: '👥' },
+      ]
+    : allItems.filter((i) => i.href !== '/reservations');
 
   return (
     <nav
