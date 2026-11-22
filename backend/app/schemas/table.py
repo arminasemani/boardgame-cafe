@@ -1,4 +1,4 @@
-from typing import Optional, Any, Literal, List
+from typing import Optional, Any, Literal, List, Dict
 from datetime import datetime
 from pydantic import BaseModel, Field
 
@@ -100,6 +100,7 @@ class TableVisualOut(TableOut):
     current_players: Optional[int] = None
     current_customer_name: Optional[str] = None
     current_customer_phone: Optional[str] = None
+    non_boardgame_customer_id: Optional[int] = None
     session_start_time: Optional[datetime] = None
     current_duration_minutes: Optional[float] = None
     unpaid_orders_count: int = 0
@@ -109,6 +110,8 @@ class TableVisualOut(TableOut):
     is_game_stopped: bool = False
     participants: List[TableVisualParticipant] = []
     game_segments: List[TableVisualSegment] = []
+    upcoming_reservation: Optional[Dict[str, Any]] = None
+    reservation_alert_state: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -120,3 +123,7 @@ class TableTransferRequest(BaseModel):
 
 class TableHourlyRateUpdate(BaseModel):
     custom_hourly_rate: Optional[float] = Field(None, ge=0)
+
+
+class NonBoardgameCustomerRequest(BaseModel):
+    customer_id: Optional[int] = None

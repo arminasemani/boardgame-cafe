@@ -12,6 +12,8 @@ export default function SettingsPage() {
   const [levels, setLevels] = useState<MembershipLevel[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [printers, setPrinters] = useState<KitchenPrinter[]>([]);
+  const [defaultInvoicePrinterId, setDefaultInvoicePrinterId] = useState<string>('');
+  const [savingDefaultInvoicePrinter, setSavingDefaultInvoicePrinter] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Global Cafe Settings
@@ -38,7 +40,9 @@ export default function SettingsPage() {
   const [tierForm, setTierForm] = useState({
     name: '',
     persian_name: '',
-    tier_type: 'points' as 'points' | 'purchase',
+    tier_type: 'points' as 'points' | 'attendance' | 'purchase',
+    min_visits: 1,
+    visit_period: 'month' as 'week' | 'month',
     min_points: 0,
     min_spend: 0,
     discount_percent: 0,
@@ -111,6 +115,7 @@ export default function SettingsPage() {
         setMemberHourlyRate(settingsData.member_hourly_rate ?? baseRate);
         setNonMemberHourlyRate(settingsData.non_member_hourly_rate ?? baseRate);
         setMembershipDiscountPercent(settingsData.membership_discount_percent ?? 0);
+        setDefaultInvoicePrinterId(settingsData.default_invoice_printer_id ? String(settingsData.default_invoice_printer_id) : '');
         setRoundingMinutes(settingsData.billing_interval_minutes || settingsData.rounding_minutes || 30);
         setGracePeriodMinutes(settingsData.billing_grace_period_minutes ?? settingsData.grace_period_minutes ?? 0);
         setTaxEnabled(Boolean(settingsData.tax_enabled));
@@ -225,6 +230,8 @@ export default function SettingsPage() {
       name: '',
       persian_name: '',
       tier_type: 'points',
+      min_visits: 3,
+      visit_period: 'month',
       min_points: 0,
       min_spend: 0,
       discount_percent: 0,
@@ -242,6 +249,8 @@ export default function SettingsPage() {
       name: lvl.name || '',
       persian_name: lvl.persian_name || '',
       tier_type: (lvl.tier_type as any) || 'points',
+      min_visits: Number(lvl.min_visits ?? 3),
+      visit_period: ((lvl.visit_period as any) || 'month'),
       min_points: lvl.min_points || 0,
       min_spend: lvl.min_spend || 0,
       discount_percent: lvl.discount_percent || 0,
@@ -268,6 +277,8 @@ export default function SettingsPage() {
         persian_name: tierForm.persian_name.trim(),
         tier_type: tierForm.tier_type,
         min_points: tierForm.tier_type === 'points' ? Number(tierForm.min_points) : 0,
+        min_visits: tierForm.tier_type === 'attendance' ? Number(tierForm.min_visits) : 0,
+        visit_period: tierForm.tier_type === 'attendance' ? tierForm.visit_period : 'month',
         min_spend: tierForm.tier_type === 'purchase' ? Number(tierForm.min_spend) : 0,
         discount_percent: Number(tierForm.discount_percent),
         description: tierForm.description.trim() || undefined,
@@ -552,6 +563,26 @@ export default function SettingsPage() {
       showToast(err.message || 'خطا در برقراری ارتباط با پرینتر', 'error');
     } finally {
       setTestingPrinterId(null);
+    }
+  }
+
+  async function handleSaveDefaultInvoicePrinter() {
+    setSavingDefaultInvoicePrinter(true);
+    try {
+      const targetId = defaultInvoicePrinterId ? Number(defaultInvoicePrinterId) : null;
+      await api.settings.update({ default_invoice_printer_id: targetId });
+      const prs = await api.printers.list().catch(() => printers);
+      setPrinters(prs || []);
+      showToast(
+        targetId
+          ? 'چاپگر پیش‌فرض فاکتور با موفقیت ذخیره شد'
+          : 'چاپ فاکتور روی حالت پیش‌فرض مرورگر تنظیم شد',
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err.message || 'خطا در ذخیره چاپگر پیش‌فرض فاکتور', 'error');
+    } finally {
+      setSavingDefaultInvoicePrinter(false);
     }
   }
 
@@ -904,6 +935,40 @@ export default function SettingsPage() {
           </div>
         </div>
 
+        {/* Default Invoice Printer Selector */}
+        <div className="mb-4 p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+              <span>🧾</span> چاپگر پیش‌فرض فاکتور (ارسال مستقیم هنگام تسویه)
+            </div>
+            <p className="text-[11px] text-emerald-800/80 mt-0.5">
+              هنگام تسویه حساب، فاکتور مستقیماً به این چاپگر ارسال می‌شود. در صورت خاموش یا تنظیم‌نشدن چاپگر، خطای مناسب نمایش داده شده و چاپ مرورگر فعال می‌گردد.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <select
+              value={defaultInvoicePrinterId}
+              onChange={(e) => setDefaultInvoicePrinterId(e.target.value)}
+              className="px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-bold text-slate-800 min-w-[210px]"
+            >
+              <option value="">چاپ از طریق مرورگر (بدون چاپگر پیش‌فرض)</option>
+              {printers.filter((pr) => pr.is_active).map((pr) => (
+                <option key={pr.id} value={String(pr.id)}>
+                  {pr.name} ({pr.connection_type === 'network' ? `${pr.ip_address || 'شبکه'}:${pr.port}` : 'مرورگر'})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleSaveDefaultInvoicePrinter}
+              disabled={savingDefaultInvoicePrinter}
+              className="py-2 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shadow-xs disabled:opacity-50"
+            >
+              {savingDefaultInvoicePrinter ? 'در حال ذخیره...' : 'ذخیره چاپگر فاکتور'}
+            </button>
+          </div>
+        </div>
+
         {printers.length === 0 ? (
           <div className="p-6 bg-slate-50 border border-dashed border-slate-200 rounded-2xl text-center space-y-2">
             <div className="text-2xl">🖨️</div>
@@ -1184,7 +1249,8 @@ export default function SettingsPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {levels.map((lvl) => {
-              const isPurchase = (lvl.tier_type === 'purchase') || (lvl.name.toLowerCase() in { gold: 1, platinum: 1 });
+              const isAttendance = lvl.tier_type === 'attendance';
+              const isPurchase = !isAttendance && ((lvl.tier_type === 'purchase') || (lvl.tier_type !== 'points' && (lvl.name.toLowerCase() in { gold: 1, platinum: 1 })));
               return (
                 <div
                   key={lvl.id}
@@ -1196,7 +1262,7 @@ export default function SettingsPage() {
                 >
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                     <div className="flex items-center gap-2">
-                      <span className="text-xl">{isPurchase ? '👑' : '⭐'}</span>
+                      <span className="text-xl">{isPurchase ? '👑' : isAttendance ? '🗓️' : '⭐'}</span>
                       <div>
                         <h4 className="font-black text-sm text-slate-900">{lvl.persian_name}</h4>
                         <span className="text-[10px] text-slate-400 font-mono">{lvl.name}</span>
@@ -1208,10 +1274,12 @@ export default function SettingsPage() {
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                           isPurchase
                             ? 'bg-purple-50 text-purple-800 border border-purple-200'
+                            : isAttendance
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                             : 'bg-blue-50 text-blue-800 border border-blue-200'
                         }`}
                       >
-                        {isPurchase ? 'اشتراک خریدنی' : 'امتیاز محور'}
+                        {isPurchase ? 'اشتراک خریدنی' : isAttendance ? 'حضور محور' : 'امتیاز محور'}
                       </span>
                       <button
                         type="button"
@@ -1228,13 +1296,15 @@ export default function SettingsPage() {
                   <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-100">
                     <div>
                       <span className="text-slate-400 block text-[10px]">
-                        {isPurchase ? 'هزینه اشتراک / حداقل خرید:' : 'حداقل امتیاز مورد نیاز:'}
+                        {isPurchase ? 'هزینه اشتراک / حداقل خرید:' : isAttendance ? 'شرط حضور در بازه:' : 'حداقل امتیاز مورد نیاز:'}
                       </span>
                       <strong className="text-slate-800 font-mono">
                         {isPurchase
                           ? lvl.min_spend && lvl.min_spend > 0
                             ? formatPrice(lvl.min_spend)
                             : 'خرید اشتراک'
+                          : isAttendance
+                          ? `${toPersianDigits(lvl.min_visits || 0)} حضور در ${lvl.visit_period === 'week' ? 'هفته' : 'ماه'}`
                           : `${toPersianDigits(lvl.min_points)} امتیاز`}
                       </strong>
                     </div>
@@ -1577,20 +1647,7 @@ export default function SettingsPage() {
 
               <div>
                 <label className="block font-bold text-slate-700 mb-1">نوع سطح عضویت:</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setTierForm({ ...tierForm, tier_type: 'points' })}
-                    className={`p-2.5 rounded-xl border text-right transition-all ${
-                      tierForm.tier_type === 'points'
-                        ? 'bg-blue-50 border-blue-400 text-blue-950 ring-2 ring-blue-400/30 font-bold'
-                        : 'bg-slate-50 border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <div className="font-extrabold">⭐ امتیاز محور (Points-based)</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">ارتقا خودکار با کسب امتیازات بازی و خرید</div>
-                  </button>
-
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setTierForm({ ...tierForm, tier_type: 'purchase' })}
@@ -1600,8 +1657,34 @@ export default function SettingsPage() {
                         : 'bg-slate-50 border-slate-200 text-slate-600'
                     }`}
                   >
-                    <div className="font-extrabold">👑 اشتراک خریدنی (Purchase-based)</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">ارتقا با خرید دستی یا پرداخت هزینه اشتراک</div>
+                    <div className="font-extrabold">👑 خریدنی / اشتراکی</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">بالاترین اولویت (۱)</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTierForm({ ...tierForm, tier_type: 'attendance' })}
+                    className={`p-2.5 rounded-xl border text-right transition-all ${
+                      tierForm.tier_type === 'attendance'
+                        ? 'bg-emerald-50 border-emerald-400 text-emerald-950 ring-2 ring-emerald-400/30 font-bold'
+                        : 'bg-slate-50 border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <div className="font-extrabold">🗓️ حضور محور</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">اولویت دوم (۲) بر اساس تعداد حضور</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTierForm({ ...tierForm, tier_type: 'points' })}
+                    className={`p-2.5 rounded-xl border text-right transition-all ${
+                      tierForm.tier_type === 'points'
+                        ? 'bg-blue-50 border-blue-400 text-blue-950 ring-2 ring-blue-400/30 font-bold'
+                        : 'bg-slate-50 border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <div className="font-extrabold">⭐ امتیاز محور</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">اولویت سوم (۳) بر اساس امتیاز</div>
                   </button>
                 </div>
               </div>
@@ -1618,6 +1701,31 @@ export default function SettingsPage() {
                       onChange={(e) => setTierForm({ ...tierForm, min_points: Number(e.target.value) })}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-left font-bold"
                     />
+                  </div>
+                ) : tierForm.tier_type === 'attendance' ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">تعداد حضور لازم:</label>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        value={tierForm.min_visits}
+                        onChange={(e) => setTierForm({ ...tierForm, min_visits: Number(e.target.value) })}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-left font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">بازه زمانی:</label>
+                      <select
+                        value={tierForm.visit_period}
+                        onChange={(e) => setTierForm({ ...tierForm, visit_period: e.target.value as 'week' | 'month' })}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold"
+                      >
+                        <option value="week">هفتگی (۷ روز)</option>
+                        <option value="month">ماهانه (۳۰ روز)</option>
+                      </select>
+                    </div>
                   </div>
                 ) : (
                   <div>

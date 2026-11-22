@@ -425,6 +425,39 @@ table td {
   50% { opacity: 0.85; }
 }
 
+
+@keyframes reservation-warning-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.25);
+    border-color: rgba(217, 119, 6, 0.75);
+    background-color: rgba(254, 243, 199, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(217, 119, 6, 0.10);
+    border-color: rgba(234, 88, 12, 0.90);
+    background-color: rgba(255, 237, 213, 0.85);
+  }
+}
+
+.animate-reservation-warning {
+  animation: reservation-warning-pulse 2.6s ease-in-out infinite;
+}
+
+.dark .animate-reservation-warning {
+  animation: reservation-warning-pulse-dark 2.6s ease-in-out infinite;
+}
+
+@keyframes reservation-warning-pulse-dark {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.28);
+    border-color: rgba(245, 158, 11, 0.65);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.12);
+    border-color: rgba(251, 146, 60, 0.95);
+  }
+}
+
 .animate-pulse-subtle {
   animation: pulse-subtle 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
@@ -796,22 +829,57 @@ table td {
     font-weight: 800 !important;
   }
 
-  /* Prevent numeric cells from wrapping or breaking digits in printed receipts & tables */
-  table.pos-receipt-table colgroup col:nth-child(1) { width: 38% !important; }
+  /* Strict cell containment: zero horizontal overflow in thermal receipts & invoices list tables */
+  table.pos-receipt-table colgroup col:nth-child(1) { width: 36% !important; }
   table.pos-receipt-table colgroup col:nth-child(2) { width: 14% !important; }
-  table.pos-receipt-table colgroup col:nth-child(3) { width: 22% !important; }
+  table.pos-receipt-table colgroup col:nth-child(3) { width: 24% !important; }
   table.pos-receipt-table colgroup col:nth-child(4) { width: 26% !important; }
 
-  table.pos-receipt-table td.font-mono,
-  table.pos-receipt-table th:nth-child(n+2),
-  table.pos-receipt-table td:nth-child(n+2),
-  table.invoices-report-table td.font-mono,
-  table.print-table td.font-mono,
-  .printable-receipt-card .font-mono {
+  table.pos-receipt-table th,
+  table.pos-receipt-table td {
+    padding: 2px 2.5px !important;
+    font-size: 7.2pt !important;
+    overflow: hidden !important;
+  }
+
+  table.pos-receipt-table td.print-num,
+  table.pos-receipt-table th:nth-child(n+3),
+  table.pos-receipt-table td:nth-child(n+3) {
     white-space: nowrap !important;
-    word-break: keep-all !important;
-    overflow-wrap: normal !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    font-size: 6.7pt !important;
+    letter-spacing: -0.25px !important;
+    font-variant-numeric: tabular-nums !important;
+  }
+
+  table.pos-receipt-table tr.players-subrow td {
+    white-space: normal !important;
+    overflow: visible !important;
+    padding: 2px 3px !important;
+  }
+
+  table.invoices-report-table th,
+  table.invoices-report-table td {
+    padding: 2.5px 3px !important;
     font-size: 7pt !important;
-    letter-spacing: -0.2px !important;
+    overflow: hidden !important;
+  }
+
+  table.invoices-report-table td.print-wrap {
+    white-space: normal !important;
+    word-break: break-all !important;
+    overflow-wrap: anywhere !important;
+    font-size: 6.6pt !important;
+  }
+
+  table.invoices-report-table td.print-num,
+  table.invoices-report-table tfoot td.print-num {
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    font-size: 6.8pt !important;
+    letter-spacing: -0.25px !important;
+    font-variant-numeric: tabular-nums !important;
   }
 }

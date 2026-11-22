@@ -26,6 +26,7 @@ class CafeTable(Base):
     status = Column(String(30), default="Available", nullable=False)  # Available, Occupied, Reserved, Cleaning, Out of service
     custom_hourly_rate = Column(Float, nullable=True)  # نرخ ساعتی اختصاصی میز به تومان (خالی = نرخ پیش‌فرض سامانه)
     current_session_id = Column(Integer, nullable=True)
+    non_boardgame_customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
     notes = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 
@@ -34,6 +35,7 @@ class CafeTable(Base):
     sessions = relationship("GameSession", back_populates="table", foreign_keys="GameSession.table_id")
     reservations = relationship("Reservation", back_populates="table")
     orders = relationship("Order", back_populates="table")
+    non_boardgame_customer = relationship("Customer", foreign_keys=[non_boardgame_customer_id])
 
     @property
     def display_name(self) -> str:

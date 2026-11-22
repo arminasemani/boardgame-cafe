@@ -13,12 +13,16 @@ class Employee(Base):
     username = Column(String(50), nullable=True)
     role = Column(String(20), default="staff", nullable=False)  # admin, manager, staff
     is_active = Column(Boolean, default=True, nullable=False)
+    is_deleted = Column(Boolean, default=False, nullable=False, index=True)
+    deleted_at = Column(DateTime, nullable=True)
+    deleted_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     hire_date = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
     notes = Column(String(500), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 
     # Relationships
-    user = relationship("User", back_populates="employee")
+    user = relationship("User", foreign_keys=[user_id], back_populates="employee")
+    deleted_by = relationship("User", foreign_keys=[deleted_by_id])
     shifts = relationship("EmployeeShift", back_populates="employee", cascade="all, delete-orphan")
     boardgame_links = relationship(
         "BoardgamePersonnel",

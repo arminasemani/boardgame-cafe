@@ -513,10 +513,33 @@ def delete_shelf_position(
     pos = q.first()
     if not pos:
         raise HTTPException(status_code=404, detail="جایگاه قفسه یافت نشد")
-    if pos.is_occupied:
+    assigned_game = db.query(Boardgame).filter(Boardgame.shelf_position_id == pos.id).first()
+    if assigned_game:
         raise HTTPException(status_code=400, detail="نمی‌توان جایگاهی که دارای بردگیم است را حذف کرد")
     label = pos.label
+    target_shelf_id = pos.shelf_id
+    target_level = pos.level
+    shelf_obj = db.query(Shelf).filter(Shelf.id == target_shelf_id).first()
+    shelf_name = shelf_obj.name if shelf_obj else f"قفسه {target_shelf_id}"
+
     db.delete(pos)
+    db.flush()
+
+    # Renumber remaining positions on the same shelf & level sequentially starting from 1
+    remaining = (
+        db.query(ShelfPosition)
+        .filter(ShelfPosition.shelf_id == target_shelf_id, ShelfPosition.level == target_level)
+        .order_by(ShelfPosition.position.asc(), ShelfPosition.id.asc())
+        .all()
+    )
+    # Two-phase renumber to avoid any unique constraint collision on (shelf_id, level, position)
+    for idx, slot in enumerate(remaining, start=1):
+        slot.position = -idx
+    db.flush()
+    for idx, slot in enumerate(remaining, start=1):
+        slot.position = idx
+        slot.label = f"{shelf_name} ← طبقه {target_level} ← جایگاه {idx}"
+
     db.commit()
     log_action(
         db,

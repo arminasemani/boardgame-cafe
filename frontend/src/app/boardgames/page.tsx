@@ -118,7 +118,7 @@ export default function BoardgamesPage() {
   async function loadPersonnelAndSheetsStatus() {
     try {
       const [usersData, empData, gsStatus, profData] = await Promise.all([
-        api.users.list().catch(() => []),
+        api.users.list(true).catch(() => []),
         api.employees.list(true).catch(() => []),
         api.boardgames.getGoogleSheetsStatus().catch(() => null),
         api.boardgames.getStaffProficiency().catch(() => []),
@@ -136,7 +136,7 @@ export default function BoardgamesPage() {
           });
         }
       }
-      for (const emp of empData || []) {
+      for (const emp of (empData || []).filter((e: any) => e && !e.is_deleted && e.is_active !== false)) {
         const uid = emp.user_id ? Number(emp.user_id) : null;
         if (uid && mergedMap.has(uid)) continue;
         const targetId = uid || (mergedMap.has(Number(emp.id)) ? -Number(emp.id) : Number(emp.id));

@@ -15,6 +15,7 @@ export default function CustomersPage() {
   // Filters
   const [search, setSearch] = useState('');
   const [levelFilter, setLevelFilter] = useState('');
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   // Modals
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
@@ -124,6 +125,25 @@ export default function CustomersPage() {
     }
   }
 
+
+  async function handleRemovePaidLevel(cust: Customer | CustomerDetailOut) {
+    if (!confirm(`آیا از حذف سطح خریدنی مشتری «${cust.name}» و بازگشت او به سطوح خودکار (حضور محور / امتیاز محور) مطمئن هستید؟`)) {
+      return;
+    }
+    try {
+      const updated = await api.customers.removePaidLevel(cust.id);
+      const newLbl = updated?.membership_level?.persian_name || 'بدون سطح';
+      showToast(`سطح خریدنی حذف شد و سطح جدید مشتری به «${newLbl}» محاسبه گردید`, 'success');
+      setUpgradeCust(null);
+      loadCustomers();
+      if (selectedCustDetail && selectedCustDetail.id === cust.id) {
+        handleViewProfile(cust.id);
+      }
+    } catch (err: any) {
+      showToast(err.message || 'خطا در حذف سطح خریدنی مشتری', 'error');
+    }
+  }
+
   async function handleConfirmUpgradeCustomer(e: React.FormEvent) {
     e.preventDefault();
     if (!upgradeCust || !selectedTierId) return;
@@ -181,6 +201,26 @@ export default function CustomersPage() {
     }
   }
 
+
+  async function handleExportCustomersExcel() {
+    setExportingExcel(true);
+    try {
+      const dateTag = new Date().toISOString().slice(0, 10);
+      await api.customers.exportExcel(
+        {
+          search: search.trim() || undefined,
+          membership_level_id: levelFilter ? Number(levelFilter) : undefined,
+        },
+        `club_customers_${dateTag}.xlsx`
+      );
+      showToast('فایل اکسل لیست مشتریان و سطوح عضویت دانلود شد', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'خطا در دریافت خروجی اکسل مشتریان', 'error');
+    } finally {
+      setExportingExcel(false);
+    }
+  }
+
   async function handleDeleteCustomer(id: number, name: string) {
     if (!confirm(`آیا از حذف مشتری '${name}' اطمینان دارید؟ کلیه سوابق این مشتری حذف خواهند شد.`)) return;
     try {
@@ -201,12 +241,22 @@ export default function CustomersPage() {
           <h2 className="text-xl font-extrabold text-slate-800">باشگاه مشتریان و سامانه CRM</h2>
           <p className="text-xs text-slate-500 mt-1">مدیریت اعضا، سوابق بازی‌ها، سطوح عضویت و امتیازات وفاداری</p>
         </div>
-        <button
-          onClick={() => setIsRegisterOpen(true)}
-          className="py-2.5 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
-        >
-          <span>➕</span> عضویت مشتری جدید
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCustomersExcel}
+            disabled={exportingExcel}
+            className="py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <span>📥</span> {exportingExcel ? 'در حال تولید اکسل...' : 'خروجی اکسل (.xlsx)'}
+          </button>
+          <button
+            onClick={() => setIsRegisterOpen(true)}
+            className="py-2.5 px-4 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
+          >
+            <span>➕</span> عضویت مشتری جدید
+          </button>
+        </div>
       </div>
 
       {/* Filter and Search Bar */}
@@ -236,7 +286,7 @@ export default function CustomersPage() {
             <option value="">همه سطوح عضویت</option>
             {levels.map((lvl) => (
               <option key={lvl.id} value={lvl.id}>
-                سطح {lvl.persian_name} ({lvl.tier_type === 'purchase' || lvl.name.toLowerCase() === 'gold' || lvl.name.toLowerCase() === 'platinum' || lvl.persian_name === 'طلایی' || lvl.persian_name === 'پلاتینیومی' ? 'اشتراک خریدنی' : `${toPersianDigits(lvl.min_points)}+ امتیاز`})
+                سطح {lvl.persian_name} ({lvl.tier_type === 'attendance' ? `حضور محور - ${toPersianDigits(lvl.min_visits || 0)} حضور/${lvl.visit_period === 'week' ? 'هفته' : 'ماه'}` : (lvl.tier_type === 'purchase' || (lvl.tier_type !== 'points' && (lvl.name.toLowerCase() === 'gold' || lvl.name.toLowerCase() === 'platinum' || lvl.persian_name === 'طلایی' || lvl.persian_name === 'پلاتینیومی'))) ? 'اشتراک خریدنی' : `امتیاز محور - ${toPersianDigits(lvl.min_points)}+ امتیاز`})
               </option>
             ))}
           </select>
@@ -554,8 +604,22 @@ export default function CustomersPage() {
                 سطح فعلی: <strong className="text-amber-950">{upgradeCust.membership_level?.persian_name || 'بدون سطح (عضو عادی)'}</strong>
               </div>
               <div className="text-[10px] text-slate-500">
-                سطوح اشتراک خریدنی بر اساس خرید یا تمدید اشتراک اختصاص می‌یابند و با امتیاز تغییر نمی‌کنند.
+                اولویت سطوح باشگاه: خریدنی &gt; حضور محور &gt; امتیاز محور. تا زمانی که اشتراک خریدنی فعال است، قوانین حضور یا امتیاز سطح مشتری را تغییر نمی‌دهند.
               </div>
+              {upgradeCust.membership_level && (
+                upgradeCust.membership_level.tier_type === 'purchase' ||
+                ['gold', 'platinum'].includes((upgradeCust.membership_level.name || '').toLowerCase())
+              ) && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => handleRemovePaidLevel(upgradeCust)}
+                    className="w-full py-1.5 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold transition-colors"
+                  >
+                    🗑️ حذف سطح خریدنی و بازگشت به سطوح حضور محور / امتیاز محور
+                  </button>
+                </div>
+              )}
             </div>
 
             {purchaseTiers.length === 0 ? (

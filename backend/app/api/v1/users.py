@@ -17,15 +17,28 @@ from app.services.audit_service import log_action
 
 router = APIRouter()
 
+
 @router.get("", response_model=List[UserOut])
 def list_users(
+    active_only: bool = False,
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin)
 ):
-    users = db.query(User).offset(skip).limit(limit).all()
-    return users
+    query = db.query(User)
+    if active_only:
+        deleted_emp_user_ids = [
+            row[0]
+            for row in db.query(Employee.user_id)
+            .filter(Employee.is_deleted == True, Employee.user_id.isnot(None))
+            .all()
+        ]
+        query = query.filter(User.is_active == True)
+        if deleted_emp_user_ids:
+            query = query.filter(~User.id.in_(deleted_emp_user_ids))
+    return query.offset(skip).limit(limit).all()
+
 
 @router.post("", response_model=UserOut)
 def create_user(
@@ -36,7 +49,7 @@ def create_user(
     existing = db.query(User).filter(User.username == user_in.username).first()
     if existing:
         raise HTTPException(status_code=400, detail="این نام کاربری قبلاً ثبت شده است")
-    
+
     user = User(
         username=user_in.username,
         email=user_in.email,
@@ -51,6 +64,7 @@ def create_user(
     log_action(db, username=admin.username, action="CREATE_USER", entity="User", entity_id=str(user.id), details=f"ایجاد کاربر {user.username} با نقش {user.role}", user_id=admin.id)
     return user
 
+
 @router.put("/{user_id}", response_model=UserOut)
 def update_user(
     user_id: int,
@@ -61,7 +75,7 @@ def update_user(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="کاربر یافت نشد")
-    
+
     if user_in.full_name is not None:
         user.full_name = user_in.full_name
     if user_in.email is not None:
@@ -72,11 +86,12 @@ def update_user(
         user.is_active = user_in.is_active
     if user_in.password:
         user.hashed_password = get_password_hash(user_in.password)
-        
+
     db.commit()
     db.refresh(user)
     log_action(db, username=admin.username, action="UPDATE_USER", entity="User", entity_id=str(user.id), details=f"ویرایش کاربر {user.username}", user_id=admin.id)
     return user
+
 
 @router.delete("/{user_id}")
 def delete_user(
@@ -90,7 +105,6 @@ def delete_user(
     if user.id == admin.id:
         raise HTTPException(status_code=400, detail="نمی‌توانید حساب کاربری خودتان را حذف کنید")
 
-    # Explicitly detach user references across all tables so no dangling foreign keys remain
     db.query(Employee).filter(Employee.user_id == user_id).update({Employee.user_id: None}, synchronize_session=False)
     db.query(BoardgamePersonnel).filter(BoardgamePersonnel.user_id == user_id).delete(synchronize_session=False)
     db.query(GameSession).filter(GameSession.staff_user_id == user_id).update({GameSession.staff_user_id: None}, synchronize_session=False)

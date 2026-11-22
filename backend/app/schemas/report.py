@@ -45,7 +45,13 @@ class EmployeeReports(BaseModel):
 
 class FinancialReports(BaseModel):
     daily_revenue_last_7_days: List[Dict[str, Any]]
+    daily_revenue_last_30_days: List[Dict[str, Any]] = []
+    daily_revenue: List[Dict[str, Any]] = []
+    selected_days: int = 7
     monthly_revenue_last_6_months: List[Dict[str, Any]]
+    monthly_revenue_jalali: List[Dict[str, Any]] = []
+    selected_jalali_year: Optional[int] = None
+    available_jalali_years: List[int] = []
     revenue_by_category: List[Dict[str, Any]]
     average_spend_per_customer: float
 

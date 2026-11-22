@@ -1,6 +1,14 @@
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from datetime import datetime
 from pydantic import BaseModel, Field
+
+
+class ProductPrinterSummary(BaseModel):
+    id: int
+    name: str
+    connection_type: str = "network"
+    is_active: bool = True
+
 
 class ProductBase(BaseModel):
     name: str = Field(..., max_length=100)
@@ -11,8 +19,10 @@ class ProductBase(BaseModel):
     description: Optional[str] = None
     image_url: Optional[str] = None
 
+
 class ProductCreate(ProductBase):
-    pass
+    printer_ids: Optional[List[int]] = None
+
 
 class ProductUpdate(BaseModel):
     name: Optional[str] = None
@@ -22,14 +32,20 @@ class ProductUpdate(BaseModel):
     is_available: Optional[bool] = None
     description: Optional[str] = None
     image_url: Optional[str] = None
+    printer_ids: Optional[List[int]] = None
+
 
 class ProductOut(ProductBase):
     id: int
+    has_custom_printers: bool = False
+    printer_ids: List[int] = []
+    printers: List[ProductPrinterSummary] = []
     created_at: datetime
 
     class Config:
         from_attributes = True
         orm_mode = True
+
 
 class OrderItemCreate(BaseModel):
     product_id: int
@@ -38,10 +54,12 @@ class OrderItemCreate(BaseModel):
     is_shared: bool = False
     unit_price: Optional[float] = None
 
+
 class OrderItemUpdate(BaseModel):
     quantity: int = Field(..., ge=0)
     participant_id: Optional[int] = None
     is_shared: Optional[bool] = None
+
 
 class OrderItemOut(BaseModel):
     id: int
@@ -58,12 +76,14 @@ class OrderItemOut(BaseModel):
         from_attributes = True
         orm_mode = True
 
+
 class OrderCreate(BaseModel):
     table_id: int = Field(..., description="شناسه میز اجباری است")
     session_id: Optional[int] = None
     customer_id: Optional[int] = None
     items: List[OrderItemCreate]
     notes: Optional[str] = None
+
 
 class OrderOut(BaseModel):
     id: int

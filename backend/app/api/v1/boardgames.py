@@ -443,6 +443,7 @@ def get_staff_proficiency(
             ),
         )
         .filter(User.is_active.is_(True))
+        .filter(or_(Employee.id.is_(None), Employee.is_deleted.is_(False)))
         .group_by(User.id, User.full_name, User.username)
         .order_by(func.count(func.distinct(BoardgamePersonnel.boardgame_id)).desc())
         .all()

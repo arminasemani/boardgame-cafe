@@ -8,7 +8,7 @@ from app.models.table import CafeTable, TableGroup
 from app.models.session import GameSession, GameSessionSegment, SessionParticipant, SessionPlayer, Checkout
 from app.models.setting import AppSetting
 from app.models.reservation import Reservation
-from app.models.order import Product, Order, OrderItem
+from app.models.order import Product, ProductPrinter, Order, OrderItem
 from app.models.audit import AuditLog
 from app.models.invoice import Invoice, InvoiceItem, Payment
 from app.models.inventory import (
@@ -44,7 +44,7 @@ __all__ = [
     "Checkout",
     "AppSetting",
     "Reservation",
-    "Product",
+    "Product", "ProductPrinter",
     "Order",
     "OrderItem",
     "AuditLog",

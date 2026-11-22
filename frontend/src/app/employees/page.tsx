@@ -18,6 +18,12 @@ export default function EmployeesPage() {
   const [shifts, setShifts] = useState<any[]>([]);
   const [shiftsLoading, setShiftsLoading] = useState(false);
   const [shiftFilterEmpId, setShiftFilterEmpId] = useState<string>("all");
+  const [shiftStartDate, setShiftStartDate] = useState<string>("");
+  const [shiftEndDate, setShiftEndDate] = useState<string>("");
+  const [exportingShifts, setExportingShifts] = useState<boolean>(false);
+  const [showTrashTab, setShowTrashTab] = useState<boolean>(false);
+  const [trashEmployees, setTrashEmployees] = useState<any[]>([]);
+  const [trashLoading, setTrashLoading] = useState<boolean>(false);
 
   // Add Employee Modal
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -60,7 +66,7 @@ export default function EmployeesPage() {
 
   useEffect(() => {
     loadShifts();
-  }, [shiftFilterEmpId]);
+  }, [shiftFilterEmpId, shiftStartDate, shiftEndDate]);
 
   async function loadData() {
     setLoading(true);
@@ -84,6 +90,12 @@ export default function EmployeesPage() {
       const params: any = {};
       if (shiftFilterEmpId !== "all") {
         params.employee_id = Number(shiftFilterEmpId);
+      }
+      if (shiftStartDate.trim()) {
+        params.start_date = shiftStartDate.trim();
+      }
+      if (shiftEndDate.trim()) {
+        params.end_date = shiftEndDate.trim();
       }
       const data = await api.employees.listShifts(params);
       setShifts(data || []);
@@ -116,10 +128,65 @@ export default function EmployeesPage() {
     }
   }
 
+
+  async function loadTrashEmployees() {
+    setTrashLoading(true);
+    try {
+      const data = await api.employees.listTrash();
+      setTrashEmployees(data || []);
+    } catch (err: any) {
+      showToast(err.message || "خطا در بارگذاری سطل زباله پرسنل", "error");
+    } finally {
+      setTrashLoading(false);
+    }
+  }
+
+  async function handleRestoreEmployee(empId: number, empName: string) {
+    try {
+      await api.employees.restore(empId);
+      showToast(`کارمند «${empName}» با موفقیت بازیابی شد`, "success");
+      loadData();
+      loadTrashEmployees();
+    } catch (err: any) {
+      showToast(err.message || "خطا در بازیابی کارمند", "error");
+    }
+  }
+
+  async function handlePermanentDeleteEmployee(empId: number, empName: string) {
+    if (!confirm(`هشدار: آیا از حذف دائمی و برگشت‌ناپذیر کارمند «${empName}» مطمئن هستید؟`)) {
+      return;
+    }
+    try {
+      await api.employees.permanentDelete(empId);
+      showToast(`کارمند «${empName}» به صورت دائمی حذف شد`, "success");
+      loadTrashEmployees();
+    } catch (err: any) {
+      showToast(err.message || "خطا در حذف دائمی کارمند", "error");
+    }
+  }
+
+  async function handleExportShiftsExcel() {
+    setExportingShifts(true);
+    try {
+      const params: any = {};
+      if (shiftFilterEmpId !== "all") params.employee_id = Number(shiftFilterEmpId);
+      if (shiftStartDate.trim()) params.start_date = shiftStartDate.trim();
+      if (shiftEndDate.trim()) params.end_date = shiftEndDate.trim();
+      const dateTag = new Date().toISOString().slice(0, 10);
+      await api.employees.exportShiftsExcel(params, `staff_shifts_${dateTag}.xlsx`);
+      showToast("فایل اکسل شیفت‌های پرسنل دانلود شد", "success");
+    } catch (err: any) {
+      showToast(err.message || "خطا در خروجی اکسل شیفت‌ها", "error");
+    } finally {
+      setExportingShifts(false);
+    }
+  }
+
   async function handleDeleteEmployee(empId: number, empName: string) {
     if (!confirm(`آیا از حذف کارمند "${empName}" اطمینان دارید؟`)) return;
     try {
       await api.employees.delete(empId);
+      loadTrashEmployees();
       showToast(`کارمند "${empName}" با موفقیت حذف شد`, "info");
       loadData();
       loadShifts();
@@ -505,6 +572,89 @@ function safeIsoString(val?: any): string {
         </div>
       </div>
 
+      {/* Staff Recycle Bin (سطل زباله پرسنل حذف‌شده) */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="font-black text-sm text-slate-900 flex items-center gap-2">
+              <span>🗑️</span> سطل زباله پرسنل
+              {trashEmployees.length > 0 && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] bg-rose-100 text-rose-800 font-bold">
+                  {toPersianDigits(trashEmployees.length)}
+                </span>
+              )}
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              پرسنل حذف‌شده در لیست آموزش‌دهندگان و بخش‌های فعال نمایش داده نمی‌شوند و قابل بازیابی یا حذف دائمی هستند.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !showTrashTab;
+              setShowTrashTab(next);
+              if (next) loadTrashEmployees();
+            }}
+            className="py-1.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
+          >
+            {showTrashTab ? "بستن سطل زباله" : "مشاهده سطل زباله"}
+          </button>
+        </div>
+        {showTrashTab && (
+          <div className="p-4">
+            {trashLoading ? (
+              <div className="text-center text-xs text-slate-400 py-4">در حال بارگذاری...</div>
+            ) : trashEmployees.length === 0 ? (
+              <div className="text-center text-xs text-slate-400 py-4">سطل زباله پرسنل خالی است.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-right text-xs">
+                  <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
+                    <tr>
+                      <th className="py-2 px-3">نام پرسنل</th>
+                      <th className="py-2 px-3">شماره تماس</th>
+                      <th className="py-2 px-3">نقش</th>
+                      <th className="py-2 px-3">تاریخ حذف</th>
+                      <th className="py-2 px-3 text-center">عملیات</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {trashEmployees.map((emp) => (
+                      <tr key={emp.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3 font-bold text-slate-800">{emp.name}</td>
+                        <td className="py-2.5 px-3 font-mono text-slate-600">{toPersianDigits(emp.phone)}</td>
+                        <td className="py-2.5 px-3 text-slate-600">{roleLabels[emp.role] || emp.role}</td>
+                        <td className="py-2.5 px-3 font-mono text-slate-500">
+                          {emp.deleted_at ? formatDateTimePersian(emp.deleted_at) : "—"}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <div className="flex items-center justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleRestoreEmployee(emp.id, emp.name)}
+                              className="py-1 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg font-bold"
+                            >
+                              ♻️ بازیابی
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlePermanentDeleteEmployee(emp.id, emp.name)}
+                              className="py-1 px-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold"
+                            >
+                              ❌ حذف دائمی
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Requirement 4: سوابق تردد و مشاهده ورود و خروج شیفت‌ها با امکان ویرایش و حذف */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -516,13 +666,13 @@ function safeIsoString(val?: any): string {
               مشاهده سوابق تردد پرسنل، ویرایش زمان ورود و خروج و حذف شیفت‌های ثبت‌شده
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
-              <span>فیلتر پرسنل:</span>
+              <span>پرسنل:</span>
               <select
                 value={shiftFilterEmpId}
                 onChange={(e) => setShiftFilterEmpId(e.target.value)}
-                className="py-1.5 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
+                className="py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
               >
                 <option value="all">همه پرسنل</option>
                 {employees.map((emp) => (
@@ -532,6 +682,36 @@ function safeIsoString(val?: any): string {
                 ))}
               </select>
             </div>
+            <div className="flex items-center gap-1 text-xs font-bold text-slate-700">
+              <span>از تاریخ (شمسی):</span>
+              <input
+                type="text"
+                dir="ltr"
+                placeholder="1405/08/01"
+                value={shiftStartDate}
+                onChange={(e) => setShiftStartDate(e.target.value)}
+                className="w-28 py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-center"
+              />
+            </div>
+            <div className="flex items-center gap-1 text-xs font-bold text-slate-700">
+              <span>تا تاریخ (شمسی):</span>
+              <input
+                type="text"
+                dir="ltr"
+                placeholder="1405/08/30"
+                value={shiftEndDate}
+                onChange={(e) => setShiftEndDate(e.target.value)}
+                className="w-28 py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-center"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleExportShiftsExcel}
+              disabled={exportingShifts}
+              className="py-1.5 px-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1 disabled:opacity-50"
+            >
+              <span>📥</span> {exportingShifts ? "در حال تولید..." : "خروجی اکسل (.xlsx)"}
+            </button>
             <button
               onClick={() => {
                 loadShifts();

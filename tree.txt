@@ -1,0 +1,315 @@
+.
+├── backend
+│   ├── alembic
+│   │   ├── __pycache__
+│   │   │   └── env.cpython-311.pyc
+│   │   ├── env.py
+│   │   ├── script.py.mako
+│   │   └── versions
+│   │       ├── __pycache__
+│   │       │   ├── 001_initial_schema.cpython-311.pyc
+│   │       │   ├── 002_per_person_billing.cpython-311.pyc
+│   │       │   ├── 003_partial_billing.cpython-311.pyc
+│   │       │   ├── 004_inventory_management.cpython-311.pyc
+│   │       │   ├── 005_game_services_and_custom_table_rate.cpython-311.pyc
+│   │       │   ├── 006_stock_batches_and_inventory_discrepancies.cpython-311.pyc
+│   │       │   ├── 007_printers_tables_tiers_payments.cpython-311.pyc
+│   │       │   ├── 008_tax_and_grace_period.cpython-311.pyc
+│   │       │   └── 009_pos_port_and_invoice_printer.cpython-311.pyc
+│   │       ├── 001_initial_schema.py
+│   │       ├── 002_per_person_billing.py
+│   │       ├── 003_partial_billing.py
+│   │       ├── 004_inventory_management.py
+│   │       ├── 005_game_services_and_custom_table_rate.py
+│   │       ├── 006_stock_batches_and_inventory_discrepancies.py
+│   │       ├── 007_printers_tables_tiers_payments.py
+│   │       ├── 008_tax_and_grace_period.py
+│   │       └── 009_pos_port_and_invoice_printer.py
+│   ├── alembic.ini
+│   ├── app
+│   │   ├── __init__.py
+│   │   ├── __pycache__
+│   │   │   ├── __init__.cpython-311.pyc
+│   │   │   └── main.cpython-311.pyc
+│   │   ├── api
+│   │   │   ├── __init__.py
+│   │   │   ├── __pycache__
+│   │   │   │   ├── __init__.cpython-311.pyc
+│   │   │   │   └── deps.cpython-311.pyc
+│   │   │   ├── deps.py
+│   │   │   └── v1
+│   │   │       ├── __init__.py
+│   │   │       ├── __pycache__
+│   │   │       │   ├── __init__.cpython-311.pyc
+│   │   │       │   ├── audit.cpython-311.pyc
+│   │   │       │   ├── auth.cpython-311.pyc
+│   │   │       │   ├── backup.cpython-311.pyc
+│   │   │       │   ├── boardgames.cpython-311.pyc
+│   │   │       │   ├── checkouts.cpython-311.pyc
+│   │   │       │   ├── customers.cpython-311.pyc
+│   │   │       │   ├── employees.cpython-311.pyc
+│   │   │       │   ├── game_services.cpython-311.pyc
+│   │   │       │   ├── inventory.cpython-311.pyc
+│   │   │       │   ├── invoices.cpython-311.pyc
+│   │   │       │   ├── kitchen_tickets.cpython-311.pyc
+│   │   │       │   ├── orders.cpython-311.pyc
+│   │   │       │   ├── payment_methods.cpython-311.pyc
+│   │   │       │   ├── printers.cpython-311.pyc
+│   │   │       │   ├── products.cpython-311.pyc
+│   │   │       │   ├── reports.cpython-311.pyc
+│   │   │       │   ├── reservations.cpython-311.pyc
+│   │   │       │   ├── sessions.cpython-311.pyc
+│   │   │       │   ├── settings.cpython-311.pyc
+│   │   │       │   ├── shelves.cpython-311.pyc
+│   │   │       │   ├── table_groups.cpython-311.pyc
+│   │   │       │   ├── tables.cpython-311.pyc
+│   │   │       │   └── users.cpython-311.pyc
+│   │   │       ├── audit.py
+│   │   │       ├── auth.py
+│   │   │       ├── backup.py
+│   │   │       ├── boardgames.py
+│   │   │       ├── checkouts.py
+│   │   │       ├── customers.py
+│   │   │       ├── employees.py
+│   │   │       ├── game_services.py
+│   │   │       ├── inventory.py
+│   │   │       ├── invoices.py
+│   │   │       ├── kitchen_tickets.py
+│   │   │       ├── orders.py
+│   │   │       ├── payment_methods.py
+│   │   │       ├── printers.py
+│   │   │       ├── products.py
+│   │   │       ├── reports.py
+│   │   │       ├── reservations.py
+│   │   │       ├── sessions.py
+│   │   │       ├── settings.py
+│   │   │       ├── shelves.py
+│   │   │       ├── table_groups.py
+│   │   │       ├── tables.py
+│   │   │       └── users.py
+│   │   ├── core
+│   │   │   ├── __init__.py
+│   │   │   ├── __pycache__
+│   │   │   │   ├── __init__.cpython-311.pyc
+│   │   │   │   ├── config.cpython-311.pyc
+│   │   │   │   ├── database.cpython-311.pyc
+│   │   │   │   ├── jalali.cpython-311.pyc
+│   │   │   │   ├── qr.cpython-311.pyc
+│   │   │   │   └── security.cpython-311.pyc
+│   │   │   ├── config.py
+│   │   │   ├── database.py
+│   │   │   ├── jalali.py
+│   │   │   ├── qr.py
+│   │   │   └── security.py
+│   │   ├── main.py
+│   │   ├── models
+│   │   │   ├── __init__.py
+│   │   │   ├── __pycache__
+│   │   │   │   ├── __init__.cpython-311.pyc
+│   │   │   │   ├── audit.cpython-311.pyc
+│   │   │   │   ├── boardgame.cpython-311.pyc
+│   │   │   │   ├── customer.cpython-311.pyc
+│   │   │   │   ├── employee.cpython-311.pyc
+│   │   │   │   ├── game_service.cpython-311.pyc
+│   │   │   │   ├── inventory.cpython-311.pyc
+│   │   │   │   ├── invoice.cpython-311.pyc
+│   │   │   │   ├── order.cpython-311.pyc
+│   │   │   │   ├── payment_method.cpython-311.pyc
+│   │   │   │   ├── printer.cpython-311.pyc
+│   │   │   │   ├── reservation.cpython-311.pyc
+│   │   │   │   ├── session.cpython-311.pyc
+│   │   │   │   ├── setting.cpython-311.pyc
+│   │   │   │   ├── shelf.cpython-311.pyc
+│   │   │   │   ├── table.cpython-311.pyc
+│   │   │   │   └── user.cpython-311.pyc
+│   │   │   ├── audit.py
+│   │   │   ├── boardgame.py
+│   │   │   ├── customer.py
+│   │   │   ├── employee.py
+│   │   │   ├── game_service.py
+│   │   │   ├── inventory.py
+│   │   │   ├── invoice.py
+│   │   │   ├── order.py
+│   │   │   ├── payment_method.py
+│   │   │   ├── printer.py
+│   │   │   ├── reservation.py
+│   │   │   ├── session.py
+│   │   │   ├── setting.py
+│   │   │   ├── shelf.py
+│   │   │   ├── table.py
+│   │   │   └── user.py
+│   │   ├── schemas
+│   │   │   ├── __init__.py
+│   │   │   ├── __pycache__
+│   │   │   │   ├── __init__.cpython-311.pyc
+│   │   │   │   ├── audit.cpython-311.pyc
+│   │   │   │   ├── boardgame.cpython-311.pyc
+│   │   │   │   ├── customer.cpython-311.pyc
+│   │   │   │   ├── employee.cpython-311.pyc
+│   │   │   │   ├── game_service.cpython-311.pyc
+│   │   │   │   ├── inventory.cpython-311.pyc
+│   │   │   │   ├── invoice.cpython-311.pyc
+│   │   │   │   ├── order.cpython-311.pyc
+│   │   │   │   ├── payment_method.cpython-311.pyc
+│   │   │   │   ├── printer.cpython-311.pyc
+│   │   │   │   ├── report.cpython-311.pyc
+│   │   │   │   ├── reservation.cpython-311.pyc
+│   │   │   │   ├── session.cpython-311.pyc
+│   │   │   │   ├── setting.cpython-311.pyc
+│   │   │   │   ├── shelf.cpython-311.pyc
+│   │   │   │   ├── table.cpython-311.pyc
+│   │   │   │   └── user.cpython-311.pyc
+│   │   │   ├── audit.py
+│   │   │   ├── boardgame.py
+│   │   │   ├── customer.py
+│   │   │   ├── employee.py
+│   │   │   ├── game_service.py
+│   │   │   ├── inventory.py
+│   │   │   ├── invoice.py
+│   │   │   ├── order.py
+│   │   │   ├── payment_method.py
+│   │   │   ├── printer.py
+│   │   │   ├── report.py
+│   │   │   ├── reservation.py
+│   │   │   ├── session.py
+│   │   │   ├── setting.py
+│   │   │   ├── shelf.py
+│   │   │   ├── table.py
+│   │   │   └── user.py
+│   │   └── services
+│   │       ├── __init__.py
+│   │       ├── __pycache__
+│   │       │   ├── __init__.cpython-311.pyc
+│   │       │   ├── audit_service.cpython-311.pyc
+│   │       │   ├── billing_service.cpython-311.pyc
+│   │       │   ├── customer_service.cpython-311.pyc
+│   │       │   ├── excel_export_service.cpython-311.pyc
+│   │       │   ├── google_sheets_service.cpython-311.pyc
+│   │       │   ├── inventory_service.cpython-311.pyc
+│   │       │   ├── kitchen_printer_service.cpython-311.pyc
+│   │       │   ├── reservation_service.cpython-311.pyc
+│   │       │   └── session_service.cpython-311.pyc
+│   │       ├── audit_service.py
+│   │       ├── billing_service.py
+│   │       ├── customer_service.py
+│   │       ├── excel_export_service.py
+│   │       ├── google_sheets_service.py
+│   │       ├── inventory_service.py
+│   │       ├── kitchen_printer_service.py
+│   │       ├── reservation_service.py
+│   │       └── session_service.py
+│   ├── boardgame_cafe.db
+│   ├── Dockerfile
+│   ├── init_db.py
+│   ├── requirements.txt
+│   ├── seed.py
+│   └── tests
+│       ├── __init__.py
+│       ├── _orm_compat.py
+│       ├── test_audit_e2e_phases_2_to_13.py
+│       ├── test_audit_workflows_fuzz_concurrency_perf_reconcile.py
+│       ├── test_boardgame_ownership_and_sheets.py
+│       ├── test_business_logic.py
+│       └── test_inventory.py
+├── docker-compose.yml
+├── frontend
+│   ├── Dockerfile
+│   ├── next-env.d.ts
+│   ├── next.config.js
+│   ├── package-lock.json
+│   ├── package.json
+│   ├── postcss.config.js
+│   ├── src
+│   │   ├── app
+│   │   │   ├── audit
+│   │   │   │   └── page.tsx
+│   │   │   ├── backup
+│   │   │   │   └── page.tsx
+│   │   │   ├── boardgames
+│   │   │   │   ├── page.tsx
+│   │   │   │   └── qr-catalog
+│   │   │   │       └── page.tsx
+│   │   │   ├── customers
+│   │   │   │   └── page.tsx
+│   │   │   ├── employees
+│   │   │   │   └── page.tsx
+│   │   │   ├── game-services
+│   │   │   │   └── page.tsx
+│   │   │   ├── globals.css
+│   │   │   ├── inventory
+│   │   │   │   ├── adjustments
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── items
+│   │   │   │   │   ├── [id]
+│   │   │   │   │   │   └── page.tsx
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── layout.tsx
+│   │   │   │   ├── page.tsx
+│   │   │   │   ├── receipts
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── recipes
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── reports
+│   │   │   │   │   └── page.tsx
+│   │   │   │   ├── shopping-list
+│   │   │   │   │   └── page.tsx
+│   │   │   │   └── transactions
+│   │   │   │       └── page.tsx
+│   │   │   ├── invoices
+│   │   │   │   └── page.tsx
+│   │   │   ├── layout.tsx
+│   │   │   ├── login
+│   │   │   │   └── page.tsx
+│   │   │   ├── orders
+│   │   │   │   └── page.tsx
+│   │   │   ├── page.tsx
+│   │   │   ├── reports
+│   │   │   │   └── page.tsx
+│   │   │   ├── reservations
+│   │   │   │   └── page.tsx
+│   │   │   ├── settings
+│   │   │   │   └── page.tsx
+│   │   │   ├── shelves
+│   │   │   │   └── page.tsx
+│   │   │   └── tables
+│   │   │       └── page.tsx
+│   │   ├── components
+│   │   │   ├── ChangeGameModal.tsx
+│   │   │   ├── CheckoutModal.tsx
+│   │   │   ├── Header.tsx
+│   │   │   ├── LiveTimer.tsx
+│   │   │   ├── MobileBottomNav.tsx
+│   │   │   ├── QrScannerModal.tsx
+│   │   │   ├── ResumeGameModal.tsx
+│   │   │   ├── ShamsiDateFilter.tsx
+│   │   │   ├── ShamsiDateTimePicker.tsx
+│   │   │   ├── Sidebar.tsx
+│   │   │   ├── StartSessionModal.tsx
+│   │   │   ├── TableCafeOrdersModal.tsx
+│   │   │   ├── TableGameServicesModal.tsx
+│   │   │   ├── TablePlayersModal.tsx
+│   │   │   ├── ThemeToggle.tsx
+│   │   │   └── Toast.tsx
+│   │   ├── lib
+│   │   │   ├── api.ts
+│   │   │   ├── auth.ts
+│   │   │   ├── jalali.ts
+│   │   │   ├── qrDecoder.ts
+│   │   │   └── utils.ts
+│   │   └── types
+│   │       └── index.ts
+│   ├── tailwind.config.js
+│   └── tsconfig.json
+├── google_apps_script.js
+├── local.sh
+├── QUALITY_AUDIT_REPORT.md
+├── README.md
+├── RENDER_DEPLOYMENT_GUIDE.md
+├── RENDER_GUIDE.md
+├── render.yaml
+├── run-local.sh
+├── start.sh
+├── test_sync.txt
+└── tree.txt
+
+51 directories, 262 files

@@ -80,6 +80,21 @@ export default function ShelvesPage() {
     }
   }
 
+  
+  async function handleDeleteEmptyPosition(shelfId: number, pos: ShelfPosition, e: React.MouseEvent) {
+    e.stopPropagation();
+    if (!confirm(`آیا از حذف جایگاه خالی شماره ${toPersianDigits(pos.position)} مطمئن هستید؟ شماره جایگاه‌های باقی‌مانده این طبقه دوباره از ۱ مرتب خواهند شد.`)) {
+      return;
+    }
+    try {
+      await api.shelves.deletePosition(shelfId, pos.id);
+      showToast(`جایگاه خالی شماره ${toPersianDigits(pos.position)} حذف شد و جایگاه‌ها از ۱ مرتب شدند`, 'success');
+      loadData();
+    } catch (err: any) {
+      showToast(err.message || 'خطا در حذف جایگاه خالی', 'error');
+    }
+  }
+
   async function handleDeleteShelf(shelfId: number, name: string) {
     if (!confirm(`آیا از حذف قفسه "${name}" اطمینان دارید؟ در صورت وجود بردگیم، موقعیت فیزیکی آن‌ها خالی خواهد شد.`)) return;
     try {
@@ -877,7 +892,19 @@ export default function ShelvesPage() {
                                           title="دارای بردگیم"
                                         />
                                       ) : (
-                                        <span className="text-[10px] text-slate-400">خالی</span>
+                                        <div className="flex items-center gap-1">
+                                          <span className="text-[10px] text-slate-400">خالی</span>
+                                          {isMgmt && (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => handleDeleteEmptyPosition(shelf.id, pos, e)}
+                                              className="px-1.5 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[9px] font-bold transition-colors"
+                                              title="حذف این جایگاه خالی و مرتب‌سازی مجدد شماره جایگاه‌ها از ۱"
+                                            >
+                                              🗑️
+                                            </button>
+                                          )}
+                                        </div>
                                       )}
                                     </div>
                                   </div>

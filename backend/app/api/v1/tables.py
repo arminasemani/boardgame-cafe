@@ -14,7 +14,7 @@ from app.models.order import Order
 from app.models.reservation import Reservation
 from app.models.invoice import Invoice, InvoiceItem, Payment
 from app.models.customer import CustomerVisit
-from app.schemas.table import TableOut, TableCreate, TableUpdate, TableVisualOut, TableVisualParticipant, TableVisualSegment, TableTransferRequest, TableHourlyRateUpdate
+from app.schemas.table import TableOut, TableCreate, TableUpdate, TableVisualOut, TableVisualParticipant, TableVisualSegment, TableTransferRequest, TableHourlyRateUpdate, NonBoardgameCustomerRequest
 from app.schemas.session import ChangeGameRequest, SessionOut, CheckoutCreate, CheckoutPreview, GameSessionSegmentOut, ResumeGameRequest
 from app.services.session_service import (
     change_boardgame_during_session,
@@ -87,20 +87,48 @@ def get_visual_tables(
     max_hours = get_max_billable_hours(db)
     results = []
 
+    from app.services.reservation_service import now_tehran_naive
+    from datetime import timedelta as _td
+    now_tehran = now_tehran_naive()
+
     for t in tables:
-        # Check if table has an active/confirmed reservation for right now
         table_status = t.status
-        if table_status == "Available":
-            from app.services.reservation_service import now_tehran_naive
-            now_tehran = now_tehran_naive()
-            active_res = db.query(Reservation).filter(
+        upcoming_res_payload = None
+        reservation_alert_state = None
+
+        # Only Pending/Confirmed reservations trigger alerts.
+        # Once Cancelled, No-show, Completed, or Active (checked-in), alert clears immediately.
+        candidate_res = (
+            db.query(Reservation)
+            .filter(
                 Reservation.table_id == t.id,
-                Reservation.status.in_(["Confirmed", "Active"]),
-                Reservation.start_time <= now_tehran,
-                Reservation.end_time >= now_tehran
-            ).first()
-            if active_res:
-                table_status = "Reserved"
+                Reservation.status.in_(["Pending", "Confirmed"]),
+                Reservation.end_time >= now_tehran,
+                Reservation.start_time <= now_tehran + _td(hours=6),
+            )
+            .order_by(Reservation.start_time.asc())
+            .first()
+        )
+        if candidate_res:
+            mins_until = round((candidate_res.start_time - now_tehran).total_seconds() / 60.0, 1)
+            in_alert_window = mins_until <= 30.0
+            upcoming_res_payload = {
+                "id": candidate_res.id,
+                "customer_name": candidate_res.customer_name,
+                "customer_phone": candidate_res.customer_phone,
+                "start_time": candidate_res.start_time.isoformat(),
+                "end_time": candidate_res.end_time.isoformat(),
+                "status": candidate_res.status,
+                "number_of_people": candidate_res.number_of_people,
+                "minutes_until_start": mins_until,
+                "is_within_alert_window": in_alert_window,
+            }
+            if in_alert_window:
+                if table_status in ("Occupied", "Non-boardgame", "غیر بردگیم"):
+                    reservation_alert_state = "occupied_warning"
+                elif table_status in ("Available", "Reserved"):
+                    reservation_alert_state = "empty_reserved"
+                    table_status = "Reserved"
 
         card = TableVisualOut(
             id=t.id,
@@ -116,7 +144,9 @@ def get_visual_tables(
             notes=t.notes,
             created_at=t.created_at,
             participants=[],
-            game_segments=[]
+            game_segments=[],
+            upcoming_reservation=upcoming_res_payload,
+            reservation_alert_state=reservation_alert_state,
         )
         if t.current_session_id:
             session = db.query(GameSession).filter(GameSession.id == t.current_session_id).first()
@@ -266,6 +296,14 @@ def get_visual_tables(
             card.unpaid_orders_total = unpaid_sum
             card.current_boardgame_name = "غیر بردگیم (کافه)"
             card.current_players = 0
+            nbg_cid = getattr(t, "non_boardgame_customer_id", None)
+            if nbg_cid:
+                from app.models.customer import Customer as _Cust
+                nbg_cust = db.query(_Cust).filter(_Cust.id == nbg_cid).first()
+                if nbg_cust:
+                    card.non_boardgame_customer_id = nbg_cust.id
+                    card.current_customer_name = nbg_cust.name
+                    card.current_customer_phone = nbg_cust.phone
 
         results.append(card)
     return results
@@ -575,7 +613,7 @@ def update_table(
 @router.put("/{table_id}/hourly-rate")
 def update_table_hourly_rate(
     table_id: int,
-    payload: TableHourlyRateUpdate,
+    payload: TableHourlyRateUpdate, NonBoardgameCustomerRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
@@ -735,6 +773,7 @@ def transfer_table(
 @router.post("/{table_id}/occupy-non-boardgame")
 def occupy_table_non_boardgame(
     table_id: int,
+    payload: Optional[NonBoardgameCustomerRequest] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
@@ -757,6 +796,7 @@ def occupy_table_non_boardgame(
 
     table.status = "Non-boardgame"
     table.current_session_id = None
+    table.non_boardgame_customer_id = payload.customer_id if (payload and payload.customer_id) else None
     db.commit()
     db.refresh(table)
     log_action(
@@ -769,6 +809,49 @@ def occupy_table_non_boardgame(
         user_id=current_user.id
     )
     return {"message": f"میز شماره {table.table_number} به حالت غیر بردگیم تغییر یافت", "table": table}
+
+
+
+
+@router.put("/{table_id}/non-boardgame-customer")
+def set_non_boardgame_table_customer(
+    table_id: int,
+    payload: NonBoardgameCustomerRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above)
+):
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not table:
+        raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
+    if table.status not in ["Non-boardgame", "غیر بردگیم"]:
+        raise HTTPException(status_code=400, detail="این میز در حالت غیر بردگیم قرار ندارد")
+    cust_name = None
+    if payload.customer_id:
+        from app.models.customer import Customer as _Cust
+        c = db.query(_Cust).filter(_Cust.id == payload.customer_id).first()
+        if not c:
+            raise HTTPException(status_code=404, detail="مشتری انتخاب‌شده یافت نشد")
+        table.non_boardgame_customer_id = c.id
+        cust_name = c.name
+    else:
+        table.non_boardgame_customer_id = None
+    db.commit()
+    db.refresh(table)
+    log_action(
+        db,
+        username=current_user.username,
+        action="SET_NON_BOARDGAME_CUSTOMER",
+        entity="CafeTable",
+        entity_id=str(table.id),
+        details=f"تنظیم مشتری میز غیربردگیم شماره {table.table_number}: {cust_name or 'حذف مشتری'}",
+        user_id=current_user.id
+    )
+    return {
+        "message": f"مشتری میز غیربردگیم شماره {table.table_number} به‌روزرسانی شد",
+        "table_id": table.id,
+        "customer_id": table.non_boardgame_customer_id,
+        "customer_name": cust_name,
+    }
 
 
 def get_table_checkout_preview(db: Session, table_id: int) -> Dict[str, Any]:
@@ -810,9 +893,21 @@ def get_table_checkout_preview(db: Session, table_id: int) -> Dict[str, Any]:
     taxable_base = max(0.0, orders_fee)
     tax_amount = round(taxable_base * (tax_rate / 100.0)) if tax_enabled else 0.0
     final_amount = max(0.0, taxable_base + tax_amount)
+    nbg_cust_id = getattr(table, "non_boardgame_customer_id", None)
+    nbg_cust_name = None
+    nbg_cust_phone = None
+    if nbg_cust_id:
+        from app.models.customer import Customer as _Cust
+        _c = db.query(_Cust).filter(_Cust.id == nbg_cust_id).first()
+        if _c:
+            nbg_cust_name = _c.name
+            nbg_cust_phone = _c.phone
     now_iso = datetime.utcnow().isoformat()
     return {
         "session_id": 0,
+        "customer_id": nbg_cust_id,
+        "customer_name": nbg_cust_name,
+        "customer_phone": nbg_cust_phone,
         "table_id": table.id,
         "table_number": table.table_number,
         "boardgame_name": "غیر بردگیم (کافه)",
@@ -930,6 +1025,8 @@ def checkout_table_logic(
     c_id = payload.customer_id
     if not c_id and payload.customer_ids:
         c_id = payload.customer_ids[0]
+    if not c_id and getattr(table, "non_boardgame_customer_id", None):
+        c_id = table.non_boardgame_customer_id
 
     cust_obj = None
     pts = 0
@@ -1004,6 +1101,7 @@ def checkout_table_logic(
     if not remaining_unpaid:
         table.status = "Available"
         table.current_session_id = None
+        table.non_boardgame_customer_id = None
 
     from app.services.inventory_service import deduct_inventory_for_invoice
     deduct_inventory_for_invoice(db, invoice, user_id=current_user_id)

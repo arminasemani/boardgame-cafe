@@ -15,11 +15,13 @@ from app.schemas.printer import KitchenTicketOut, KitchenDispatchResponse, Kitch
 from app.services.kitchen_printer_service import (
     compute_kitchen_diff,
     format_kitchen_ticket_text,
-    dispatch_ticket_to_printers
+    resolve_item_printers_map,
+    dispatch_ticket_to_printers,
 )
 from app.services.audit_service import log_action
 
 router = APIRouter()
+
 
 class KitchenDiffRequest(BaseModel):
     invoice_id: Optional[int] = None
@@ -27,12 +29,14 @@ class KitchenDiffRequest(BaseModel):
     table_id: Optional[int] = None
     current_items: List[Dict[str, Any]]  # [{"title": str, "quantity": float, "product_id": Optional[int]}]
 
+
 class KitchenDispatchRequest(BaseModel):
     invoice_id: Optional[int] = None
     order_id: Optional[int] = None
     table_id: Optional[int] = None
     current_items: List[Dict[str, Any]]
     printer_ids: Optional[List[int]] = None  # Optional specific printer destination override
+
 
 @router.post("/diff")
 def preview_kitchen_diff(
@@ -94,6 +98,7 @@ def preview_kitchen_diff(
         "table_name": table_name
     }
 
+
 @router.post("/dispatch", response_model=KitchenDispatchResponse)
 def dispatch_kitchen_ticket(
     payload: KitchenDispatchRequest,
@@ -101,7 +106,8 @@ def dispatch_kitchen_ticket(
     current_user: User = Depends(require_staff_or_above)
 ):
     """
-    Generates and dispatches a kitchen ticket to configured kitchen printers.
+    Generates and dispatches a kitchen/bar ticket using per-menu-item printer routing
+    (with backward-compatible fallback to global kitchen-selected printers for legacy items).
     Only updates last_dispatched_kitchen_items upon success/submission.
     """
     last_dispatched: Dict[str, float] = {}
@@ -148,13 +154,15 @@ def dispatch_kitchen_ticket(
 
     now = datetime.datetime.utcnow()
     ticket_num = f"KT-{now.strftime('%Y%m%d%H%M%S%f')[:18]}-{payload.invoice_id or payload.order_id or 0}"
+    t_type = "change" if last_dispatched else "new"
+    user_display = current_user.full_name or current_user.username
 
     ticket_text = format_kitchen_ticket_text(
         ticket_number=ticket_num,
         table_name=table_name,
         diffs=diffs,
-        user_name=current_user.full_name or current_user.username,
-        ticket_type="change" if last_dispatched else "new"
+        user_name=user_display,
+        ticket_type=t_type
     )
 
     ticket = KitchenTicket(
@@ -163,7 +171,7 @@ def dispatch_kitchen_ticket(
         order_id=payload.order_id,
         table_id=table_id,
         table_name=table_name,
-        ticket_type="change" if last_dispatched else "new",
+        ticket_type=t_type,
         raw_content=ticket_text,
         items_json=json.dumps(diffs, ensure_ascii=False),
         status="pending",
@@ -173,17 +181,60 @@ def dispatch_kitchen_ticket(
     db.add(ticket)
     db.flush()
 
-    # Determine printers to target
-    printers_query = db.query(KitchenPrinter).filter(KitchenPrinter.is_active == True)
-    if payload.printer_ids:
-        printers_query = printers_query.filter(KitchenPrinter.id.in_(payload.printer_ids))
-    else:
-        printers_query = printers_query.filter(KitchenPrinter.is_kitchen_selected == True)
-    target_printers = printers_query.all()
+    # Route each diff item to its assigned kitchen/bar printer(s)
+    routed_map, used_per_item = resolve_item_printers_map(
+        db=db,
+        diffs=diffs,
+        current_items=payload.current_items,
+        override_printer_ids=payload.printer_ids,
+    )
 
-    dispatch_res = dispatch_ticket_to_printers(db, ticket, target_printers)
+    target_printers: List[KitchenPrinter] = []
+    per_printer_content: Dict[int, str] = {}
+    for pr_id, (pr_obj, pr_diffs) in routed_map.items():
+        if not pr_diffs:
+            continue
+        target_printers.append(pr_obj)
+        per_printer_content[pr_id] = format_kitchen_ticket_text(
+            ticket_number=ticket_num,
+            table_name=table_name,
+            diffs=pr_diffs,
+            user_name=user_display,
+            ticket_type=t_type,
+            printer_name=pr_obj.name,
+        )
 
-    # If dispatched successfully or submitted to browser, update last_dispatched_kitchen_items!
+    if used_per_item and not target_printers:
+        # All items explicitly have zero printers assigned
+        ticket.status = "submitted"
+        ticket.dispatched_at = now
+        db.add(ticket)
+        new_dispatched_json = json.dumps(current_dict, ensure_ascii=False)
+        if inv:
+            inv.last_dispatched_kitchen_items = new_dispatched_json
+            db.add(inv)
+        if ord_obj:
+            ord_obj.last_dispatched_kitchen_items = new_dispatched_json
+            db.add(ord_obj)
+        db.commit()
+        db.refresh(ticket)
+        return {
+            "ticket": ticket,
+            "printers_attempted": 0,
+            "printers_succeeded": 0,
+            "printers_failed": 0,
+            "message": "اقلام این سفارش بدون چاپگر آشپزخانه/بار تنظیم شده‌اند و نیازی به چاپ فیش ندارند.",
+            "browser_print_required": False,
+            "browser_ticket_content": ticket.raw_content,
+        }
+
+    dispatch_res = dispatch_ticket_to_printers(
+        db,
+        ticket,
+        target_printers,
+        per_printer_content=per_printer_content,
+    )
+
     if dispatch_res["printers_succeeded"] > 0 or dispatch_res["has_browser_printer"] or dispatch_res["printers_attempted"] == 0:
         new_dispatched_json = json.dumps(current_dict, ensure_ascii=False)
         if inv:
@@ -204,6 +255,7 @@ def dispatch_kitchen_ticket(
         user_id=current_user.id
     )
 
+    browser_combined = "\n".join(dispatch_res.get("browser_contents") or [ticket.raw_content])
     return {
         "ticket": ticket,
         "printers_attempted": dispatch_res["printers_attempted"],
@@ -211,8 +263,9 @@ def dispatch_kitchen_ticket(
         "printers_failed": dispatch_res["printers_failed"],
         "message": dispatch_res["message"],
         "browser_print_required": dispatch_res["has_browser_printer"],
-        "browser_ticket_content": ticket.raw_content
+        "browser_ticket_content": browser_combined
     }
+
 
 @router.get("", response_model=List[KitchenTicketOut])
 def list_kitchen_tickets(
@@ -229,6 +282,7 @@ def list_kitchen_tickets(
         q = q.filter(KitchenTicket.order_id == order_id)
     return q.order_by(KitchenTicket.created_at.desc()).limit(limit).all()
 
+
 @router.post("/{ticket_id}/retry", response_model=KitchenDispatchResponse)
 def retry_kitchen_ticket(
     ticket_id: int,
@@ -239,13 +293,34 @@ def retry_kitchen_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail="فیش آشپزخانه یافت نشد")
 
-    # Find failed or all active printers
-    active_printers = (
-        db.query(KitchenPrinter)
-        .filter(KitchenPrinter.is_active == True, KitchenPrinter.is_kitchen_selected == True)
-        .all()
+    try:
+        diffs = json.loads(ticket.items_json or "[]")
+    except Exception:
+        diffs = []
+
+    routed_map, _ = resolve_item_printers_map(db=db, diffs=diffs)
+    target_printers: List[KitchenPrinter] = []
+    per_printer_content: Dict[int, str] = {}
+    user_display = current_user.full_name or current_user.username
+    for pr_id, (pr_obj, pr_diffs) in routed_map.items():
+        if not pr_diffs:
+            continue
+        target_printers.append(pr_obj)
+        per_printer_content[pr_id] = format_kitchen_ticket_text(
+            ticket_number=ticket.ticket_number,
+            table_name=ticket.table_name or "سفارش کافه",
+            diffs=pr_diffs,
+            user_name=user_display,
+            ticket_type=ticket.ticket_type or "change",
+            printer_name=pr_obj.name,
+        )
+
+    dispatch_res = dispatch_ticket_to_printers(
+        db,
+        ticket,
+        target_printers,
+        per_printer_content=per_printer_content,
     )
-    dispatch_res = dispatch_ticket_to_printers(db, ticket, active_printers)
 
     log_action(
         db,
@@ -264,5 +339,5 @@ def retry_kitchen_ticket(
         "printers_failed": dispatch_res["printers_failed"],
         "message": dispatch_res["message"],
         "browser_print_required": dispatch_res["has_browser_printer"],
-        "browser_ticket_content": ticket.raw_content
+        "browser_ticket_content": "\n".join(dispatch_res.get("browser_contents") or [ticket.raw_content])
     }

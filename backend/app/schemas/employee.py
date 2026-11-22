@@ -52,6 +52,9 @@ class EmployeeUpdate(BaseModel):
 class EmployeeOut(EmployeeBase):
     id: int
     user_id: Optional[int] = None
+    is_deleted: bool = False
+    deleted_at: Optional[datetime] = None
+    deleted_by_id: Optional[int] = None
     hire_date: datetime
     created_at: datetime
     active_shift: Optional[EmployeeShiftOut] = None
