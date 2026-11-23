@@ -25,6 +25,8 @@ try {
   & $Python -m pip install -r requirements.txt
   & $Python -m PyInstaller --noconfirm --clean --onefile --name backend `
     --paths . --collect-submodules app --collect-submodules uvicorn `
+    --collect-all passlib --collect-all bcrypt --collect-all qrcode `
+    --collect-all openpyxl --collect-all PIL `
     --hidden-import uvicorn.logging --hidden-import uvicorn.loops `
     --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols `
     --hidden-import uvicorn.protocols.http.h11_impl `

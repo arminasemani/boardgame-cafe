@@ -20,8 +20,14 @@ def configure_runtime_paths() -> None:
 configure_runtime_paths()
 
 import uvicorn  # noqa: E402  (environment must be set before importing app)
-from app.main import app  # noqa: E402
+from init_db import init_db  # noqa: E402
 
+if __name__ == "__main__":
+    # Idempotent: creates baseline data only for a new local database and
+    # preserves every record on later starts.
+    init_db()
+
+from app.main import app  # noqa: E402
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8000, log_level="info")

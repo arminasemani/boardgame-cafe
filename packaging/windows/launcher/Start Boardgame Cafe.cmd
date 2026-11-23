@@ -7,10 +7,11 @@ set "LOG_DIR=%DATA_DIR%\logs"
 if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"
 
 rem Start each local service only when its port is not already occupied.
-powershell.exe -NoProfile -Command "exit [int](Test-NetConnection -ComputerName 127.0.0.1 -Port 8000 -InformationLevel Quiet)" >nul 2>&1
+rem The inverted result deliberately returns errorlevel 1 when the port is closed.
+powershell.exe -NoProfile -Command "exit [int](-not (Test-NetConnection -ComputerName 127.0.0.1 -Port 8000 -InformationLevel Quiet))" >nul 2>&1
 if errorlevel 1 start "Boardgame Cafe API" /b "%APP_DIR%backend.exe" > "%LOG_DIR%\backend.log" 2>&1
 
-powershell.exe -NoProfile -Command "exit [int](Test-NetConnection -ComputerName 127.0.0.1 -Port 3000 -InformationLevel Quiet)" >nul 2>&1
+powershell.exe -NoProfile -Command "exit [int](-not (Test-NetConnection -ComputerName 127.0.0.1 -Port 3000 -InformationLevel Quiet))" >nul 2>&1
 if errorlevel 1 (
   set "PORT=3000"
   set "HOSTNAME=127.0.0.1"
