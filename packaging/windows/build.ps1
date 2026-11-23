@@ -3,6 +3,9 @@ param(
   [Parameter(Mandatory = $true)]
   [ValidateScript({ Test-Path $_ -PathType Leaf })]
   [string]$NodeZip,
+  [Parameter(Mandatory = $true)]
+  [ValidateScript({ Test-Path $_ -PathType Leaf })]
+  [string]$LicensePublicKey,
   [string]$Python = "python",
   [switch]$SkipInstaller
 )
@@ -58,6 +61,9 @@ Remove-Item -Recurse -Force $NodeExtract
 
 Copy-Item (Join-Path $PSScriptRoot 'launcher\Start Boardgame Cafe.cmd') (Join-Path $Stage 'Start Boardgame Cafe.cmd')
 Copy-Tree (Join-Path $PSScriptRoot 'assets') (Join-Path $Stage 'assets')
+# Only the public Ed25519 verification key is included. Never package the
+# private signing key or any file that can create licenses.
+Copy-Item $LicensePublicKey (Join-Path $Stage 'assets\license_public.pem') -Force
 
 if (-not $SkipInstaller) {
   $Iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
