@@ -3,6 +3,7 @@ setlocal
 set "APP_DIR=%~dp0"
 set "DATA_DIR=%LOCALAPPDATA%\BoardgameCafe"
 set "LOG_DIR=%DATA_DIR%\logs"
+set "LICENSE_PUBLIC_KEY_PATH=%APP_DIR%assets\license_public.pem"
 
 if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"
 

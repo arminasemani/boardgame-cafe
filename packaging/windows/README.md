@@ -15,7 +15,9 @@ From the repository root, run PowerShell:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\packaging\windows\build.ps1 -NodeZip C:\installers\node-v20.x.x-win-x64.zip
+.\packaging\windows\build.ps1 `
+  -NodeZip C:\installers\node-v20.x.x-win-x64.zip `
+  -LicensePublicKey C:\keys\license_public.pem
 ```
 
 The final artifact is `packaging\windows\output\BoardgameCafeManager-Setup-1.4.1.exe`.
@@ -27,6 +29,8 @@ The final artifact is `packaging\windows\output\BoardgameCafeManager-Setup-1.4.1
   imports and dynamic password/QR/spreadsheet libraries that PyInstaller cannot
   discover on its own.
 - Extracts and bundles `node.exe` from the supplied Node ZIP.
+- Bundles the supplied public Ed25519 verification key as
+  `assets\license_public.pem`; the launcher passes that path to the backend.
 - Compiles `installer.iss`, which uses the branded multi-resolution icon and
   offers Start Menu and optional Desktop shortcuts.
 
@@ -36,6 +40,13 @@ permissions. On a first start, the packaged backend safely creates the base
 data, including `admin` / `admin123`; it never resets an existing database.
 Startup logs are written as UTF-8 so Persian messages work on Windows systems
 configured with legacy code pages.
+
+## Public-key safety
+
+Provide the **public** PEM file with `-LicensePublicKey`. It is safe and
+necessary to distribute that verification key. Never include the private key
+used to issue licenses in the installer, application folder, or a customer
+computer.
 
 To regenerate the included icon after changing its source, run:
 
