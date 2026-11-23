@@ -41,6 +41,12 @@ data, including `admin` / `admin123`; it never resets an existing database.
 Startup logs are written as UTF-8 so Persian messages work on Windows systems
 configured with legacy code pages.
 
+The packaged backend automatically looks for the public key in both
+`{install folder}\assets\license_public.pem` and
+`%LOCALAPPDATA%\BoardgameCafe\license_public.pem`. This makes the bundled key
+work without a machine-level environment variable and provides a simple
+per-user fallback for an existing installation.
+
 ## Public-key safety
 
 Provide the **public** PEM file with `-LicensePublicKey`. It is safe and
