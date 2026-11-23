@@ -6,6 +6,7 @@ directory, while LOCALAPPDATA remains writable for the signed-in user.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 
@@ -18,6 +19,20 @@ def configure_runtime_paths() -> None:
 
 
 configure_runtime_paths()
+
+
+def configure_log_encoding() -> None:
+    """Keep Persian/emoji startup messages from crashing on legacy Windows code pages."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, OSError):
+            # Some hosts expose a non-reconfigurable stream; logging must never
+            # prevent the local server from starting.
+            pass
+
+
+configure_log_encoding()
 
 import uvicorn  # noqa: E402  (environment must be set before importing app)
 from init_db import init_db  # noqa: E402

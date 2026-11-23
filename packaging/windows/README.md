@@ -34,6 +34,8 @@ The installed database and logs live in `%LOCALAPPDATA%\BoardgameCafe`, not
 under Program Files, so normal users can run the application without elevated
 permissions. On a first start, the packaged backend safely creates the base
 data, including `admin` / `admin123`; it never resets an existing database.
+Startup logs are written as UTF-8 so Persian messages work on Windows systems
+configured with legacy code pages.
 
 To regenerate the included icon after changing its source, run:
 
