@@ -24,14 +24,16 @@ The final artifact is `packaging\windows\output\BoardgameCafeManager-Setup-1.4.1
 
 - Runs `npm ci` and builds Next with `output: 'standalone'`.
 - Packages `backend/run_backend.py` to one `backend.exe` with the Uvicorn
-  imports that PyInstaller cannot discover on its own.
+  imports and dynamic password/QR/spreadsheet libraries that PyInstaller cannot
+  discover on its own.
 - Extracts and bundles `node.exe` from the supplied Node ZIP.
 - Compiles `installer.iss`, which uses the branded multi-resolution icon and
   offers Start Menu and optional Desktop shortcuts.
 
 The installed database and logs live in `%LOCALAPPDATA%\BoardgameCafe`, not
 under Program Files, so normal users can run the application without elevated
-permissions.
+permissions. On a first start, the packaged backend safely creates the base
+data, including `admin` / `admin123`; it never resets an existing database.
 
 To regenerate the included icon after changing its source, run:
 
