@@ -17,6 +17,16 @@ def configure_runtime_paths() -> None:
     os.environ.setdefault("DATABASE_URL", f"sqlite:///{database}")
     os.environ.setdefault("LICENSE_CLOCK_STATE_PATH", str(app_data / "license_clock_state.json"))
 
+    # Prefer an explicit environment setting, then find the public verification
+    # key installed beside backend.exe. The local-data fallback makes a manual
+    # key copy possible without editing files under Program Files.
+    if not os.getenv("LICENSE_PUBLIC_KEY") and not os.getenv("LICENSE_PUBLIC_KEY_PATH"):
+        install_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+        for key_path in (install_dir / "assets" / "license_public.pem", app_data / "license_public.pem"):
+            if key_path.is_file():
+                os.environ["LICENSE_PUBLIC_KEY_PATH"] = str(key_path)
+                break
+
 
 configure_runtime_paths()
 
