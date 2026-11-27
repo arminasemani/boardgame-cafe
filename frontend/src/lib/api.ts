@@ -756,6 +756,25 @@ export const api = {
     get: () => request<any>('/settings'),
     update: (data: any) => request<any>('/settings', { method: 'PUT', body: JSON.stringify(data) }),
     getPrintTemplates: () => request<any>('/settings/print-templates'),
+    getPrintPreviewHtml: async (params: {
+      doc_type: 'invoice' | 'receipt' | 'kitchen' | 'kitchen_edit';
+      font_family?: string;
+      font_size?: number;
+      paper_width?: '80mm' | '58mm';
+    }) => {
+      const token = getToken();
+      const base = getBaseUrl();
+      const q = new URLSearchParams();
+      q.append('doc_type', params.doc_type);
+      if (params.font_family) q.append('font_family', params.font_family);
+      if (params.font_size !== undefined) q.append('font_size', String(params.font_size));
+      if (params.paper_width) q.append('paper_width', params.paper_width);
+      const res = await fetch(`${base}/settings/print-templates/preview?${q.toString()}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) return '';
+      return await res.text();
+    },
     updatePrintTemplates: (data: {
       invoice_font_family?: string;
       invoice_font_size?: number;
@@ -1064,6 +1083,7 @@ export const api = {
     test: (id: number) =>
       request<any>(`/printers/${id}/test`, { method: 'POST' }),
     discoverUsb: () => request<{ devices: any[]; pyusb_available: boolean; message: string }>('/printers/usb/discover'),
+    discoverOs: () => request<{ printers: any[]; default_printer?: string | null; platform?: string; error?: string | null; message: string }>('/printers/os/discover'),
   },
 
   kitchenTickets: {
@@ -1080,6 +1100,27 @@ export const api = {
     },
     retry: (ticketId: number) =>
       request<any>(`/kitchen-tickets/${ticketId}/retry`, { method: 'POST' }),
+    resend: (ticketId: number) =>
+      request<any>(`/kitchen-tickets/${ticketId}/resend`, { method: 'POST' }),
+    history: (params?: { date_from?: string; date_to?: string; ticket_type?: string; status?: string; search?: string; limit?: number }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any[]>(`/kitchen-tickets/history${qs ? `?${qs}` : ''}`);
+    },
+    getSnapshotHtml: async (ticketId: number) => {
+      const token = getToken();
+      const base = getBaseUrl();
+      const res = await fetch(`${base}/kitchen-tickets/${ticketId}/html`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error('خطا در دریافت پیش‌نمایش فیش آشپزخانه');
+      return await res.text();
+    },
   },
 
   license: {

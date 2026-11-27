@@ -12,6 +12,7 @@ from app.models.table import CafeTable
 from app.models.customer import Customer
 from app.schemas.order import OrderOut, OrderCreate, OrderItemCreate, OrderItemUpdate, OrderItemOut
 from app.services.audit_service import log_action
+from app.services.receipt_renderer import sanitize_item_note
 from app.services.billing_service import get_tax_settings, get_points_award_rate, recalculate_customer_stats
 from app.services.customer_service import award_customer_points
 
@@ -103,7 +104,8 @@ def create_order(
                 is_shared=it.is_shared,
                 quantity=1,
                 unit_price=unit_p,
-                total_price=unit_p
+                total_price=unit_p,
+                notes=sanitize_item_note(getattr(it, 'notes', None))
             )
             db.add(item_row)
 
@@ -157,6 +159,8 @@ def update_order_item(
             item.participant_id = item_in.participant_id
         if item_in.is_shared is not None:
             item.is_shared = item_in.is_shared
+        if getattr(item_in, 'notes', None) is not None:
+            item.notes = sanitize_item_note(item_in.notes)
 
     db.flush()
 
@@ -209,7 +213,8 @@ def add_item_to_order(
             is_shared=item_in.is_shared,
             quantity=1,
             unit_price=unit_p,
-            total_price=unit_p
+            total_price=unit_p,
+            notes=sanitize_item_note(getattr(item_in, 'notes', None))
         )
         db.add(new_item)
     db.flush()

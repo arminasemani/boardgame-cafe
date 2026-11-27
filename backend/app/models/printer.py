@@ -17,6 +17,7 @@ class KitchenPrinter(Base):
     usb_interface = Column(Integer, default=0, nullable=False)
     usb_in_endpoint = Column(String(16), nullable=True)
     usb_out_endpoint = Column(String(16), nullable=True)
+    os_printer_name = Column(String(255), nullable=True)
     paper_width = Column(String(20), default="80mm", nullable=False)        # "80mm" | "58mm"
     is_active = Column(Boolean, default=True, nullable=False)
     is_kitchen_selected = Column(Boolean, default=True, nullable=False)     # Whether it receives kitchen tickets
@@ -44,6 +45,11 @@ class KitchenTicket(Base):
     created_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False, index=True)
     dispatched_at = Column(DateTime, nullable=True)
+    short_receipt_number = Column(String(24), nullable=True)
+    recipient_name = Column(String(120), nullable=True)
+    snapshot_json = Column(Text, nullable=True)
+    rendered_html = Column(Text, nullable=True)
+    resend_count = Column(Integer, default=0, nullable=False)
 
     created_by = relationship("User")
     invoice = relationship("Invoice")

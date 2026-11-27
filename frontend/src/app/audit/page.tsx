@@ -6,6 +6,7 @@ import { AuditLog } from '@/types';
 import { toPersianDigits, formatDateTime } from '@/lib/utils';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 import { showToast } from '@/components/Toast';
+import KitchenReceiptHistorySection from '@/components/KitchenReceiptHistorySection';
 
 export default function AuditPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -14,6 +15,7 @@ export default function AuditPage() {
   const [actionFilter, setActionFilter] = useState('');
   const [exporting, setExporting] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [activeTab, setActiveTab] = useState<'EVENTS' | 'KITCHEN_RECEIPTS'>('EVENTS');
 
   const currentUser = getStoredUser();
   const isMgmt = canAccessManagement(currentUser?.role);
@@ -107,6 +109,32 @@ export default function AuditPage() {
         </div>
       </div>
 
+      {/* Tabs: System Event Logs vs Kitchen Receipt History & Resend */}
+      <div className="flex bg-slate-100 p-1 rounded-xl w-fit text-xs font-extrabold gap-1">
+        <button
+          type="button"
+          onClick={() => setActiveTab('EVENTS')}
+          className={`px-4 py-2 rounded-lg transition-all ${
+            activeTab === 'EVENTS' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          📜 لاگ رویدادهای سیستم
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('KITCHEN_RECEIPTS')}
+          className={`px-4 py-2 rounded-lg transition-all ${
+            activeTab === 'KITCHEN_RECEIPTS' ? 'bg-white text-amber-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          🧾 تاریخچه فیش‌های آشپزخانه و ارسال مجدد
+        </button>
+      </div>
+
+      {activeTab === 'KITCHEN_RECEIPTS' ? (
+        <KitchenReceiptHistorySection />
+      ) : (
+        <>
       {/* Filter and Search */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row gap-3">
         <div className="flex-1 flex gap-2">
@@ -191,6 +219,8 @@ export default function AuditPage() {
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

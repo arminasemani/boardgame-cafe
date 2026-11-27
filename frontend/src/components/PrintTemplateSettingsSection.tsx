@@ -10,14 +10,6 @@ interface SupportedFont {
   label_fa: string;
 }
 
-const FONT_CSS_MAP: Record<string, string> = {
-  Vazirmatn: "'Vazirmatn', 'Vazir', 'Tahoma', sans-serif",
-  DejaVuSans: "'DejaVu Sans', 'Vazirmatn', 'Tahoma', sans-serif",
-  NotoSansArabic: "'Noto Sans Arabic', 'Vazirmatn', 'Tahoma', sans-serif",
-  NotoNaskhArabic: "'Noto Naskh Arabic', 'Vazirmatn', 'Tahoma', serif",
-  Tahoma: "'Tahoma', 'Vazirmatn', sans-serif",
-};
-
 export default function PrintTemplateSettingsSection({ cafeName = 'کافه بردگیم' }: { cafeName?: string }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -33,6 +25,12 @@ export default function PrintTemplateSettingsSection({ cafeName = 'کافه بر
   const [invoiceFontSize, setInvoiceFontSize] = useState(10);
   const [receiptFontFamily, setReceiptFontFamily] = useState('Vazirmatn');
   const [receiptFontSize, setReceiptFontSize] = useState(20);
+  const [paperWidth, setPaperWidth] = useState<'80mm' | '58mm'>('80mm');
+  const [receiptPreviewMode, setReceiptPreviewMode] = useState<'kitchen' | 'kitchen_edit'>('kitchen');
+
+  const [invoicePreviewHtml, setInvoicePreviewHtml] = useState<string>('');
+  const [receiptPreviewHtml, setReceiptPreviewHtml] = useState<string>('');
+  const [loadingPreviews, setLoadingPreviews] = useState(false);
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -53,6 +51,41 @@ export default function PrintTemplateSettingsSection({ cafeName = 'کافه بر
   useEffect(() => {
     loadConfig();
   }, [loadConfig]);
+
+  // Fetch exact backend-rendered HTML previews so Settings preview is 100% identical to real printed output
+  useEffect(() => {
+    let active = true;
+    setLoadingPreviews(true);
+    Promise.all([
+      api.settings
+        .getPrintPreviewHtml({
+          doc_type: 'invoice',
+          font_family: invoiceFontFamily,
+          font_size: invoiceFontSize,
+          paper_width: paperWidth,
+        })
+        .catch(() => ''),
+      api.settings
+        .getPrintPreviewHtml({
+          doc_type: receiptPreviewMode,
+          font_family: receiptFontFamily,
+          font_size: receiptFontSize,
+          paper_width: paperWidth,
+        })
+        .catch(() => ''),
+    ])
+      .then(([invHtml, recHtml]) => {
+        if (!active) return;
+        if (invHtml) setInvoicePreviewHtml(invHtml);
+        if (recHtml) setReceiptPreviewHtml(recHtml);
+      })
+      .finally(() => {
+        if (active) setLoadingPreviews(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [invoiceFontFamily, invoiceFontSize, receiptFontFamily, receiptFontSize, paperWidth, receiptPreviewMode, cafeName]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -80,10 +113,6 @@ export default function PrintTemplateSettingsSection({ cafeName = 'کافه بر
     }
   }
 
-  const invCss = FONT_CSS_MAP[invoiceFontFamily] || FONT_CSS_MAP.Vazirmatn;
-  const recCss = FONT_CSS_MAP[receiptFontFamily] || FONT_CSS_MAP.Vazirmatn;
-  const recPreviewPt = Math.max(8, Math.min(14.5, Number((receiptFontSize * 0.52).toFixed(1))));
-
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
@@ -93,12 +122,23 @@ export default function PrintTemplateSettingsSection({ cafeName = 'کافه بر
           </div>
           <div>
             <h3 className="font-extrabold text-base text-slate-900">
-              شخصی‌سازی و پیش‌نمایش قالب چاپ (فاکتور و فیش آشپزخانه/بار)
+              شخصی‌سازی و پیش‌نمایش دقیق قالب چاپ (فاکتور و فیش آشپزخانه/بار)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              انتخاب مستقل فونت و اندازه قلم برای چاپ فاکتور مشتری و فیش آشپزخانه/بار با پیش‌نمایش زنده فارسی (RTL)
+              پیش‌نمایش زنده از همان موتور رندر واقعی چاپ (منطبق با خروجی نهایی فاکتور و فیش عادی/اصلاحی آشپزخانه)
             </p>
           </div>
+        </div>
+        <div className="flex items-center gap-2 text-xs">
+          <span className="font-bold text-slate-600">عرض کاغذ پیش‌نمایش:</span>
+          <select
+            value={paperWidth}
+            onChange={(e) => setPaperWidth(e.target.value as '80mm' | '58mm')}
+            className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-xl font-bold"
+          >
+            <option value="80mm">۸۰ میلی‌متر</option>
+            <option value="58mm">۵۸ میلی‌متر</option>
+          </select>
         </div>
       </div>
 
@@ -109,10 +149,13 @@ export default function PrintTemplateSettingsSection({ cafeName = 'کافه بر
       ) : (
         <form onSubmit={handleSave} className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* 1. Customer Invoice Template Controls & Live Preview */}
+            {/* 1. Customer Invoice Template Controls & Exact Live Preview */}
             <div className="space-y-3 bg-slate-50/70 border border-slate-200 rounded-2xl p-4">
-              <div className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
-                <span>🧾</span> قالب چاپ فاکتور مشتری
+              <div className="font-extrabold text-sm text-slate-900 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <span>🧾</span> قالب چاپ فاکتور مشتری (و پیش‌فاکتور)
+                </span>
+                {loadingPreviews && <span className="text-[11px] text-slate-400">بروزرسانی...</span>}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -151,61 +194,51 @@ export default function PrintTemplateSettingsSection({ cafeName = 'کافه بر
                 </div>
               </div>
 
-              {/* Realistic RTL Persian Invoice Preview */}
-              <div className="bg-white border border-slate-300 rounded-xl p-3.5 shadow-inner overflow-x-auto">
-                <div
-                  dir="rtl"
-                  style={{ fontFamily: invCss, fontSize: `${invoiceFontSize}pt`, lineHeight: 1.5 }}
-                  className="max-w-[300px] mx-auto text-slate-900"
-                >
-                  <div className="text-center border-b-2 border-slate-800 pb-1.5 mb-2">
-                    <div className="font-black" style={{ fontSize: '1.2em' }}>{cafeName}</div>
-                    <div className="text-slate-500" style={{ fontSize: '0.8em' }}>
-                      فاکتور نمونه • میز ۴ • ۱۴۰۵/۰۹/۰۵
-                    </div>
+              <div className="bg-white border border-slate-300 rounded-xl overflow-hidden shadow-inner">
+                {invoicePreviewHtml ? (
+                  <iframe
+                    title="پیش‌نمایش واقعی فاکتور مشتری"
+                    srcDoc={invoicePreviewHtml}
+                    className="w-full h-[430px] border-0 bg-white"
+                  />
+                ) : (
+                  <div className="h-[360px] flex items-center justify-center text-xs text-slate-400">
+                    در حال بارگذاری پیش‌نمایش فاکتور...
                   </div>
-                  <table className="w-full border-collapse table-fixed mb-2">
-                    <thead>
-                      <tr className="bg-slate-100 border-b border-slate-300" style={{ fontSize: '0.85em' }}>
-                        <th className="text-right py-1 px-1 w-[46%]">شرح</th>
-                        <th className="text-center py-1 px-1 w-[16%]">تعداد</th>
-                        <th className="text-left py-1 px-1 w-[38%]">مبلغ (تومان)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-dashed divide-slate-200">
-                      <tr>
-                        <td className="py-1 px-1 break-words">ورودی بردگیم (۴ نفر)</td>
-                        <td className="py-1 px-1 text-center whitespace-nowrap">۲ ساعت</td>
-                        <td className="py-1 px-1 text-left font-bold whitespace-nowrap">۶۴۰,۰۰۰</td>
-                      </tr>
-                      <tr>
-                        <td className="py-1 px-1 break-words">لاته فندقی</td>
-                        <td className="py-1 px-1 text-center whitespace-nowrap">۲ عدد</td>
-                        <td className="py-1 px-1 text-left font-bold whitespace-nowrap">۲۵۰,۰۰۰</td>
-                      </tr>
-                      <tr>
-                        <td className="py-1 px-1 break-words">سیب‌زمینی ویژه</td>
-                        <td className="py-1 px-1 text-center whitespace-nowrap">۱ عدد</td>
-                        <td className="py-1 px-1 text-left font-bold whitespace-nowrap">۱,۳۸۵,۵۰۰</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <div className="flex justify-between text-emerald-700 font-bold" style={{ fontSize: '0.9em' }}>
-                    <span>تخفیف ۱۰٪ روی هزینه بردگیم:</span>
-                    <span className="whitespace-nowrap">- ۶۴,۰۰۰</span>
-                  </div>
-                  <div className="flex justify-between font-black border-t-2 border-slate-800 pt-1.5 mt-1.5" style={{ fontSize: '1.05em' }}>
-                    <span>قابل پرداخت:</span>
-                    <span className="whitespace-nowrap">۲,۲۱۱,۵۰۰ تومان</span>
-                  </div>
-                </div>
+                )}
               </div>
             </div>
 
-            {/* 2. Kitchen / Bar Receipt Template Controls & Live Preview */}
+            {/* 2. Kitchen / Bar Receipt Template Controls & Exact Live Preview (Standard & Correction) */}
             <div className="space-y-3 bg-slate-50/70 border border-slate-200 rounded-2xl p-4">
-              <div className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
-                <span>☕</span> قالب چاپ فیش آشپزخانه و بار
+              <div className="font-extrabold text-sm text-slate-900 flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <span>☕</span> قالب چاپ فیش آشپزخانه و بار
+                </span>
+                <div className="flex bg-slate-200/80 p-0.5 rounded-lg text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setReceiptPreviewMode('kitchen')}
+                    className={`px-2.5 py-1 rounded-md transition-all ${
+                      receiptPreviewMode === 'kitchen'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    فیش عادی
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReceiptPreviewMode('kitchen_edit')}
+                    className={`px-2.5 py-1 rounded-md transition-all ${
+                      receiptPreviewMode === 'kitchen_edit'
+                        ? 'bg-white text-rose-700 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    فیش اصلاحی
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -244,38 +277,18 @@ export default function PrintTemplateSettingsSection({ cafeName = 'کافه بر
                 </div>
               </div>
 
-              {/* Realistic RTL Persian Kitchen/Bar Receipt Preview */}
-              <div className="bg-white border border-dashed border-slate-400 rounded-xl p-3.5 shadow-inner overflow-x-auto">
-                <div
-                  dir="rtl"
-                  style={{ fontFamily: recCss, fontSize: `${recPreviewPt}pt`, lineHeight: 1.55 }}
-                  className="max-w-[300px] mx-auto text-slate-900"
-                >
-                  <div className="text-center font-black border-b border-dashed border-slate-500 pb-1.5 mb-2" style={{ fontSize: '1.2em' }}>
-                    فیش سفارش بار و آشپزخانه
+              <div className="bg-white border border-dashed border-slate-400 rounded-xl overflow-hidden shadow-inner">
+                {receiptPreviewHtml ? (
+                  <iframe
+                    title="پیش‌نمایش واقعی فیش آشپزخانه"
+                    srcDoc={receiptPreviewHtml}
+                    className="w-full h-[430px] border-0 bg-white"
+                  />
+                ) : (
+                  <div className="h-[360px] flex items-center justify-center text-xs text-slate-400">
+                    در حال بارگذاری پیش‌نمایش فیش آشپزخانه...
                   </div>
-                  <div className="text-slate-600 border-b border-dashed border-slate-400 pb-1.5 mb-2" style={{ fontSize: '0.85em' }}>
-                    <div>میز: میز ۴ (سالن اصلی)</div>
-                    <div>شماره فیش: KT-14050905-0012 • ساعت: ۱۹:۳۵</div>
-                  </div>
-                  <div className="space-y-1.5 font-extrabold">
-                    <div className="flex justify-between items-center gap-2">
-                      <span>لاته فندقی (گرم)</span>
-                      <span className="bg-slate-900 text-white px-2 py-0.5 rounded text-[0.8em] whitespace-nowrap">+ ۲ عدد</span>
-                    </div>
-                    <div className="flex justify-between items-center gap-2">
-                      <span>اسپرسو دبل</span>
-                      <span className="bg-slate-900 text-white px-2 py-0.5 rounded text-[0.8em] whitespace-nowrap">+ ۱ عدد</span>
-                    </div>
-                    <div className="flex justify-between items-center gap-2">
-                      <span>سیب‌زمینی ویژه با پنیر</span>
-                      <span className="bg-slate-900 text-white px-2 py-0.5 rounded text-[0.8em] whitespace-nowrap">+ ۱ عدد</span>
-                    </div>
-                  </div>
-                  <div className="border-t border-dashed border-slate-400 mt-2.5 pt-1.5 text-center text-slate-500" style={{ fontSize: '0.82em' }}>
-                    توضیحات: لاته کم‌شکر آماده شود
-                  </div>
-                </div>
+                )}
               </div>
             </div>
           </div>

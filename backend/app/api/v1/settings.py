@@ -410,7 +410,8 @@ def update_print_templates_endpoint(
 
 @router.get("/print-templates/preview", response_class=HTMLResponse)
 def preview_print_template_endpoint(
-    doc_type: str = Query(default="invoice", pattern="^(invoice|receipt)$"),
+    doc_type: str = Query(default="invoice", pattern="^(invoice|receipt|kitchen|kitchen_edit)$"),
+    paper_width: str = Query(default="80mm", pattern="^(80mm|58mm)$"),
     font_family: Optional[str] = None,
     font_size: Optional[int] = None,
     db: Session = Depends(get_db),
@@ -424,14 +425,16 @@ def preview_print_template_endpoint(
     cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
     cafe_name = (cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or "کافه بردگیم"
 
-    use_family = font_family or (cfg["receipt_font_family"] if doc_type == "receipt" else cfg["invoice_font_family"])
-    use_size = font_size if font_size is not None else (cfg["receipt_font_size"] if doc_type == "receipt" else cfg["invoice_font_size"])
+    is_rec = doc_type in ("receipt", "kitchen", "kitchen_edit")
+    use_family = font_family or (cfg["receipt_font_family"] if is_rec else cfg["invoice_font_family"])
+    use_size = font_size if font_size is not None else (cfg["receipt_font_size"] if is_rec else cfg["invoice_font_size"])
     try:
         html_doc = render_print_preview_html(
             doc_type=doc_type,
             cafe_name=cafe_name,
             font_family=use_family,
             font_size=int(use_size),
+            paper_width=paper_width,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

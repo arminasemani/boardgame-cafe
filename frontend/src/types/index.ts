@@ -311,6 +311,7 @@ export interface OrderItem {
   total_price: number;
   is_shared?: boolean;
   is_paid?: boolean;
+  notes?: string | null;
   product?: Product;
 }
 
@@ -538,7 +539,8 @@ export interface KitchenPrinter {
   name: string;
   ip_address?: string;
   port: number;
-  connection_type: 'network' | 'usb' | 'browser';
+  connection_type: 'network' | 'usb' | 'os' | 'browser';
+  os_printer_name?: string | null;
   usb_vendor_id?: string | null;
   usb_product_id?: string | null;
   usb_device_path?: string | null;

@@ -833,6 +833,33 @@ def test_printer_connection(printer: Any, db: Optional[Any] = None) -> Dict[str,
     p_width = getattr(printer, "paper_width", "80mm") or "80mm"
     now_str = format_datetime_shamsi(datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
 
+    if printer.connection_type == "os":
+        os_name = getattr(printer, "os_printer_name", None) or ""
+        test_text = (
+            "========================================\n"
+            "       تست اتصال چاپگر سیستم‌عامل\n"
+            "========================================\n"
+            f"نام چاپگر: {printer.name}\n"
+            f"چاپگر سیستم‌عامل: {os_name}\n"
+            f"عرض کاغذ: {p_width}\n"
+            f"زمان تست: {now_str}\n"
+            "----------------------------------------\n"
+            "تست فونت فارسی: لاته - برگر کلاسیک - سیب زمینی خلالی\n"
+            "ارتباط با چاپگر سیستم‌عامل برقرار و فونت فارسی صحیح است.\n"
+            "========================================\n"
+        )
+        ok, err = send_to_os_printer(
+            os_name, test_text, paper_width=p_width, font_family=font_family, font_size=font_size
+        )
+        return {
+            "success": ok,
+            "printer_id": printer.id,
+            "printer_name": printer.name,
+            "connection_type": "os",
+            "os_printer_name": os_name,
+            "message": "اتصال به چاپگر سیستم‌عامل و تست چاپ با موفقیت انجام شد." if ok else err,
+        }
+
     if printer.connection_type == "usb":
         addr_lbl = getattr(printer, "usb_device_path", None) or f"{getattr(printer, 'usb_vendor_id', '')}:{getattr(printer, 'usb_product_id', '')}"
         test_text = (
@@ -1232,7 +1259,15 @@ def dispatch_invoice_to_default_printer(db: Any, invoice: Any) -> Dict[str, Any]
     except Exception:
         pass
 
-    if printer.connection_type == "usb":
+    if printer.connection_type == "os":
+        ok, err = send_to_os_printer(
+            getattr(printer, "os_printer_name", "") or "",
+            receipt_text,
+            paper_width=p_width,
+            font_family=inv_font_family,
+            font_size=inv_font_size,
+        )
+    elif printer.connection_type == "usb":
         ok, err = send_to_usb_printer(
             receipt_text,
             usb_device_path=getattr(printer, "usb_device_path", None),
@@ -1379,7 +1414,15 @@ def dispatch_provisional_invoice_to_default_printer(db: Any, preview: Dict[str, 
     except Exception:
         pass
 
-    if printer.connection_type == "usb":
+    if printer.connection_type == "os":
+        ok, err = send_to_os_printer(
+            getattr(printer, "os_printer_name", "") or "",
+            receipt_text,
+            paper_width=p_width,
+            font_family=inv_font_family,
+            font_size=inv_font_size,
+        )
+    elif printer.connection_type == "usb":
         ok, err = send_to_usb_printer(
             receipt_text,
             usb_device_path=getattr(printer, "usb_device_path", None),
@@ -1419,3 +1462,271 @@ def dispatch_provisional_invoice_to_default_printer(db: Any, preview: Dict[str, 
         "error": err,
         "message": f"خطا در چاپ پیش‌فاکتور روی «{printer.name}»: {err} — چاپ مرورگر باز می‌شود.",
     }
+
+
+def discover_os_printers() -> Dict[str, Any]:
+    """
+    Discovers all printers currently installed/connected in the host OS
+    (Windows Devices & Printers via win32print/PowerShell, macOS/Linux via CUPS lpstat).
+    """
+    import platform as _platform
+    import subprocess as _subprocess
+    import json as _json
+
+    sys_name = _platform.system().lower()
+    printers: List[Dict[str, Any]] = []
+    default_name: Optional[str] = None
+    error_msg: Optional[str] = None
+
+    if "windows" in sys_name:
+        try:
+            import win32print  # type: ignore
+            try:
+                default_name = win32print.GetDefaultPrinter()
+            except Exception:
+                default_name = None
+            flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
+            for pinfo in win32print.EnumPrinters(flags, None, 2):
+                pname = str(pinfo.get("pPrinterName") or "").strip()
+                if not pname:
+                    continue
+                st_code = int(pinfo.get("Status") or 0)
+                is_offline = bool(st_code & 0x00000080)
+                printers.append({
+                    "name": pname,
+                    "is_default": pname == default_name,
+                    "status": "offline" if is_offline else "ready",
+                    "status_fa": "آفلاین / قطع" if is_offline else "آماده چاپ",
+                    "port_name": str(pinfo.get("pPortName") or ""),
+                    "driver_name": str(pinfo.get("pDriverName") or ""),
+                })
+        except ImportError:
+            try:
+                cmd = [
+                    "powershell", "-NoProfile", "-Command",
+                    "Get-Printer | Select-Object Name,DriverName,PortName,PrinterStatus | ConvertTo-Json -Compress"
+                ]
+                res = _subprocess.run(cmd, capture_output=True, text=True, timeout=6)
+                if res.returncode == 0 and res.stdout.strip():
+                    parsed = _json.loads(res.stdout.strip())
+                    if isinstance(parsed, dict):
+                        parsed = [parsed]
+                    for item in (parsed or []):
+                        pname = str(item.get("Name") or "").strip()
+                        if not pname:
+                            continue
+                        st = str(item.get("PrinterStatus") or "").lower()
+                        is_off = "offline" in st or "error" in st
+                        printers.append({
+                            "name": pname,
+                            "is_default": False,
+                            "status": "offline" if is_off else "ready",
+                            "status_fa": "آفلاین / خطا" if is_off else "آماده چاپ",
+                            "port_name": str(item.get("PortName") or ""),
+                            "driver_name": str(item.get("DriverName") or ""),
+                        })
+                else:
+                    error_msg = "امکان خواندن لیست چاپگرهای ویندوز (Get-Printer) وجود نداشت."
+            except Exception as exc:
+                error_msg = f"خطا در دریافت لیست چاپگرهای ویندوز: {exc}"
+    else:
+        # macOS / Linux CUPS lpstat
+        try:
+            res_def = _subprocess.run(["lpstat", "-d"], capture_output=True, text=True, timeout=4)
+            if res_def.returncode == 0 and ":" in res_def.stdout:
+                default_name = res_def.stdout.split(":", 1)[1].strip()
+        except Exception:
+            pass
+        try:
+            res_p = _subprocess.run(["lpstat", "-p"], capture_output=True, text=True, timeout=5)
+            if res_p.returncode == 0:
+                for line in res_p.stdout.splitlines():
+                    line = line.strip()
+                    if not line.startswith("printer "):
+                        continue
+                    parts = line.split()
+                    if len(parts) < 2:
+                        continue
+                    pname = parts[1]
+                    low = line.lower()
+                    is_off = ("disabled" in low) or ("offline" in low) or ("not accepting" in low)
+                    printers.append({
+                        "name": pname,
+                        "is_default": pname == default_name,
+                        "status": "offline" if is_off else "ready",
+                        "status_fa": "غیرفعال / آفلاین" if is_off else "آماده چاپ",
+                        "port_name": "CUPS",
+                        "driver_name": "",
+                    })
+            else:
+                stderr_txt = (res_p.stderr or "").strip()
+                if "No destinations" in stderr_txt or "no destinations" in stderr_txt:
+                    error_msg = None
+                else:
+                    error_msg = "سرویس چاپ سیستم‌عامل (CUPS) در دسترس نیست یا چاپگری نصب نشده است."
+        except FileNotFoundError:
+            error_msg = "ابزار چاپ سیستم‌عامل (lpstat / CUPS) در این محیط نصب نیست. در حالت داکر، سرویس CUPS هاست را متصل کرده یا از چاپگر شبکه/USB استفاده کنید."
+        except Exception as exc:
+            error_msg = f"خطا در خواندن چاپگرهای سیستم‌عامل: {exc}"
+
+    return {
+        "printers": printers,
+        "default_printer": default_name,
+        "platform": sys_name,
+        "error": error_msg,
+        "message": (
+            f"{len(printers)} چاپگر سیستم‌عامل شناسایی شد."
+            if printers
+            else (error_msg or "هیچ چاپگر متصلی در Devices & Printers سیستم‌عامل یافت نشد.")
+        ),
+    }
+
+
+def send_raw_payload_to_os_printer(os_printer_name: str, raw_payload: bytes) -> Tuple[bool, Optional[str]]:
+    """Sends raw ESC/POS bytes to an installed OS printer (CUPS lp or Windows win32print)."""
+    import platform as _platform
+    import subprocess as _subprocess
+
+    pname = (os_printer_name or "").strip()
+    if not pname:
+        return False, "نام چاپگر سیستم‌عامل مشخص نشده است."
+
+    sys_name = _platform.system().lower()
+    if "windows" in sys_name:
+        try:
+            import win32print  # type: ignore
+            hprinter = win32print.OpenPrinter(pname)
+            try:
+                win32print.StartDocPrinter(hprinter, 1, ("BoardgameCafe Receipt", None, "RAW"))
+                try:
+                    win32print.StartPagePrinter(hprinter)
+                    win32print.WritePrinter(hprinter, raw_payload)
+                    win32print.EndPagePrinter(hprinter)
+                finally:
+                    win32print.EndDocPrinter(hprinter)
+            finally:
+                win32print.ClosePrinter(hprinter)
+            return True, None
+        except ImportError:
+            return False, "کتابخانه pywin32 برای ارسال مستقیم به چاپگر ویندوز نصب نیست."
+        except Exception as exc:
+            return False, f"خطا در ارسال به چاپگر ویندوز «{pname}»: {exc}"
+
+    # macOS / Linux CUPS lp -d <name> -o raw
+    try:
+        res = _subprocess.run(
+            ["lp", "-d", pname, "-o", "raw"],
+            input=raw_payload,
+            capture_output=True,
+            timeout=8,
+        )
+        if res.returncode == 0:
+            return True, None
+        err = (res.stderr or b"").decode("utf-8", errors="ignore").strip()
+        return False, f"خطا در چاپ روی چاپگر سیستم‌عامل «{pname}»: {err or 'چاپگر آفلاین یا در دسترس نیست'}"
+    except FileNotFoundError:
+        return False, f"دستور lp (CUPS) روی سرور نصب نیست؛ امکان ارسال به چاپگر «{pname}» وجود ندارد."
+    except Exception as exc:
+        return False, f"خطا در ارسال به چاپگر سیستم‌عامل «{pname}»: {exc}"
+
+
+def send_to_os_printer(
+    os_printer_name: str,
+    text_content: str,
+    *,
+    paper_width: str = "80mm",
+    font_family: Optional[str] = None,
+    font_size: Optional[int] = None,
+) -> Tuple[bool, Optional[str]]:
+    try:
+        raw_payload = _build_escpos_payload(
+            text_content,
+            paper_width=paper_width,
+            font_family=font_family,
+            font_size=font_size,
+        )
+    except Exception as exc:
+        return False, f"خطا در رندر فیش فارسی برای چاپگر سیستم‌عامل: {exc}"
+    return send_raw_payload_to_os_printer(os_printer_name, raw_payload)
+
+
+def send_kitchen_snapshot_to_printer(
+    printer: Any,
+    snapshot: Dict[str, Any],
+    *,
+    font_family: Optional[str] = None,
+    font_size: Optional[int] = None,
+) -> Tuple[bool, Optional[str], Optional[str]]:
+    """
+    Dispatches an immutable kitchen receipt snapshot (matching kitchen.pdf / kitchen edit.pdf)
+    to a browser, network, USB, or OS printer.
+    Returns (success, error_msg, browser_html_if_needed).
+    """
+    from app.services.receipt_renderer import (
+        render_kitchen_receipt_html,
+        render_kitchen_receipt_to_image,
+    )
+
+    p_width = getattr(printer, "paper_width", "80mm") or "80mm"
+    ct = (getattr(printer, "connection_type", "network") or "network").strip().lower()
+
+    if ct == "browser":
+        html_out = render_kitchen_receipt_html(
+            snapshot,
+            font_family=font_family or "Vazirmatn",
+            font_size=int(font_size or 20),
+            paper_width=p_width,
+        )
+        return True, None, html_out
+
+    try:
+        img = render_kitchen_receipt_to_image(
+            snapshot,
+            paper_width=p_width,
+            font_family=font_family,
+            font_size=font_size,
+        )
+        raster_bytes = image_to_escpos_raster(img)
+        full_payload = b"\x1b@" + raster_bytes + b"\x1b\x64\x04" + b"\x1d\x56\x42\x00"
+    except Exception as exc:
+        return False, f"خطا در رندر گرافیکی فارسی فیش آشپزخانه: {exc}", None
+
+    if ct == "os":
+        ok, err = send_raw_payload_to_os_printer(getattr(printer, "os_printer_name", "") or "", full_payload)
+        return ok, err, None
+
+    if ct == "usb":
+        dev_path = (getattr(printer, "usb_device_path", None) or "").strip()
+        if dev_path:
+            try:
+                with open(dev_path, "wb") as fp:
+                    fp.write(full_payload)
+                    fp.flush()
+                return True, None, None
+            except Exception as exc:
+                return False, f"خطا در ارسال فیش به چاپگر USB ({dev_path}): {exc}", None
+        ok, err = send_to_usb_printer(
+            "",
+            usb_vendor_id=getattr(printer, "usb_vendor_id", None),
+            usb_product_id=getattr(printer, "usb_product_id", None),
+            usb_interface=int(getattr(printer, "usb_interface", 0) or 0),
+            usb_out_endpoint=getattr(printer, "usb_out_endpoint", None),
+            paper_width=p_width,
+            font_family=font_family,
+            font_size=font_size,
+        )
+        return ok, err, None
+
+    # Default: network TCP/IP
+    ip = (getattr(printer, "ip_address", None) or "").strip()
+    port = int(getattr(printer, "port", 9100) or 9100)
+    if not ip:
+        return False, "آدرس IP چاپگر شبکه وارد نشده است", None
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(4)
+            sock.connect((ip, port))
+            sock.sendall(full_payload)
+        return True, None, None
+    except Exception as exc:
+        return False, f"خطای اتصال به پرینتر {ip}:{port} - {exc}", None

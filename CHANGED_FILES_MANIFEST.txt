@@ -1,10 +1,11 @@
-Boardgame Cafe ERP — Modified & New Files Manifest (v14)
-Total files: 87
+Boardgame Cafe ERP — Modified & New Files Manifest (v15)
+Total files: 93
 
 backend/alembic/versions/010_club_tiers_staff_trash_item_printers.py
 backend/alembic/versions/011_non_boardgame_customer.py
 backend/alembic/versions/012_license_system_and_salon_role.py
 backend/alembic/versions/013_print_templates_usb_discounts.py
+backend/alembic/versions/014_item_notes_os_printers_receipt_snapshots.py
 backend/app/api/deps.py
 backend/app/api/v1/__init__.py
 backend/app/api/v1/boardgames.py
@@ -51,17 +52,21 @@ backend/app/services/customer_service.py
 backend/app/services/discount_service.py
 backend/app/services/excel_export_service.py
 backend/app/services/html_menu_service.py
+backend/app/services/invoice_renderer.py
 backend/app/services/kitchen_printer_service.py
 backend/app/services/license_service.py
 backend/app/services/print_template_service.py
+backend/app/services/receipt_renderer.py
 backend/app/services/session_service.py
 backend/requirements.txt
 backend/tests/test_license_salon_shelves.py
 backend/tests/test_pure_updates.py
 backend/tests/test_v13_features.py
+backend/tests/test_v15_kitchen_printers_parity.py
 docker-compose.yml
 docs/LICENSE_SETUP.md
 docs/UPDATE_GUIDE.md
+frontend/src/app/audit/page.tsx
 frontend/src/app/boardgames/page.tsx
 frontend/src/app/customers/page.tsx
 frontend/src/app/employees/page.tsx
@@ -76,6 +81,7 @@ frontend/src/app/shelves/page.tsx
 frontend/src/components/AppGuard.tsx
 frontend/src/components/CheckoutModal.tsx
 frontend/src/components/Header.tsx
+frontend/src/components/KitchenReceiptHistorySection.tsx
 frontend/src/components/LicenseSettingsSection.tsx
 frontend/src/components/MobileBottomNav.tsx
 frontend/src/components/PrintTemplateSettingsSection.tsx

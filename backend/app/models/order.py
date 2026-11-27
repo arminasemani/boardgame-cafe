@@ -99,6 +99,7 @@ class OrderItem(Base):
     total_price = Column(Float, nullable=False)
     is_shared = Column(Boolean, default=False, nullable=False)
     is_paid = Column(Boolean, default=False, nullable=False)
+    notes = Column(String(300), nullable=True)
 
     def __init__(self, **kwargs):
         if "price_at_time_of_invoice" not in kwargs or kwargs["price_at_time_of_invoice"] is None:

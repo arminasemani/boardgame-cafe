@@ -75,7 +75,8 @@ export default function SettingsPage() {
     name: '',
     ip_address: '',
     port: 9100,
-    connection_type: 'network' as 'network' | 'usb' | 'browser',
+    connection_type: 'network' as 'network' | 'usb' | 'os' | 'browser',
+    os_printer_name: '',
     usb_device_path: '',
     usb_vendor_id: '',
     usb_product_id: '',
@@ -88,6 +89,26 @@ export default function SettingsPage() {
   });
   const [usbDevices, setUsbDevices] = useState<any[]>([]);
   const [discoveringUsb, setDiscoveringUsb] = useState(false);
+  const [osPrinters, setOsPrinters] = useState<any[]>([]);
+  const [discoveringOs, setDiscoveringOs] = useState(false);
+  const [osPrinterError, setOsPrinterError] = useState<string | null>(null);
+
+  async function handleDiscoverOsPrinters() {
+    setDiscoveringOs(true);
+    setOsPrinterError(null);
+    try {
+      const res = await api.printers.discoverOs();
+      setOsPrinters(res?.printers || []);
+      if (res?.error) setOsPrinterError(res.error);
+      showToast(res?.message || 'لیست چاپگرهای سیستم‌عامل دریافت شد', (res?.printers?.length || 0) > 0 ? 'success' : 'info');
+    } catch (err: any) {
+      const msg = err?.message || 'خطا در دریافت لیست چاپگرهای سیستم‌عامل';
+      setOsPrinterError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setDiscoveringOs(false);
+    }
+  }
 
   async function handleDiscoverUsbPrinters() {
     setDiscoveringUsb(true);
@@ -502,6 +523,7 @@ export default function SettingsPage() {
         ip_address: printerForm.connection_type === 'network' ? printerForm.ip_address.trim() : null,
         port: Number(printerForm.port),
         connection_type: printerForm.connection_type,
+      os_printer_name: printerForm.connection_type === 'os' ? (printerForm.os_printer_name.trim() || null) : null,
       usb_device_path: printerForm.connection_type === 'usb' ? (printerForm.usb_device_path.trim() || null) : null,
       usb_vendor_id: printerForm.connection_type === 'usb' ? (printerForm.usb_vendor_id.trim() || null) : null,
       usb_product_id: printerForm.connection_type === 'usb' ? (printerForm.usb_product_id.trim() || null) : null,
@@ -1418,6 +1440,7 @@ export default function SettingsPage() {
                   >
                     <option value="network">چاپگر شبکه (Network TCP/IP)</option>
                     <option value="usb">چاپگر USB (اتصال مستقیم به سرور)</option>
+                    <option value="os">چاپگر سیستم‌عامل (Devices &amp; Printers)</option>
                     <option value="browser">چاپگر مرورگر (Web Print Dialog)</option>
                   </select>
                 </div>
@@ -1461,6 +1484,66 @@ export default function SettingsPage() {
                 </div>
               )}
 
+
+              
+              {printerForm.connection_type === 'os' && (
+                <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-emerald-950">چاپگرهای متصل سیستم‌عامل (Devices &amp; Printers)</span>
+                    <button
+                      type="button"
+                      onClick={handleDiscoverOsPrinters}
+                      disabled={discoveringOs}
+                      className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold"
+                    >
+                      {discoveringOs ? 'در حال دریافت...' : '🔄 بروزرسانی لیست چاپگرها'}
+                    </button>
+                  </div>
+
+                  {osPrinterError && (
+                    <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700">
+                      {osPrinterError}
+                    </div>
+                  )}
+
+                  {osPrinters.length > 0 && (
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">انتخاب چاپگر متصل:</label>
+                      <select
+                        value={printerForm.os_printer_name}
+                        onChange={(e) => {
+                          const name = e.target.value;
+                          setPrinterForm({
+                            ...printerForm,
+                            os_printer_name: name,
+                            name: printerForm.name || name,
+                          });
+                        }}
+                        className="w-full px-2.5 py-2 bg-white border border-emerald-200 rounded-xl text-xs font-bold"
+                      >
+                        <option value="">-- یک چاپگر از Devices &amp; Printers انتخاب کنید --</option>
+                        {osPrinters.map((op, idx) => (
+                          <option key={idx} value={op.name}>
+                            {op.name} {op.is_default ? '(پیش‌فرض سیستم)' : ''} — {op.status_fa || op.status}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">نام چاپگر در سیستم‌عامل:</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="مثلاً: POS-80C یا EPSON TM-T88V"
+                      value={printerForm.os_printer_name}
+                      onChange={(e) => setPrinterForm({ ...printerForm, os_printer_name: e.target.value })}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-left"
+                    />
+                  </div>
+                </div>
+              )}
 
               {printerForm.connection_type === 'usb' && (
                 <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-3">

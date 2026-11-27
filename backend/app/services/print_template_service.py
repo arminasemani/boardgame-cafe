@@ -206,103 +206,36 @@ def render_print_preview_html(
     cafe_name: str,
     font_family: str,
     font_size: int,
+    paper_width: str = "80mm",
 ) -> str:
-    safe_cafe = html.escape(cafe_name or "کافه بردگیم")
-    css_stack = get_css_font_stack(font_family)
-
-    if doc_type == "receipt":
+    """
+    Delegates directly to the real production renderers (receipt_renderer & invoice_renderer)
+    so Settings previews are 100% visually and structurally identical to actual printed output.
+    """
+    dt = (doc_type or "invoice").strip().lower()
+    if dt in ("receipt", "kitchen", "kitchen_standard"):
+        from app.services.receipt_renderer import build_sample_kitchen_snapshot, render_kitchen_receipt_html
         px = validate_receipt_font_size(font_size)
-        # Scale preview pt cleanly relative to 80mm thermal width
-        pt_body = max(8.0, min(14.5, round(px * 0.52, 1)))
-        pt_title = round(pt_body * 1.25, 1)
-        return f"""<!DOCTYPE html>
-<html lang="fa" dir="rtl">
-<head>
-<meta charset="utf-8" />
-<style>
-  body {{
-    font-family: {css_stack};
-    font-size: {pt_body}pt;
-    margin: 0; padding: 12px; background: #fff; color: #0f172a;
-    direction: rtl; unicode-bidi: embed;
-  }}
-  .receipt {{
-    width: 72mm; margin: 0 auto; border: 1px dashed #94a3b8; border-radius: 6px; padding: 10px;
-  }}
-  .title {{ text-align: center; font-size: {pt_title}pt; font-weight: 900; margin-bottom: 4px; }}
-  .meta {{ font-size: 0.85em; color: #334155; border-top: 1px dashed #64748b; border-bottom: 1px dashed #64748b; padding: 5px 0; margin: 6px 0; }}
-  .item {{ display: flex; justify-content: space-between; gap: 6px; padding: 3px 0; font-weight: 800; }}
-  .badge {{ background: #0f172a; color: #fff; padding: 1px 5px; border-radius: 4px; font-size: 0.8em; white-space: nowrap; }}
-</style>
-</head>
-<body>
-  <div class="receipt">
-    <div class="title">فیش سفارش بار و آشپزخانه</div>
-    <div style="text-align:center;font-weight:700;font-size:0.9em;">{safe_cafe}</div>
-    <div class="meta">
-      <div>میز: میز ۴ (سالن اصلی)</div>
-      <div>شماره فیش: KT-14050905-0012 • ساعت: ۱۹:۳۵</div>
-    </div>
-    <div class="item"><span>لاته فندقی (گرم)</span><span class="badge">+ ۲ عدد</span></div>
-    <div class="item"><span>اسپرسو دبل</span><span class="badge">+ ۱ عدد</span></div>
-    <div class="item"><span>سیب‌زمینی ویژه با پنیر</span><span class="badge">+ ۱ عدد</span></div>
-    <div style="border-top:1px dashed #64748b;margin-top:8px;padding-top:5px;text-align:center;font-size:0.8em;color:#475569;">
-      توضیحات: لاته کم‌شکر آماده شود
-    </div>
-  </div>
-</body>
-</html>"""
-
+        return render_kitchen_receipt_html(
+            build_sample_kitchen_snapshot(is_correction=False),
+            font_family=validate_font_family(font_family),
+            font_size=px,
+            paper_width=paper_width,
+        )
+    if dt in ("kitchen_edit", "correction", "receipt_edit"):
+        from app.services.receipt_renderer import build_sample_kitchen_snapshot, render_kitchen_receipt_html
+        px = validate_receipt_font_size(font_size)
+        return render_kitchen_receipt_html(
+            build_sample_kitchen_snapshot(is_correction=True),
+            font_family=validate_font_family(font_family),
+            font_size=px,
+            paper_width=paper_width,
+        )
+    from app.services.invoice_renderer import build_sample_invoice_data, render_unified_invoice_html
     pt = validate_invoice_font_size(font_size)
-    return f"""<!DOCTYPE html>
-<html lang="fa" dir="rtl">
-<head>
-<meta charset="utf-8" />
-<style>
-  body {{
-    font-family: {css_stack};
-    font-size: {pt}pt;
-    margin: 0; padding: 12px; background: #fff; color: #0f172a;
-    direction: rtl;
-  }}
-  .inv {{
-    width: 74mm; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px;
-  }}
-  .hdr {{ text-align: center; border-bottom: 1.5px solid #0f172a; padding-bottom: 6px; margin-bottom: 6px; }}
-  .hdr h2 {{ margin: 0; font-size: 1.25em; font-weight: 900; }}
-  table {{ width: 100%; border-collapse: collapse; table-layout: fixed; margin: 6px 0; }}
-  th, td {{ border-bottom: 1px dashed #cbd5e1; padding: 3px 2px; vertical-align: top; }}
-  th {{ background: #f1f5f9; font-weight: 800; font-size: 0.85em; }}
-  .col-title {{ width: 46%; word-break: break-word; }}
-  .col-qty {{ width: 16%; text-align: center; white-space: nowrap; }}
-  .col-num {{ width: 38%; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 700; }}
-  .row {{ display: flex; justify-content: space-between; padding: 2px 0; font-size: 0.92em; }}
-  .total {{ border-top: 1.5px solid #0f172a; margin-top: 4px; padding-top: 5px; font-weight: 900; font-size: 1.1em; }}
-</style>
-</head>
-<body>
-  <div class="inv">
-    <div class="hdr">
-      <h2>{safe_cafe}</h2>
-      <div style="font-size:0.82em;color:#475569;">فاکتور نمونه • میز ۴ • تاریخ: ۱۴۰۵/۰۹/۰۵</div>
-    </div>
-    <table>
-      <thead>
-        <tr>
-          <th class="col-title" style="text-align:right;">شرح</th>
-          <th class="col-qty">تعداد</th>
-          <th class="col-num">مبلغ (تومان)</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr><td class="col-title">ورودی بردگیم (۴ نفر)</td><td class="col-qty">۲ ساعت</td><td class="col-num">۶۴۰,۰۰۰</td></tr>
-        <tr><td class="col-title">لاته فندقی</td><td class="col-qty">۲ عدد</td><td class="col-num">۲۵۰,۰۰۰</td></tr>
-        <tr><td class="col-title">سیب‌زمینی ویژه</td><td class="col-qty">۱ عدد</td><td class="col-num">۳۸۵,۵۰۰</td></tr>
-      </tbody>
-    </table>
-    <div class="row"><span>جمع کل:</span><span>۱,۲۷۵,۵۰۰</span></div>
-    <div class="row" style="color:#047857;"><span>تخفیف ۱۰٪ روی هزینه بردگیم:</span><span>- ۶۴,۰۰۰</span></div>
-    <div class="row total"><span>مبلغ قابل پرداخت:</span><span>۱,۲۱۱,۵۰۰ تومان</span></div>
-  </div>
-</body>
-</html>"""
+    return render_unified_invoice_html(
+        build_sample_invoice_data(cafe_name=cafe_name),
+        font_family=validate_font_family(font_family),
+        font_size=pt,
+        paper_width=paper_width,
+    )

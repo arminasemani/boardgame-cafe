@@ -53,12 +53,14 @@ class OrderItemCreate(BaseModel):
     participant_id: Optional[int] = None
     is_shared: bool = False
     unit_price: Optional[float] = None
+    notes: Optional[str] = Field(default=None, max_length=250)
 
 
 class OrderItemUpdate(BaseModel):
     quantity: int = Field(..., ge=0)
     participant_id: Optional[int] = None
     is_shared: Optional[bool] = None
+    notes: Optional[str] = Field(default=None, max_length=250)
 
 
 class OrderItemOut(BaseModel):
@@ -70,6 +72,7 @@ class OrderItemOut(BaseModel):
     total_price: float
     is_shared: bool = False
     is_paid: bool = False
+    notes: Optional[str] = None
     product: Optional[ProductOut] = None
 
     class Config:
