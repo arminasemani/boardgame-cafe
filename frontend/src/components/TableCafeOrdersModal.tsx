@@ -125,6 +125,7 @@ export default function TableCafeOrdersModal({
       setHasMadeEdits(true);
       showToast('قلم کالا با موفقیت به سفارش میز افزوده شد', 'success');
       setQuantity(1);
+      setItemNotes('');
       setSelectedProductId('');
       await loadData();
       onSuccess();
@@ -344,6 +345,11 @@ export default function TableCafeOrdersModal({
                           )}
                         </div>
                         <div className="text-[11px] text-slate-500 font-mono">
+                          {(it as any).notes && (
+                            <div className="text-[11px] text-amber-800 bg-amber-50/80 border border-amber-200/60 rounded-md px-2 py-0.5 mb-1 whitespace-pre-line">
+                              📝 {(it as any).notes}
+                            </div>
+                          )}
                           فی: {formatPrice(it.unit_price)} × {toPersianDigits(it.quantity)} ={' '}
                           <strong className="text-slate-900 font-bold">{formatPrice(it.total_price)}</strong>
                         </div>
@@ -458,6 +464,21 @@ export default function TableCafeOrdersModal({
                   className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono text-left font-bold"
                 />
               </div>
+            </div>
+
+            {/* Per-Item Kitchen Notes (توضیحات آشپزخانه) */}
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                توضیحات آشپزخانه / بار (اختیاری - حداکثر ۲۵۰ کاراکتر):
+              </label>
+              <input
+                type="text"
+                maxLength={250}
+                placeholder="مثلاً: بدون سس، کم شکر آماده شود، بسیار برشته..."
+                value={itemNotes}
+                onChange={(e) => setItemNotes(e.target.value)}
+                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+              />
             </div>
 
             {/* Participant Allocation (if table has players) */}

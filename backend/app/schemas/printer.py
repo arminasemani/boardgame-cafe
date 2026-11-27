@@ -13,6 +13,7 @@ class KitchenPrinterBase(BaseModel):
     usb_interface: int = 0
     usb_in_endpoint: Optional[str] = None
     usb_out_endpoint: Optional[str] = None
+    os_printer_name: Optional[str] = None
     paper_width: str = Field(default="80mm")         # "80mm" | "58mm"
     is_active: bool = True
     is_kitchen_selected: bool = True
@@ -33,6 +34,7 @@ class KitchenPrinterUpdate(BaseModel):
     usb_interface: Optional[int] = None
     usb_in_endpoint: Optional[str] = None
     usb_out_endpoint: Optional[str] = None
+    os_printer_name: Optional[str] = None
     paper_width: Optional[str] = None
     is_active: Optional[bool] = None
     is_kitchen_selected: Optional[bool] = None
@@ -84,6 +86,11 @@ class KitchenTicketOut(BaseModel):
     created_by_id: Optional[int] = None
     created_at: datetime
     dispatched_at: Optional[datetime] = None
+    short_receipt_number: Optional[str] = None
+    recipient_name: Optional[str] = None
+    snapshot_json: Optional[str] = None
+    rendered_html: Optional[str] = None
+    resend_count: int = 0
     dispatches: List[KitchenTicketDispatchOut] = []
 
     class Config:

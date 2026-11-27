@@ -46,6 +46,14 @@ try:
             _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS custom_discount_amount DOUBLE PRECISION NOT NULL DEFAULT 0"))
             _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS membership_discount_amount DOUBLE PRECISION NOT NULL DEFAULT 0"))
             _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS discount_breakdown_json TEXT"))
+            # Migration 014: item notes, OS printers, immutable kitchen snapshots
+            _conn.execute(text("ALTER TABLE order_items ADD COLUMN IF NOT EXISTS notes VARCHAR(300)"))
+            _conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS os_printer_name VARCHAR(255)"))
+            _conn.execute(text("ALTER TABLE kitchen_tickets ADD COLUMN IF NOT EXISTS short_receipt_number VARCHAR(24)"))
+            _conn.execute(text("ALTER TABLE kitchen_tickets ADD COLUMN IF NOT EXISTS recipient_name VARCHAR(120)"))
+            _conn.execute(text("ALTER TABLE kitchen_tickets ADD COLUMN IF NOT EXISTS snapshot_json TEXT"))
+            _conn.execute(text("ALTER TABLE kitchen_tickets ADD COLUMN IF NOT EXISTS rendered_html TEXT"))
+            _conn.execute(text("ALTER TABLE kitchen_tickets ADD COLUMN IF NOT EXISTS resend_count INTEGER NOT NULL DEFAULT 0"))
         elif engine.dialect.name == "sqlite":
             for stmt in [
                 "ALTER TABLE invoices ADD COLUMN is_manual BOOLEAN NOT NULL DEFAULT 0",
@@ -77,6 +85,13 @@ try:
                 "ALTER TABLE invoices ADD COLUMN custom_discount_amount FLOAT NOT NULL DEFAULT 0",
                 "ALTER TABLE invoices ADD COLUMN membership_discount_amount FLOAT NOT NULL DEFAULT 0",
                 "ALTER TABLE invoices ADD COLUMN discount_breakdown_json TEXT",
+                "ALTER TABLE order_items ADD COLUMN notes VARCHAR(300)",
+                "ALTER TABLE kitchen_printers ADD COLUMN os_printer_name VARCHAR(255)",
+                "ALTER TABLE kitchen_tickets ADD COLUMN short_receipt_number VARCHAR(24)",
+                "ALTER TABLE kitchen_tickets ADD COLUMN recipient_name VARCHAR(120)",
+                "ALTER TABLE kitchen_tickets ADD COLUMN snapshot_json TEXT",
+                "ALTER TABLE kitchen_tickets ADD COLUMN rendered_html TEXT",
+                "ALTER TABLE kitchen_tickets ADD COLUMN resend_count INTEGER NOT NULL DEFAULT 0",
             ]:
                 try:
                     _conn.execute(text(stmt))

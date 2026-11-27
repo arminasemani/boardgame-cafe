@@ -6,12 +6,12 @@ from app.api.deps import get_db, get_current_user, require_admin
 from app.models.user import User
 from app.models.printer import KitchenPrinter
 from app.schemas.printer import KitchenPrinterCreate, KitchenPrinterUpdate, KitchenPrinterOut
-from app.services.kitchen_printer_service import test_printer_connection, discover_usb_printers
+from app.services.kitchen_printer_service import test_printer_connection, discover_usb_printers, discover_os_printers
 from app.services.audit_service import log_action
 
 router = APIRouter()
 
-VALID_CONNECTION_TYPES = ("network", "usb", "browser")
+VALID_CONNECTION_TYPES = ("network", "usb", "os", "browser")
 
 
 def _validate_printer_connection(
@@ -20,10 +20,13 @@ def _validate_printer_connection(
     usb_device_path: Optional[str],
     usb_vendor_id: Optional[str],
     usb_product_id: Optional[str],
+    os_printer_name: Optional[str] = None,
 ) -> None:
     ct = (connection_type or "network").strip().lower()
     if ct not in VALID_CONNECTION_TYPES:
         raise HTTPException(status_code=400, detail="نوع اتصال چاپگر نامعتبر است (network، usb یا browser)")
+    if ct == "os" and not (os_printer_name and os_printer_name.strip()):
+        raise HTTPException(status_code=400, detail="برای چاپگر سیستم‌عامل انتخاب نام چاپگر از لیست Devices & Printers الزامی است")
     if ct == "network" and not (ip_address and ip_address.strip()):
         raise HTTPException(status_code=400, detail="برای چاپگر شبکه وارد کردن آدرس IP الزامی است")
     if ct == "usb":
@@ -34,6 +37,14 @@ def _validate_printer_connection(
                 status_code=400,
                 detail="برای چاپگر USB باید مسیر دستگاه (مثلاً /dev/usb/lp0) یا شناسه Vendor/Product (VID/PID) مشخص شود",
             )
+
+
+@router.get("/os/discover")
+def discover_connected_os_printers(
+    current_user: User = Depends(require_admin),
+):
+    """دریافت لیست کامل چاپگرهای متصل سیستم‌عامل (Devices & Printers / CUPS)."""
+    return discover_os_printers()
 
 
 @router.get("/usb/discover")
@@ -69,6 +80,7 @@ def create_printer(
         payload.usb_device_path,
         payload.usb_vendor_id,
         payload.usb_product_id,
+        getattr(payload, 'os_printer_name', None),
     )
     printer = KitchenPrinter(
         name=payload.name.strip(),
@@ -81,6 +93,7 @@ def create_printer(
         usb_interface=int(payload.usb_interface or 0),
         usb_in_endpoint=payload.usb_in_endpoint.strip() if payload.usb_in_endpoint else None,
         usb_out_endpoint=payload.usb_out_endpoint.strip() if payload.usb_out_endpoint else None,
+        os_printer_name=payload.os_printer_name.strip() if getattr(payload, 'os_printer_name', None) else None,
         paper_width=payload.paper_width,
         is_active=payload.is_active,
         is_kitchen_selected=payload.is_kitchen_selected,
@@ -131,7 +144,8 @@ def update_printer(
     new_path = (payload.usb_device_path.strip() if payload.usb_device_path else None) if payload.usb_device_path is not None else getattr(printer, "usb_device_path", None)
     new_vid = (payload.usb_vendor_id.strip() if payload.usb_vendor_id else None) if payload.usb_vendor_id is not None else getattr(printer, "usb_vendor_id", None)
     new_pid = (payload.usb_product_id.strip() if payload.usb_product_id else None) if payload.usb_product_id is not None else getattr(printer, "usb_product_id", None)
-    _validate_printer_connection(new_ct, new_ip, new_path, new_vid, new_pid)
+    new_os = (payload.os_printer_name.strip() if payload.os_printer_name else None) if payload.os_printer_name is not None else getattr(printer, "os_printer_name", None)
+    _validate_printer_connection(new_ct, new_ip, new_path, new_vid, new_pid, new_os)
 
     if payload.name is not None:
         printer.name = payload.name.strip()
@@ -142,6 +156,7 @@ def update_printer(
     printer.usb_device_path = new_path
     printer.usb_vendor_id = new_vid
     printer.usb_product_id = new_pid
+    printer.os_printer_name = new_os
     if payload.usb_interface is not None:
         printer.usb_interface = int(payload.usb_interface)
     if payload.usb_in_endpoint is not None:

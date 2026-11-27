@@ -1240,176 +1240,86 @@ def print_provisional_table_invoice_html(
 ):
     """
     چاپ پیش‌فاکتور موقت (قبل از تسویه) برای میز فعال بردگیم یا غیربردگیم.
-    کاملاً فقط-خواندنی است و میز یا نشست را تسویه، بسته یا تغییر نمی‌دهد.
-    در دسترس تمامی سطوح دسترسی پرسنل (مدیر کل، مدیر کافه، بازی‌یار و سالن‌دار).
+    از همان قالب واحد فاکتور نهایی (render_unified_invoice_html) استفاده می‌کند تا چیدمان،
+    فونت، اعداد، محاسبات و RTL دقیقاً یکسان باشند. کاملاً فقط-خواندنی است.
     """
-    import html as _html
     from fastapi.responses import HTMLResponse
     from app.models.setting import AppSetting
-    from app.services.print_template_service import get_print_template_settings, get_css_font_stack
+    from app.services.print_template_service import get_print_template_settings
+    from app.services.invoice_renderer import render_unified_invoice_html
     from app.core.jalali import format_datetime_shamsi
 
     preview = _build_provisional_preview_for_table(db, table_id)
     cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
-    cafe_name = _html.escape((cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or "کافه بردگیم")
+    cafe_name = (cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or "کافه بردگیم"
     tpl_cfg = get_print_template_settings(db)
-    css_font = get_css_font_stack(tpl_cfg["invoice_font_family"])
-    font_pt = tpl_cfg["invoice_font_size"]
 
-    _fa_digits = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
-    def _fa(v): return str(v).translate(_fa_digits)
-    def _price(v):
-        fv = float(v or 0.0)
-        s = f"{int(fv):,}" if fv.is_integer() else f"{fv:,.2f}".rstrip("0").rstrip(".")
-        return _fa(s)
-
-    now_fa = _fa(format_datetime_shamsi(datetime.now()))
-    table_lbl = _html.escape(str(preview.get("table_name") or f"میز {_fa(preview.get('table_number', table_id))}"))
     customers_list = preview.get("customers") or []
-    cust_lbl = _html.escape("، ".join(c.get("name", "") for c in customers_list if c.get("name")) or "مشتری مهمان")
+    cust_name = "، ".join(c.get("name", "") for c in customers_list if c.get("name")) or "مشتری مهمان"
+    cust_phone = customers_list[0].get("phone", "") if customers_list else ""
 
-    rows_html = ""
-    row_no = 0
-    participants = [p for p in (preview.get("participants") or []) if not p.get("is_settled")]
-    game_fee = float(preview.get("game_fee") or 0.0)
-    if game_fee > 0 or participants:
-        row_no += 1
-        p_count = len(participants) if participants else 1
-        unit_avg = game_fee / max(1, p_count)
-        rows_html += f"""
-        <tr>
-          <td class="col-idx">{_fa(row_no)}</td>
-          <td class="col-title"><strong>ورودی بردگیم ({_fa(p_count)} نفر)</strong></td>
-          <td class="col-qty">{_fa(p_count)} نفر</td>
-          <td class="col-num">{_price(unit_avg)}</td>
-          <td class="col-num col-total">{_price(game_fee)}</td>
-        </tr>"""
+    players_payload = []
+    for p in (preview.get("participants") or []):
+        if p.get("is_settled"):
+            continue
+        players_payload.append({
+            "name": p.get("name") or "بازیکن",
+            "membershipStatus": "member" if p.get("is_club_member") else "guest",
+            "duration": p.get("billable_minutes") or p.get("actual_minutes") or 0,
+            "durationUnit": "minutes",
+            "finalAmount": float(p.get("total_charge") or p.get("fee") or 0.0),
+        })
 
+    items_payload = []
     for gs in (preview.get("game_services_items") or []):
         if gs.get("is_paid"):
             continue
-        row_no += 1
-        title = _html.escape(str(gs.get("title") or gs.get("name") or "خدمت بازی"))
-        qty = int(gs.get("quantity") or 1)
-        tot = float(gs.get("total_price") or 0.0)
-        unit_p = float(gs.get("unit_price") or (tot / max(1, qty)))
-        rows_html += f"""
-        <tr>
-          <td class="col-idx">{_fa(row_no)}</td>
-          <td class="col-title">{title}</td>
-          <td class="col-qty">{_fa(qty)} عدد</td>
-          <td class="col-num">{_price(unit_p)}</td>
-          <td class="col-num col-total">{_price(tot)}</td>
-        </tr>"""
-
+        items_payload.append({
+            "title": gs.get("title") or gs.get("name") or "خدمت بازی",
+            "quantity": gs.get("quantity") or 1,
+            "unit_price": gs.get("unit_price") or gs.get("total_price") or 0,
+            "total_price": gs.get("total_price") or 0,
+        })
     for it in (preview.get("orders_items") or preview.get("orders") or []):
         if it.get("is_paid"):
             continue
-        row_no += 1
-        title = _html.escape(str(it.get("product_name") or it.get("persian_name") or it.get("title") or "آیتم کافه"))
-        qty = int(it.get("quantity") or 1)
-        tot = float(it.get("total_price") or 0.0)
-        unit_p = float(it.get("unit_price") or (tot / max(1, qty)))
-        rows_html += f"""
-        <tr>
-          <td class="col-idx">{_fa(row_no)}</td>
-          <td class="col-title">{title}</td>
-          <td class="col-qty">{_fa(qty)} عدد</td>
-          <td class="col-num">{_price(unit_p)}</td>
-          <td class="col-num col-total">{_price(tot)}</td>
-        </tr>"""
+        items_payload.append({
+            "title": it.get("product_name") or it.get("persian_name") or it.get("title") or "آیتم کافه",
+            "quantity": it.get("quantity") or 1,
+            "unit_price": it.get("unit_price") or it.get("total_price") or 0,
+            "total_price": it.get("total_price") or 0,
+        })
 
-    if not rows_html:
-        rows_html = '<tr><td colspan="5" style="text-align:center;padding:8px;color:#64748b;">هنوز آیتم یا هزینه‌ای ثبت نشده است</td></tr>'
-
-    subtotal = float(preview.get("subtotal") or 0.0)
-    disc_amt = float(preview.get("discount_amount") or 0.0)
-    tax_amt = float(preview.get("tax_amount") or 0.0)
-    tax_lbl = _html.escape(str(preview.get("tax_label") or "مالیات ارزش افزوده"))
-    final_amt = float(preview.get("final_amount") or 0.0)
-
-    disc_html = f'<div class="summary-row"><span>تخفیف باشگاه مشتریان:</span><span class="num">- {_price(disc_amt)} تومان</span></div>' if disc_amt > 0 else ""
-    tax_html = f'<div class="summary-row"><span>{tax_lbl}:</span><span class="num">{_price(tax_amt)} تومان</span></div>' if tax_amt > 0 else ""
-
-    html_doc = f"""<!DOCTYPE html>
-<html lang="fa" dir="rtl">
-<head>
-  <meta charset="utf-8" />
-  <title>پیش‌فاکتور {table_lbl} | {cafe_name}</title>
-  <style>
-    @page {{ size: 80mm auto; margin: 1.5mm 2mm; }}
-    * {{ box-sizing: border-box; }}
-    body {{
-      font-family: {css_font};
-      font-size: {font_pt}pt;
-      background: #f8fafc; color: #0f172a; margin: 0; padding: 16px; direction: rtl;
-    }}
-    .sheet {{
-      width: 76mm; margin: 0 auto; background: #fff; border: 1px solid #cbd5e1;
-      border-radius: 8px; padding: 10px;
-    }}
-    .hdr {{ text-align: center; border-bottom: 1.5px solid #0f172a; padding-bottom: 6px; margin-bottom: 6px; }}
-    .hdr h1 {{ margin: 0; font-size: 1.25em; font-weight: 900; }}
-    .badge {{
-      display: inline-block; margin-top: 4px; padding: 2px 8px; border-radius: 999px;
-      background: #fef3c7; border: 1px solid #f59e0b; color: #78350f; font-weight: 800; font-size: 0.82em;
-    }}
-    .meta {{ font-size: 0.85em; color: #334155; margin-bottom: 6px; line-height: 1.6; }}
-    table {{ width: 100%; border-collapse: collapse; table-layout: fixed; margin: 6px 0; }}
-    th, td {{ border-bottom: 1px dashed #cbd5e1; padding: 3px 2px; vertical-align: top; }}
-    th {{ background: #f1f5f9; font-weight: 800; font-size: 0.82em; }}
-    .col-idx {{ width: 9%; text-align: center; }}
-    .col-title {{ width: 37%; word-break: break-word; }}
-    .col-qty {{ width: 14%; text-align: center; white-space: nowrap; }}
-    .col-num {{ width: 20%; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 0.88em; }}
-    .col-total {{ font-weight: 800; }}
-    .summary-row {{ display: flex; justify-content: space-between; padding: 2px 0; font-size: 0.92em; }}
-    .num {{ font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 700; }}
-    .grand {{ border-top: 1.5px solid #0f172a; margin-top: 4px; padding-top: 5px; font-weight: 900; font-size: 1.08em; }}
-    .note {{ margin-top: 8px; text-align: center; font-size: 0.8em; color: #475569; border-top: 1px dashed #94a3b8; padding-top: 5px; }}
-    .actions {{ text-align: center; margin-top: 14px; }}
-    .btn {{ background: #92400e; color: #fff; border: none; padding: 8px 18px; border-radius: 8px; font-family: inherit; font-weight: 800; cursor: pointer; }}
-    @media print {{
-      body {{ background: #fff !important; padding: 0 !important; }}
-      .sheet {{ width: 100%; border: none; border-radius: 0; padding: 0; }}
-      .actions {{ display: none !important; }}
-    }}
-  </style>
-</head>
-<body>
-  <div class="sheet">
-    <div class="hdr">
-      <h1>{cafe_name}</h1>
-      <div class="badge">پیش‌فاکتور موقت — تسویه‌نشده</div>
-    </div>
-    <div class="meta">
-      <div><strong>میز:</strong> {table_lbl}</div>
-      <div><strong>مشتری:</strong> {cust_lbl}</div>
-      <div><strong>زمان چاپ:</strong> {now_fa}</div>
-    </div>
-    <table>
-      <thead>
-        <tr>
-          <th class="col-idx">#</th>
-          <th class="col-title" style="text-align:right;">شرح</th>
-          <th class="col-qty">تعداد</th>
-          <th class="col-num">فی</th>
-          <th class="col-num">جمع</th>
-        </tr>
-      </thead>
-      <tbody>{rows_html}</tbody>
-    </table>
-    <div class="summary-row"><span>جمع کل:</span><span class="num">{_price(subtotal)} تومان</span></div>
-    {disc_html}
-    {tax_html}
-    <div class="summary-row grand"><span>مبلغ فعلی قابل پرداخت:</span><span class="num">{_price(final_amt)} تومان</span></div>
-    <div class="note">این برگ صرفاً پیش‌فاکتور موقت قبل از تسویه است و میز همچنان باز می‌باشد.</div>
-  </div>
-  <div class="actions">
-    <button class="btn" onclick="window.print()">🖨️ چاپ پیش‌فاکتور</button>
-  </div>
-</body>
-</html>"""
+    invoice_data = {
+        "cafe_name": cafe_name,
+        "invoice_number": "",
+        "table_display": preview.get("table_name") or f"میز {preview.get('table_number', table_id)}",
+        "customer_name": cust_name,
+        "customer_phone": cust_phone,
+        "date_fa": format_datetime_shamsi(datetime.now()),
+        "payment_method_display": "",
+        "is_voided": False,
+        "is_provisional": True,
+        "players": players_payload,
+        "game_service_fee": float(preview.get("game_fee") or 0.0),
+        "items": items_payload,
+        "subtotal": float(preview.get("subtotal") or 0.0),
+        "discount_amount": float(preview.get("discount_amount") or 0.0),
+        "membership_discount_amount": float(preview.get("discount_amount") or 0.0),
+        "custom_discount_amount": 0.0,
+        "tax_enabled": bool(preview.get("tax_enabled")),
+        "tax_rate": float(preview.get("tax_rate") or 0.0),
+        "tax_amount": float(preview.get("tax_amount") or 0.0),
+        "tax_label": preview.get("tax_label") or "مالیات ارزش افزوده",
+        "final_amount": float(preview.get("final_amount") or 0.0),
+        "show_print_button": True,
+    }
+    html_doc = render_unified_invoice_html(
+        invoice_data,
+        font_family=tpl_cfg["invoice_font_family"],
+        font_size=tpl_cfg["invoice_font_size"],
+        paper_width="80mm",
+    )
     return HTMLResponse(content=html_doc)
 
 
