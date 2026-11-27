@@ -6,7 +6,13 @@ class KitchenPrinterBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     ip_address: Optional[str] = None
     port: int = Field(default=9100, ge=1, le=65535)
-    connection_type: str = Field(default="network")  # "network" | "browser"
+    connection_type: str = Field(default="network")  # "network" | "usb" | "browser"
+    usb_vendor_id: Optional[str] = None
+    usb_product_id: Optional[str] = None
+    usb_device_path: Optional[str] = None
+    usb_interface: int = 0
+    usb_in_endpoint: Optional[str] = None
+    usb_out_endpoint: Optional[str] = None
     paper_width: str = Field(default="80mm")         # "80mm" | "58mm"
     is_active: bool = True
     is_kitchen_selected: bool = True
@@ -21,6 +27,12 @@ class KitchenPrinterUpdate(BaseModel):
     ip_address: Optional[str] = None
     port: Optional[int] = Field(None, ge=1, le=65535)
     connection_type: Optional[str] = None
+    usb_vendor_id: Optional[str] = None
+    usb_product_id: Optional[str] = None
+    usb_device_path: Optional[str] = None
+    usb_interface: Optional[int] = None
+    usb_in_endpoint: Optional[str] = None
+    usb_out_endpoint: Optional[str] = None
     paper_width: Optional[str] = None
     is_active: Optional[bool] = None
     is_kitchen_selected: Optional[bool] = None

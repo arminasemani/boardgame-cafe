@@ -162,6 +162,9 @@ class SessionOut(BaseModel):
 class CheckoutCreate(BaseModel):
     payment_method: str = "card"
     custom_discount_amount: float = Field(default=0.0, ge=0)
+    discount_target: Optional[str] = "invoice"
+    discount_type: Optional[str] = "fixed"
+    discount_value: Optional[float] = None
     customer_id: Optional[int] = None
     customer_ids: Optional[List[int]] = None
     notes: Optional[str] = None

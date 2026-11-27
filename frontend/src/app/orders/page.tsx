@@ -46,6 +46,48 @@ export default function OrdersPage() {
   const [isNewCategoryMode, setIsNewCategoryMode] = useState(false);
   const [newProdAvailable, setNewProdAvailable] = useState(true);
   const [addingProduct, setAddingProduct] = useState(false);
+  const [exportingHtmlMenu, setExportingHtmlMenu] = useState(false);
+  const [showHtmlExportMenu, setShowHtmlExportMenu] = useState(false);
+  const [selectedExportCategories, setSelectedExportCategories] = useState<string[]>([]);
+
+  const activeCategoryNames = useMemo(() => {
+    return Array.from(
+      new Set(products.filter((p) => p.is_available !== false).map((p) => p.category).filter(Boolean))
+    );
+  }, [products]);
+
+  function openHtmlExportMenu() {
+    if (!showHtmlExportMenu) {
+      setSelectedExportCategories((prev) => {
+        const valid = prev.filter((c) => activeCategoryNames.includes(c));
+        return valid.length > 0 ? valid : activeCategoryNames;
+      });
+    }
+    setShowHtmlExportMenu((v) => !v);
+  }
+
+  function toggleExportCategory(cat: string) {
+    setSelectedExportCategories((prev) =>
+      prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+    );
+  }
+
+  async function handleExportHtmlMenu() {
+    if (activeCategoryNames.length > 0 && selectedExportCategories.length === 0) {
+      showToast('لطفاً حداقل یک دسته‌بندی برای نمایش در منوی HTML انتخاب کنید', 'error');
+      return;
+    }
+    setExportingHtmlMenu(true);
+    try {
+      await api.products.exportHtmlMenu(selectedExportCategories);
+      showToast('فایل منوی HTML عمومی با موفقیت دانلود شد', 'success');
+      setShowHtmlExportMenu(false);
+    } catch (err: any) {
+      showToast(err?.message || 'خطا در خروجی گرفتن منوی HTML', 'error');
+    } finally {
+      setExportingHtmlMenu(false);
+    }
+  }
 
   // Edit Order Items State (Section 9)
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
@@ -274,9 +316,10 @@ export default function OrdersPage() {
 
   const isMgmt = canAccessManagement(user?.role);
 
+  const activeMenuProducts = products.filter((p) => p.is_available !== false);
   const filteredProducts = activeCategory === 'ALL'
-    ? products
-    : products.filter((p) => p.category === activeCategory);
+    ? activeMenuProducts
+    : activeMenuProducts.filter((p) => p.category === activeCategory);
 
   const dynamicCategories = useMemo(() => {
     const unique = Array.from(new Set(products.map((p) => p.category))).filter(Boolean);
@@ -588,13 +631,81 @@ export default function OrdersPage() {
                 امکان افزودن آیتم جدید در گروه مشخص یا ایجاد گروه جدید، و تغییر قیمت اقلام منو
               </p>
             </div>
-            <button
-              type="button"
-              onClick={openAddProductModal}
-              className="py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center gap-1.5"
-            >
-              <span>➕</span> افزودن آیتم جدید به منو
-            </button>
+            <div className="flex flex-wrap items-center gap-2 relative">
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={openHtmlExportMenu}
+                  disabled={exportingHtmlMenu}
+                  className="py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center gap-1.5"
+                  title="انتخاب دسته‌بندی‌ها و دانلود فایل HTML مستقل منوی دیجیتال"
+                >
+                  <span>🌐</span> {exportingHtmlMenu ? 'در حال تولید...' : 'خروجی منوی HTML'} <span>▾</span>
+                </button>
+                {showHtmlExportMenu && (
+                  <div className="absolute left-0 mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl p-3.5 z-40 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                      <span className="font-extrabold text-slate-800">دسته‌بندی‌های منوی دیجیتال</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedExportCategories(
+                            selectedExportCategories.length === activeCategoryNames.length ? [] : activeCategoryNames
+                          )
+                        }
+                        className="text-[11px] font-bold text-indigo-600 hover:underline"
+                      >
+                        {selectedExportCategories.length === activeCategoryNames.length ? 'لغو همه' : 'انتخاب همه'}
+                      </button>
+                    </div>
+                    {activeCategoryNames.length === 0 ? (
+                      <div className="text-slate-400 text-center py-2">دسته‌بندی فعالی یافت نشد</div>
+                    ) : (
+                      <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
+                        {activeCategoryNames.map((cat) => (
+                          <label
+                            key={cat}
+                            className="flex items-center gap-2 cursor-pointer hover:bg-slate-50 p-1 rounded-lg"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedExportCategories.includes(cat)}
+                              onChange={() => toggleExportCategory(cat)}
+                              className="w-3.5 h-3.5 rounded text-indigo-600"
+                            />
+                            <span className="font-bold text-slate-700">{cat}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setShowHtmlExportMenu(false)}
+                        className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold"
+                      >
+                        بستن
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportHtmlMenu}
+                        disabled={exportingHtmlMenu || selectedExportCategories.length === 0}
+                        className="flex-1 py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-extrabold"
+                      >
+                        {exportingHtmlMenu ? 'در حال دانلود...' : '📥 دانلود HTML'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={openAddProductModal}
+                className="py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center gap-1.5"
+              >
+                <span>➕</span> افزودن آیتم جدید به منو
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
@@ -658,7 +769,7 @@ export default function OrdersPage() {
               <input
                 type="number"
                 min="0"
-                step="1000"
+                step="any"
                 required
                 value={editProdPrice}
                 onChange={(e) => setEditProdPrice(Number(e.target.value))}
@@ -773,7 +884,7 @@ export default function OrdersPage() {
               <input
                 type="number"
                 min="0"
-                step="1000"
+                step="any"
                 required
                 placeholder="مثلاً: 85000"
                 value={newProdPrice}

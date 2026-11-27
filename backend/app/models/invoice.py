@@ -24,6 +24,12 @@ class Invoice(Base):
     game_service_fee = Column(Float, default=0.0, nullable=False)
     orders_fee = Column(Float, default=0.0, nullable=False)
     discount_amount = Column(Float, default=0.0, nullable=False)
+    discount_target = Column(String(30), default="invoice", nullable=True)
+    discount_type = Column(String(20), default="fixed", nullable=True)
+    discount_value = Column(Float, default=0.0, nullable=False)
+    custom_discount_amount = Column(Float, default=0.0, nullable=False)
+    membership_discount_amount = Column(Float, default=0.0, nullable=False)
+    discount_breakdown_json = Column(Text, nullable=True)
     final_amount = Column(Float, default=0.0, nullable=False)
     points_earned = Column(Integer, default=0, nullable=False)
 

@@ -119,7 +119,7 @@ seed_database() {
 # 7. Main startup routine
 start_services() {
     local NO_CACHE=""
-    if [ "$1" == "--build" ] || [ "$1" == "-b" ] || [ "$1" == "--reset" ] || [ "$1" == "reset" ]; then
+    if [ "$1" == "--reset" ] || [ "$1" == "reset" ]; then
         NO_CACHE="--no-cache"
         log_info "گزینه بیلد مجدد و ریست پایگاه‌داده فعال شد..."
         log_info "در حال توقف کانتینرها و حذف کامل والیوم دیتابیس (docker compose down -v)..."
@@ -275,6 +275,10 @@ case "$1" in
         detect_docker
         seed_database
         ;;
+    --update|update)
+        shift
+        exec bash "$PROJECT_DIR/update.sh" "$@"
+        ;;
     --restart|restart)
         detect_docker
         log_info "در حال راه‌اندازی مجدد سرویس‌ها..."
@@ -286,7 +290,8 @@ case "$1" in
         echo "راهنمای استفاده از اسکریپت start.sh:"
         echo ""
         echo "  ./start.sh           راه‌اندازی خودکار تمامی سرویس‌ها با داکر"
-        echo "  ./start.sh --build   بیلد مجدد بدون کش و ریست کامل اطلاعات دیتابیس"
+        echo "  ./start.sh --update  بروزرسانی امن (حفظ دیتابیس، لایسنس و چاپگرها + بکاپ و Rollback)"
+        echo "  ./start.sh --build   بیلد مجدد بدون حذف اطلاعات دیتابیس"
         echo "  ./start.sh --reset   پاک‌سازی کامل دیتابیس و راه‌اندازی تازه سامانه"
         echo "  ./start.sh --seed    راه‌اندازی مجدد و تنظیم کاربر مدیر
   ./start.sh --tunnel  نمایش آدرس امن اینترنتی Cloudflare Tunnel برای دسترسی از راه دور

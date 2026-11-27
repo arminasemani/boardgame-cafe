@@ -155,6 +155,52 @@ export const api = {
       return request<any[]>(`/tables${qs ? `?${qs}` : ''}`);
     },
     getVisual: () => request<any[]>('/tables/visual'),
+    printProvisionalDefault: (tableId: number) =>
+      request<any>(`/tables/${tableId}/provisional-invoice/print-default`, { method: 'POST' }),
+    openProvisionalInvoicePrint: async (tableId: number) => {
+      const token = getToken();
+      const base = getBaseUrl();
+      const res = await fetch(`${base}/tables/${tableId}/provisional-invoice/print`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        let msg = 'خطا در دریافت پیش‌فاکتور میز';
+        try {
+          const j = await res.json();
+          if (j?.detail) msg = String(j.detail);
+        } catch {}
+        throw new Error(msg);
+      }
+      const htmlText = await res.text();
+      // Print in-place via a hidden iframe — NEVER open a new browser tab/popup
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.style.visibility = 'hidden';
+      document.body.appendChild(iframe);
+      const doc = iframe.contentWindow?.document;
+      if (doc && iframe.contentWindow) {
+        doc.open();
+        doc.write(htmlText);
+        doc.close();
+        setTimeout(() => {
+          try {
+            iframe.contentWindow?.focus();
+            iframe.contentWindow?.print();
+          } catch {}
+          setTimeout(() => {
+            try { iframe.remove(); } catch {}
+          }, 1500);
+        }, 250);
+      } else {
+        iframe.remove();
+      }
+      return true;
+    },
     create: (data: any) => request<any>('/tables', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: any) => request<any>(`/tables/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     updateHourlyRate: (tableId: number, hourlyRate: number | null) =>
@@ -442,7 +488,47 @@ export const api = {
   },
 
   products: {
-    list: (category?: string) => request<any[]>(`/products${category ? `?category=${category}` : ''}`),
+    list: (categoryOrParams?: string | { category?: string; available_only?: boolean }) => {
+      if (!categoryOrParams) return request<any[]>('/products');
+      if (typeof categoryOrParams === 'string') {
+        return request<any[]>(`/products?category=${encodeURIComponent(categoryOrParams)}`);
+      }
+      const q = new URLSearchParams();
+      if (categoryOrParams.category) q.append('category', categoryOrParams.category);
+      if (categoryOrParams.available_only) q.append('available_only', 'true');
+      const qs = q.toString();
+      return request<any[]>(`/products${qs ? `?${qs}` : ''}`);
+    },
+    exportHtmlMenu: async (categories?: string[]) => {
+      const token = getToken();
+      const base = getBaseUrl();
+      const q = new URLSearchParams();
+      if (categories && categories.length > 0) {
+        categories.forEach((c) => q.append('categories', c));
+      }
+      const qs = q.toString();
+      const res = await fetch(`${base}/products/export/html-menu${qs ? `?${qs}` : ''}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        let msg = 'خطا در تولید فایل منوی HTML';
+        try {
+          const j = await res.json();
+          if (j?.detail) msg = String(j.detail);
+        } catch {}
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'cafe-menu.html';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      return true;
+    },
     create: (data: any) => request<any>('/products', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: any) => request<any>(`/products/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (id: number) => request<any>(`/products/${id}`, { method: 'DELETE' }),
@@ -669,6 +755,13 @@ export const api = {
   settings: {
     get: () => request<any>('/settings'),
     update: (data: any) => request<any>('/settings', { method: 'PUT', body: JSON.stringify(data) }),
+    getPrintTemplates: () => request<any>('/settings/print-templates'),
+    updatePrintTemplates: (data: {
+      invoice_font_family?: string;
+      invoice_font_size?: number;
+      receipt_font_family?: string;
+      receipt_font_size?: number;
+    }) => request<any>('/settings/print-templates', { method: 'PUT', body: JSON.stringify(data) }),
   },
 
   audit: {
@@ -970,6 +1063,7 @@ export const api = {
       request<any>(`/printers/${id}`, { method: 'DELETE' }),
     test: (id: number) =>
       request<any>(`/printers/${id}/test`, { method: 'POST' }),
+    discoverUsb: () => request<{ devices: any[]; pyusb_available: boolean; message: string }>('/printers/usb/discover'),
   },
 
   kitchenTickets: {

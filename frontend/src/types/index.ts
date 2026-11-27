@@ -538,7 +538,13 @@ export interface KitchenPrinter {
   name: string;
   ip_address?: string;
   port: number;
-  connection_type: 'network' | 'browser';
+  connection_type: 'network' | 'usb' | 'browser';
+  usb_vendor_id?: string | null;
+  usb_product_id?: string | null;
+  usb_device_path?: string | null;
+  usb_interface?: number;
+  usb_in_endpoint?: string | null;
+  usb_out_endpoint?: string | null;
   paper_width: '80mm' | '58mm' | string;
   is_active: boolean;
   is_kitchen_selected: boolean;

@@ -33,6 +33,8 @@ export default function CheckoutModal({
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [customDiscount, setCustomDiscount] = useState<number>(0);
+  const [discountTarget, setDiscountTarget] = useState<'boardgame' | 'cafe' | 'invoice'>('invoice');
+  const [discountType, setDiscountType] = useState<'fixed' | 'percent'>('fixed');
   const [taxEnabled, setTaxEnabled] = useState<boolean>(true);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -321,7 +323,10 @@ export default function CheckoutModal({
       if (effectiveSessionId > 0) {
         res = await api.sessions.checkout(effectiveSessionId, {
           payment_method: paymentMethod,
-          custom_discount_amount: customDiscount || 0,
+          custom_discount_amount: calculatedCustomDiscount,
+          discount_target: effectiveSessionId > 0 ? discountTarget : 'cafe',
+          discount_type: discountType,
+          discount_value: customDiscount || 0,
           customer_ids: customerIds.length > 0 ? customerIds : undefined,
           notes: notes || undefined,
           selected_participant_ids: selectedParticipantIds,
@@ -333,7 +338,10 @@ export default function CheckoutModal({
       } else if (effectiveTableId > 0) {
         res = await api.tables.checkout(effectiveTableId, {
           payment_method: paymentMethod,
-          custom_discount_amount: customDiscount || 0,
+          custom_discount_amount: calculatedCustomDiscount,
+          discount_target: effectiveSessionId > 0 ? discountTarget : 'cafe',
+          discount_type: discountType,
+          discount_value: customDiscount || 0,
           customer_id: customerIds[0] || preview?.customer_id || undefined,
           notes: notes || undefined,
           selected_order_item_ids: selectedOrderItemIds,
@@ -562,9 +570,24 @@ export default function CheckoutModal({
               </div>
               
               {discountAmount > 0 && (
-                <div className="flex justify-between text-emerald-800 print:text-black font-bold">
-                  <span>تخفیف (باشگاه مشتریان / تخفیف ویژه):</span>
-                  <span className="font-mono font-bold">- {formatPrice(discountAmount)}</span>
+                <div className="space-y-0.5 text-emerald-800 print:text-black font-bold">
+                  {(settledResult.membership_discount_amount || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span>تخفیف سطح عضویت باشگاه:</span>
+                      <span className="font-mono font-bold">- {formatPrice(settledResult.membership_discount_amount)}</span>
+                    </div>
+                  )}
+                  {(settledResult.custom_discount_amount || 0) > 0 ? (
+                    <div className="flex justify-between">
+                      <span>{settledResult.discount_summary_fa || customDiscountSummaryFa || 'تخفیف ویژه تسویه'}:</span>
+                      <span className="font-mono font-bold">- {formatPrice(settledResult.custom_discount_amount)}</span>
+                    </div>
+                  ) : (settledResult.membership_discount_amount || 0) === 0 ? (
+                    <div className="flex justify-between">
+                      <span>تخفیف (باشگاه مشتریان / تخفیف ویژه):</span>
+                      <span className="font-mono font-bold">- {formatPrice(discountAmount)}</span>
+                    </div>
+                  ) : null}
                 </div>
               )}
 
@@ -642,7 +665,33 @@ export default function CheckoutModal({
   }, 0);
 
   const selectedSubtotal = selectedGameFee + selectedGameServicesFee + selectedOrdersFee;
-  const totalDiscount = selectedMembershipDiscount + (Number(customDiscount) || 0);
+  const totalBoardgameCharge = selectedGameFee + selectedGameServicesFee;
+  const effectiveDiscountTarget = effectiveSessionId > 0 ? discountTarget : 'cafe';
+  const discountTargetBase =
+    effectiveDiscountTarget === 'boardgame'
+      ? Math.max(0, totalBoardgameCharge - selectedMembershipDiscount)
+      : effectiveDiscountTarget === 'cafe'
+      ? selectedOrdersFee
+      : Math.max(0, selectedSubtotal - selectedMembershipDiscount);
+  const rawDiscVal = Math.max(0, Number(customDiscount) || 0);
+  const calculatedCustomDiscount =
+    rawDiscVal <= 0 || discountTargetBase <= 0
+      ? 0
+      : discountType === 'percent'
+      ? Math.min(discountTargetBase, Math.round((discountTargetBase * Math.min(100, rawDiscVal)) / 100))
+      : Math.min(discountTargetBase, rawDiscVal);
+  const discountTargetLabels: Record<string, string> = {
+    boardgame: 'هزینه بردگیم',
+    cafe: 'هزینه کافه',
+    invoice: 'کل فاکتور',
+  };
+  const customDiscountSummaryFa =
+    calculatedCustomDiscount > 0
+      ? discountType === 'percent'
+        ? `تخفیف ${toPersianDigits(Math.min(100, rawDiscVal))}٪ روی ${discountTargetLabels[effectiveDiscountTarget]}`
+        : `تخفیف مبلغ ثابت روی ${discountTargetLabels[effectiveDiscountTarget]}`
+      : '';
+  const totalDiscount = selectedMembershipDiscount + calculatedCustomDiscount;
   const taxableBase = Math.max(0, selectedSubtotal - totalDiscount);
   const taxRate = preview?.tax_available ? (preview?.tax_rate || 0) : 0;
   const taxAmount = taxEnabled && preview?.tax_available ? Math.round(taxableBase * (taxRate / 100)) : 0;
@@ -1336,16 +1385,56 @@ export default function CheckoutModal({
                 </div>
               )}
 
-              {/* Custom discount */}
-              <div className="flex justify-between items-center pt-1">
-                <span className="text-slate-600">تخفیف مازاد دستی:</span>
-                <input
-                  type="number"
-                  placeholder="مبلغ تخفیف (تومان)"
-                  value={customDiscount || ''}
-                  onChange={(e) => setCustomDiscount(Number(e.target.value))}
-                  className="w-32 px-2 py-1 text-xs border border-slate-200 rounded-lg text-left"
-                />
+              {/* Targeted Settlement Discount (Boardgame / Cafe / Entire Invoice — Fixed or Percent) */}
+              <div className="p-3 bg-emerald-50/50 border border-emerald-200/80 rounded-xl space-y-2">
+                <div className="font-extrabold text-emerald-950 text-xs flex items-center justify-between">
+                  <span>🏷️ تخفیف تسویه (مبلغ ثابت یا درصدی)</span>
+                  {calculatedCustomDiscount > 0 && (
+                    <span className="font-mono text-emerald-700">- {formatPrice(calculatedCustomDiscount)}</span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select
+                    value={effectiveDiscountTarget}
+                    disabled={effectiveSessionId <= 0}
+                    onChange={(e) => setDiscountTarget(e.target.value as 'boardgame' | 'cafe' | 'invoice')}
+                    className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-bold"
+                  >
+                    {effectiveSessionId > 0 && <option value="boardgame">هزینه بردگیم</option>}
+                    <option value="cafe">هزینه کافه</option>
+                    {effectiveSessionId > 0 && <option value="invoice">کل فاکتور</option>}
+                  </select>
+                  <select
+                    value={discountType}
+                    onChange={(e) => {
+                      setDiscountType(e.target.value as 'fixed' | 'percent');
+                      setCustomDiscount(0);
+                    }}
+                    className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-bold"
+                  >
+                    <option value="fixed">مبلغ ثابت (تومان)</option>
+                    <option value="percent">درصدی (٪)</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    max={discountType === 'percent' ? 100 : undefined}
+                    step="any"
+                    placeholder={discountType === 'percent' ? 'درصد (۰ تا ۱۰۰)' : 'مبلغ (تومان)'}
+                    value={customDiscount || ''}
+                    onChange={(e) => {
+                      const v = Math.max(0, Number(e.target.value) || 0);
+                      setCustomDiscount(discountType === 'percent' ? Math.min(100, v) : v);
+                    }}
+                    className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-left font-mono font-bold"
+                  />
+                </div>
+                {customDiscountSummaryFa && (
+                  <div className="flex justify-between text-[11px] font-bold text-emerald-800 pt-0.5">
+                    <span>{customDiscountSummaryFa}:</span>
+                    <span className="font-mono">- {formatPrice(calculatedCustomDiscount)}</span>
+                  </div>
+                )}
               </div>
 
               {/* Tax Toggle (only if globally available) */}

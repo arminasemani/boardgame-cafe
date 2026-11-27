@@ -86,6 +86,11 @@ def create_order(
         prod = db.query(Product).filter(Product.id == it.product_id).first()
         if not prod:
             raise HTTPException(status_code=404, detail=f"کالای با شناسه {it.product_id} یافت نشد")
+        if not bool(getattr(prod, "is_available", True)):
+            raise HTTPException(
+                status_code=400,
+                detail=f"کالای «{prod.persian_name}» در حال حاضر در منو غیرفعال است و امکان ثبت سفارش برای آن وجود ندارد"
+            )
         
         unit_p = it.unit_price if it.unit_price is not None else prod.price
         qty = int(it.quantity) if (it.quantity and it.quantity > 0) else 1
@@ -187,6 +192,11 @@ def add_item_to_order(
     prod = db.query(Product).filter(Product.id == item_in.product_id).first()
     if not prod:
         raise HTTPException(status_code=404, detail="کالا یافت نشد")
+    if not bool(getattr(prod, "is_available", True)):
+        raise HTTPException(
+            status_code=400,
+            detail=f"کالای «{prod.persian_name}» در حال حاضر در منو غیرفعال است و امکان افزودن آن به سفارش وجود ندارد"
+        )
 
     unit_p = item_in.unit_price if item_in.unit_price is not None else prod.price
     qty = int(item_in.quantity) if (item_in.quantity and item_in.quantity > 0) else 1

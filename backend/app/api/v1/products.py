@@ -1,5 +1,6 @@
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 from app.api.deps import get_db, get_current_user, require_manager_or_admin
 from app.models.user import User
@@ -141,3 +142,47 @@ def delete_product(
         user_id=manager.id
     )
     return {"message": f"محصول '{name}' با موفقیت حذف شد"}
+
+
+@router.get("/export/html-menu", response_class=HTMLResponse)
+def export_public_html_menu(
+    categories: Optional[List[str]] = Query(default=None, description="لیست دسته‌بندی‌های انتخاب‌شده برای نمایش در منو"),
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager_or_admin),
+):
+    """خروجی فایل HTML مستقل، واکنش‌گرا و فارسی (RTL) از منوی فعال کافه و تعرفه بردگیم."""
+    from app.models.setting import AppSetting
+    from app.services.billing_service import (
+        get_non_member_hourly_rate,
+        get_member_hourly_rate,
+        get_billing_interval_minutes,
+        get_max_billable_hours,
+    )
+    from app.services.html_menu_service import generate_public_html_menu
+
+    cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
+    cafe_name = (cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or "کافه بردگیم"
+
+    active_products = (
+        db.query(Product)
+        .filter(Product.is_available == True)
+        .order_by(Product.category.asc(), Product.persian_name.asc())
+        .all()
+    )
+
+    html_doc = generate_public_html_menu(
+        cafe_name=cafe_name,
+        products=active_products,
+        non_member_hourly_rate=get_non_member_hourly_rate(db),
+        member_hourly_rate=get_member_hourly_rate(db),
+        billing_interval_minutes=get_billing_interval_minutes(db),
+        max_billable_hours=get_max_billable_hours(db),
+        included_categories=categories,
+    )
+    return HTMLResponse(
+        content=html_doc,
+        headers={
+            "Content-Disposition": 'attachment; filename="cafe-menu.html"',
+            "Cache-Control": "no-store",
+        },
+    )
