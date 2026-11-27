@@ -1249,6 +1249,9 @@ def complete_session_checkout(
     staff_user_id: Optional[int] = None,
     payment_method: str = "card",
     custom_discount_amount: float = 0.0,
+    discount_target: Optional[str] = "invoice",
+    discount_type: Optional[str] = "fixed",
+    discount_value: Optional[float] = None,
     customer_id: Optional[int] = None,
     customer_ids: Optional[List[int]] = None,
     notes: Optional[str] = None,
@@ -1263,6 +1266,9 @@ def complete_session_checkout(
         if hasattr(checkout_data, "payment_method"):
             payment_method = checkout_data.payment_method
             custom_discount_amount = getattr(checkout_data, "custom_discount_amount", custom_discount_amount)
+            discount_target = getattr(checkout_data, "discount_target", discount_target)
+            discount_type = getattr(checkout_data, "discount_type", discount_type)
+            discount_value = getattr(checkout_data, "discount_value", discount_value)
             customer_id = getattr(checkout_data, "customer_id", customer_id)
             customer_ids = getattr(checkout_data, "customer_ids", customer_ids)
             notes = getattr(checkout_data, "notes", notes)
@@ -1411,10 +1417,23 @@ def complete_session_checkout(
     extra_services_fee = sum(float(gs.total_price) for gs in services_to_bill)
     total_game_fee += extra_services_fee
 
-    # 5. Financial totals & Tax calculation
+    # 5. Financial totals & Tax calculation (targeted settlement discounts)
+    from app.services.discount_service import calculate_settlement_discount
     subtotal = total_game_fee + orders_fee
-    total_discount = total_membership_discount + custom_discount_amount
-    taxable_base = max(0.0, subtotal - total_discount)
+    try:
+        disc_calc = calculate_settlement_discount(
+            boardgame_fee=total_game_fee,
+            cafe_fee=orders_fee,
+            membership_discount=total_membership_discount,
+            discount_target=discount_target,
+            discount_type=discount_type,
+            discount_value=discount_value,
+            legacy_custom_discount_amount=custom_discount_amount,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    total_discount = disc_calc["total_discount"]
+    taxable_base = disc_calc["taxable_base"]
 
     tax_available, tax_rate, tax_label = get_tax_settings(db)
     if tax_enabled is not None:
@@ -1533,6 +1552,12 @@ def complete_session_checkout(
         orders_fee=orders_fee,
         subtotal=subtotal,
         discount_amount=total_discount,
+        discount_target=disc_calc["discount_target"],
+        discount_type=disc_calc["discount_type"],
+        discount_value=disc_calc["discount_value"],
+        custom_discount_amount=disc_calc["custom_discount_amount"],
+        membership_discount_amount=disc_calc["membership_discount_amount"],
+        discount_breakdown_json=disc_calc["breakdown_json"],
         tax_enabled=apply_tax,
         tax_rate=inv_tax_rate,
         taxable_base=taxable_base,
@@ -1693,6 +1718,13 @@ def complete_session_checkout(
         "orders_fee": orders_fee,
         "subtotal": subtotal,
         "discount_amount": total_discount,
+        "discount_target": disc_calc["discount_target"],
+        "discount_target_label_fa": disc_calc["discount_target_label_fa"],
+        "discount_type": disc_calc["discount_type"],
+        "discount_value": disc_calc["discount_value"],
+        "custom_discount_amount": disc_calc["custom_discount_amount"],
+        "membership_discount_amount": disc_calc["membership_discount_amount"],
+        "discount_summary_fa": disc_calc["summary_fa"],
         "membership_discount": total_membership_discount,
         "taxable_base": taxable_base,
         "tax_rate": inv_tax_rate,

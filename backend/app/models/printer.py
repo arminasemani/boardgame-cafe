@@ -10,7 +10,13 @@ class KitchenPrinter(Base):
     name = Column(String(100), nullable=False)
     ip_address = Column(String(100), nullable=True)
     port = Column(Integer, default=9100, nullable=False)
-    connection_type = Column(String(30), default="network", nullable=False)  # "network" | "browser"
+    connection_type = Column(String(30), default="network", nullable=False)  # "network" | "usb" | "browser"
+    usb_vendor_id = Column(String(16), nullable=True)
+    usb_product_id = Column(String(16), nullable=True)
+    usb_device_path = Column(String(255), nullable=True)
+    usb_interface = Column(Integer, default=0, nullable=False)
+    usb_in_endpoint = Column(String(16), nullable=True)
+    usb_out_endpoint = Column(String(16), nullable=True)
     paper_width = Column(String(20), default="80mm", nullable=False)        # "80mm" | "58mm"
     is_active = Column(Boolean, default=True, nullable=False)
     is_kitchen_selected = Column(Boolean, default=True, nullable=False)     # Whether it receives kitchen tickets

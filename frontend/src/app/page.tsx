@@ -35,6 +35,22 @@ export default function DashboardPage() {
   const [checkoutSessionId, setCheckoutSessionId] = useState<number | null>(null);
   const [checkoutTable, setCheckoutTable] = useState<TableVisual | null>(null);
 
+  async function handlePrintProvisionalInvoice(table: TableVisual) {
+    try {
+      const res = await api.tables.printProvisionalDefault(table.id);
+      if (res?.browser_print) {
+        await api.tables.openProvisionalInvoicePrint(table.id);
+        if (res?.error) {
+          showToast(res.message || 'خطا در چاپگر سخت‌افزاری؛ پیش‌فاکتور در مرورگر باز شد', 'info');
+        }
+      } else {
+        showToast(res?.message || `پیش‌فاکتور میز ${toPersianDigits(table.table_number)} چاپ شد`, 'success');
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'خطا در چاپ پیش‌فاکتور میز', 'error');
+    }
+  }
+
   async function handleOccupyNonBoardgame(table: TableVisual) {
     try {
       await api.tables.occupyNonBoardgame(table.id);
@@ -739,12 +755,20 @@ export default function DashboardPage() {
                         </button>
                       </div>
                     ) : isOccupied ? (
-                      <div className="w-full flex gap-2">
+                      <div className="w-full flex flex-wrap gap-2">
                         <button
                           onClick={() => t.current_session_id && setCheckoutSessionId(t.current_session_id)}
                           className="flex-1 py-2.5 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center justify-center gap-1.5"
                         >
                           <span>🧾</span> تسویه و فاکتور
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handlePrintProvisionalInvoice(t)}
+                          className="py-2.5 px-3 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-1"
+                          title="چاپ پیش‌فاکتور موقت قبل از تسویه (بدون بستن میز)"
+                        >
+                          <span>🖨️</span> چاپ فاکتور
                         </button>
                         <button
                           type="button"
@@ -778,6 +802,14 @@ export default function DashboardPage() {
                             <span>🧾</span> تسویه کافه
                           </button>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => handlePrintProvisionalInvoice(t)}
+                          className="w-full py-2 px-3 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-1.5"
+                          title="چاپ پیش‌فاکتور موقت قبل از تسویه (بدون بستن میز)"
+                        >
+                          <span>🖨️</span> چاپ پیش‌فاکتور
+                        </button>
                         {canRemoveTableItems(getStoredUser()?.role) && (
                         <button
                           type="button"

@@ -53,7 +53,7 @@ export default function TableCafeOrdersModal({
       }
       const [ords, prods] = await Promise.all([
         api.orders.list(queryParams),
-        api.products.list(),
+        api.products.list({ available_only: true }),
       ]);
       setOrders(ords);
       setProducts(prods);

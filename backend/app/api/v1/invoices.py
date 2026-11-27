@@ -1892,12 +1892,45 @@ def print_invoice_html(
         </div>
         """
 
+    from app.services.print_template_service import get_print_template_settings, get_css_font_stack
+    from app.services.discount_service import DISCOUNT_TARGET_LABELS_FA
+    _inv_tpl = get_print_template_settings(db)
+    _inv_css_font = get_css_font_stack(_inv_tpl["invoice_font_family"])
+    _inv_font_pt = _inv_tpl["invoice_font_size"]
+
     discount_row = ""
-    if (invoice.discount_amount or 0) > 0:
+    _mem_disc = float(getattr(invoice, "membership_discount_amount", 0.0) or 0.0)
+    _cust_disc = float(getattr(invoice, "custom_discount_amount", 0.0) or 0.0)
+    _tot_disc = float(invoice.discount_amount or 0.0)
+    if _mem_disc > 0 or _cust_disc > 0:
+        if _mem_disc > 0:
+            discount_row += f"""
+            <div class="summary-row discount-row">
+                <span>تخفیف سطح عضویت باشگاه:</span>
+                <span class="num">- {_fmt_price_persian(_mem_disc)} تومان</span>
+            </div>
+            """
+        if _cust_disc > 0:
+            _t_key = getattr(invoice, "discount_target", None) or "invoice"
+            _t_lbl = DISCOUNT_TARGET_LABELS_FA.get(_t_key, "کل فاکتور")
+            _d_type = getattr(invoice, "discount_type", None) or "fixed"
+            _d_val = float(getattr(invoice, "discount_value", 0.0) or 0.0)
+            if _d_type == "percent" and _d_val > 0:
+                _v_str = _to_persian_digits_str(int(_d_val) if _d_val.is_integer() else _d_val)
+                _cust_lbl = f"تخفیف {_v_str}٪ روی {_t_lbl}:"
+            else:
+                _cust_lbl = f"تخفیف مبلغ ثابت روی {_t_lbl}:"
+            discount_row += f"""
+            <div class="summary-row discount-row">
+                <span>{_cust_lbl}</span>
+                <span class="num">- {_fmt_price_persian(_cust_disc)} تومان</span>
+            </div>
+            """
+    elif _tot_disc > 0:
         discount_row = f"""
         <div class="summary-row discount-row">
             <span>تخفیف باشگاه مشتریان / تخفیف ویژه:</span>
-            <span class="num">- {_fmt_price_persian(invoice.discount_amount)} تومان</span>
+            <span class="num">- {_fmt_price_persian(_tot_disc)} تومان</span>
         </div>
         """
 
@@ -1940,12 +1973,12 @@ def print_invoice_html(
             box-sizing: border-box;
         }}}}
         body {{{{
-            font-family: 'Vazirmatn', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            font-family: {_inv_css_font};
             background: #f8fafc;
             color: #0f172a;
             margin: 0;
             padding: 20px;
-            font-size: 10.5pt;
+            font-size: {_inv_font_pt}pt;
             line-height: 1.5;
             direction: rtl;
         }}}}

@@ -371,11 +371,20 @@ def format_kitchen_ticket_text(
     return "\n".join(lines)
 
 
-def _get_font(size: int = 22):
+def _get_font(size: int = 22, font_family: Optional[str] = None):
     """
-    Finds and loads a font that properly supports Persian characters and presentation forms.
+    Finds and loads a font that properly supports Persian characters and presentation forms,
+    honoring the configured print template font family when available.
     """
-    font_candidates = [
+    preferred: List[str] = []
+    if font_family:
+        try:
+            from app.services.print_template_service import get_ttf_candidates
+            preferred = get_ttf_candidates(font_family)
+        except Exception:
+            preferred = []
+
+    font_candidates = preferred + [
         "/usr/share/fonts/truetype/vazirmatn/Vazirmatn-Bold.ttf",
         "/usr/share/fonts/truetype/vazirmatn/Vazirmatn-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -435,7 +444,13 @@ def _wrap_logical_line(draw: Any, line: str, font: Any, max_width: int, use_raqm
     return wrapped or [line]
 
 
-def render_ticket_to_image(text: str, paper_width: str = "80mm", use_raqm: Optional[bool] = None) -> Any:
+def render_ticket_to_image(
+    text: str,
+    paper_width: str = "80mm",
+    use_raqm: Optional[bool] = None,
+    font_family: Optional[str] = None,
+    font_size: Optional[int] = None,
+) -> Any:
     """
     Renders UTF-8 Persian receipt text into a clean 1-bit monochrome bitmap image
     formatted specifically for POS thermal rolls (576 dots for 80mm, 384 dots for 58mm).
@@ -445,8 +460,15 @@ def render_ticket_to_image(text: str, paper_width: str = "80mm", use_raqm: Optio
     width = 384 if "58" in str(paper_width) else 576
     margin_x = 14
     usable_width = width - (margin_x * 2)
-    font = _get_font(20 if width == 576 else 17)
-    title_font = _get_font(24 if width == 576 else 20)
+    if font_size is not None:
+        base_px = max(14, min(28, int(font_size)))
+        body_sz = base_px if width == 576 else max(13, int(round(base_px * 0.85)))
+        title_sz = min(32, body_sz + 4)
+    else:
+        body_sz = 20 if width == 576 else 17
+        title_sz = 24 if width == 576 else 20
+    font = _get_font(body_sz, font_family=font_family)
+    title_font = _get_font(title_sz, font_family=font_family)
     raqm_ok = has_raqm_support() if use_raqm is None else bool(use_raqm)
 
     raw_lines = text.strip().split("\n")
@@ -555,12 +577,204 @@ def image_to_escpos_raster(img: Any) -> bytes:
     return cmd_header + bytes(raw_bitmap)
 
 
+def _build_escpos_payload(
+    text_content: str,
+    paper_width: str = "80mm",
+    font_family: Optional[str] = None,
+    font_size: Optional[int] = None,
+) -> bytes:
+    img = render_ticket_to_image(
+        text_content,
+        paper_width=paper_width,
+        font_family=font_family,
+        font_size=font_size,
+    )
+    raster_bytes = image_to_escpos_raster(img)
+    init_cmd = b"\x1b@"             # Reset/initialize printer
+    feed_cmd = b"\x1b\x64\x04"      # Feed 4 lines
+    cut_cmd = b"\x1d\x56\x42\x00"   # Full/partial cut
+    return init_cmd + raster_bytes + feed_cmd + cut_cmd
+
+
+def _parse_hex_or_int(val: Optional[str]) -> Optional[int]:
+    if val is None:
+        return None
+    s = str(val).strip().lower()
+    if not s:
+        return None
+    if s.startswith("0x"):
+        return int(s, 16)
+    try:
+        return int(s, 16)
+    except ValueError:
+        return int(s, 10)
+
+
+def discover_usb_printers() -> Dict[str, Any]:
+    """
+    Discovers USB thermal printers visible to the backend host/container.
+    Checks Linux USB printer device nodes (/dev/usb/lp*, /dev/lp*) and optional PyUSB devices.
+    """
+    import glob as _glob
+    devices: List[Dict[str, Any]] = []
+    seen_keys = set()
+
+    # 1. Linux/Unix character device nodes (/dev/usb/lp*, /dev/lp*)
+    for pattern in ("/dev/usb/lp*", "/dev/lp*"):
+        for path in sorted(_glob.glob(pattern)):
+            if path in seen_keys:
+                continue
+            seen_keys.add(path)
+            devices.append({
+                "label": f"دستگاه چاپگر محلی ({path})",
+                "usb_device_path": path,
+                "usb_vendor_id": None,
+                "usb_product_id": None,
+                "usb_interface": 0,
+                "source": "dev_node",
+            })
+
+    # 2. PyUSB discovery if pyusb/libusb is installed
+    pyusb_available = False
+    try:
+        import usb.core  # type: ignore
+        pyusb_available = True
+        for dev in usb.core.find(find_all=True) or []:
+            is_printer_cls = getattr(dev, "bDeviceClass", 0) == 7
+            if not is_printer_cls:
+                try:
+                    for cfg in dev:
+                        for intf in cfg:
+                            if getattr(intf, "bInterfaceClass", 0) == 7:
+                                is_printer_cls = True
+                                break
+                except Exception:
+                    pass
+            if not is_printer_cls:
+                continue
+            vid = f"0x{int(dev.idVendor):04x}"
+            pid = f"0x{int(dev.idProduct):04x}"
+            key = f"{vid}:{pid}"
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            devices.append({
+                "label": f"چاپگر USB ({vid}:{pid})",
+                "usb_device_path": None,
+                "usb_vendor_id": vid,
+                "usb_product_id": pid,
+                "usb_interface": 0,
+                "source": "pyusb",
+            })
+    except Exception:
+        pass
+
+    return {
+        "devices": devices,
+        "pyusb_available": pyusb_available,
+        "message": (
+            f"{len(devices)} چاپگر USB شناسایی شد."
+            if devices
+            else "چاپگر USB متصلی روی سرور شناسایی نشد. در صورت استفاده از داکر، دسترسی دستگاه (مثلاً /dev/usb/lp0) را به کانتینر متصل کرده یا مسیر/VID-PID را دستی وارد کنید."
+        ),
+    }
+
+
+def send_to_usb_printer(
+    text_content: str,
+    *,
+    usb_device_path: Optional[str] = None,
+    usb_vendor_id: Optional[str] = None,
+    usb_product_id: Optional[str] = None,
+    usb_interface: int = 0,
+    usb_out_endpoint: Optional[str] = None,
+    paper_width: str = "80mm",
+    font_family: Optional[str] = None,
+    font_size: Optional[int] = None,
+) -> Tuple[bool, Optional[str]]:
+    """
+    Sends ESC/POS Persian raster payload to a USB thermal printer via:
+    1. Direct OS printer device path (e.g. /dev/usb/lp0 or USB001 (Windows) or /dev/usb/lp0 (Linux))
+    2. PyUSB Vendor/Product ID (VID/PID) if pyusb is installed
+    """
+    try:
+        full_payload = _build_escpos_payload(
+            text_content,
+            paper_width=paper_width,
+            font_family=font_family,
+            font_size=font_size,
+        )
+    except Exception as exc:
+        return False, f"خطا در تولید تصویر چاپ فارسی برای پرینتر USB: {exc}"
+
+    dev_path = (usb_device_path or "").strip()
+    if dev_path:
+        try:
+            with open(dev_path, "wb") as fp:
+                fp.write(full_payload)
+                fp.flush()
+            return True, None
+        except FileNotFoundError:
+            return False, f"دستگاه چاپگر USB در مسیر «{dev_path}» یافت نشد. اتصال کابل یا تنظیمات کانتینر را بررسی کنید."
+        except PermissionError:
+            return False, f"دسترسی نوشتن روی چاپگر USB در مسیر «{dev_path}» مسدود است (Permission Denied)."
+        except Exception as exc:
+            return False, f"خطا در ارسال داده به چاپگر USB ({dev_path}): {exc}"
+
+    if usb_vendor_id and usb_product_id:
+        try:
+            vid = _parse_hex_or_int(usb_vendor_id)
+            pid = _parse_hex_or_int(usb_product_id)
+        except Exception:
+            return False, "فرمت شناسه Vendor ID یا Product ID نامعتبر است (مثال صحیح: 0x04b8)."
+
+        try:
+            import usb.core  # type: ignore
+            import usb.util  # type: ignore
+        except ImportError:
+            return (
+                False,
+                "کتابخانه pyusb روی سرور نصب نیست. لطفاً مسیر دستگاه (مانند /dev/usb/lp0) را وارد کنید یا pyusb را نصب نمایید.",
+            )
+
+        try:
+            dev = usb.core.find(idVendor=vid, idProduct=pid)
+            if dev is None:
+                return False, f"چاپگر USB با شناسه {usb_vendor_id}:{usb_product_id} متصل نیست."
+            try:
+                if dev.is_kernel_driver_active(usb_interface):
+                    dev.detach_kernel_driver(usb_interface)
+            except Exception:
+                pass
+            dev.set_configuration()
+            cfg = dev.get_active_configuration()
+            intf = cfg[(int(usb_interface or 0), 0)]
+            if usb_out_endpoint:
+                ep_addr = _parse_hex_or_int(usb_out_endpoint)
+                ep_out = usb.util.find_descriptor(intf, bEndpointAddress=ep_addr)
+            else:
+                ep_out = usb.util.find_descriptor(
+                    intf,
+                    custom_match=lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_OUT,
+                )
+            if ep_out is None:
+                return False, "کانال خروجی (OUT Endpoint) در چاپگر USB یافت نشد."
+            ep_out.write(full_payload, timeout=5000)
+            return True, None
+        except Exception as exc:
+            return False, f"خطا در ارتباط USB با چاپگر ({usb_vendor_id}:{usb_product_id}): {exc}"
+
+    return False, "مشخصات اتصال USB (مسیر دستگاه یا VID/PID) برای این چاپگر تنظیم نشده است."
+
+
 def send_to_network_printer(
     ip_address: str,
     port: int,
     text_content: str,
     paper_width: str = "80mm",
-    timeout: int = 4
+    timeout: int = 4,
+    font_family: Optional[str] = None,
+    font_size: Optional[int] = None,
 ) -> Tuple[bool, Optional[str]]:
     """
     Sends print job to network thermal printer over TCP socket.
@@ -571,13 +785,12 @@ def send_to_network_printer(
         return False, "آدرس IP پرینتر وارد نشده است"
 
     try:
-        img = render_ticket_to_image(text_content, paper_width=paper_width)
-        raster_bytes = image_to_escpos_raster(img)
-
-        init_cmd = b"\x1b@"             # Reset/initialize printer
-        feed_cmd = b"\x1b\x64\x04"      # Feed 4 lines
-        cut_cmd = b"\x1d\x56\x42\x00"   # Full/partial cut
-        full_payload = init_cmd + raster_bytes + feed_cmd + cut_cmd
+        full_payload = _build_escpos_payload(
+            text_content,
+            paper_width=paper_width,
+            font_family=font_family,
+            font_size=font_size,
+        )
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
@@ -593,11 +806,10 @@ def send_to_network_printer(
         return False, f"خطای اتصال به پرینتر {ip_address}:{port} - {str(e)}"
 
 
-def test_printer_connection(printer: Any) -> Dict[str, Any]:
+def test_printer_connection(printer: Any, db: Optional[Any] = None) -> Dict[str, Any]:
     """
     Tests printer connection.
-    For network: prints a clean test receipt with Persian typography.
-    For browser: returns operational status.
+    Supports network (TCP/IP), USB (device path / VID-PID), and browser modes.
     """
     if printer.connection_type == "browser":
         return {
@@ -608,10 +820,58 @@ def test_printer_connection(printer: Any) -> Dict[str, Any]:
             "message": "چاپگر مرورگر فعال و آماده چاپ است (چاپ از طریق دیالوگ پرینت مرورگر)."
         }
 
-    ip = printer.ip_address or ""
-    port = printer.port or 9100
+    font_family, font_size = None, None
+    if db is not None:
+        try:
+            from app.services.print_template_service import get_print_template_settings
+            cfg = get_print_template_settings(db)
+            font_family = cfg.get("receipt_font_family")
+            font_size = cfg.get("receipt_font_size")
+        except Exception:
+            pass
+
     p_width = getattr(printer, "paper_width", "80mm") or "80mm"
     now_str = format_datetime_shamsi(datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
+
+    if printer.connection_type == "usb":
+        addr_lbl = getattr(printer, "usb_device_path", None) or f"{getattr(printer, 'usb_vendor_id', '')}:{getattr(printer, 'usb_product_id', '')}"
+        test_text = (
+            "========================================\n"
+            "          تست اتصال چاپگر USB\n"
+            "========================================\n"
+            f"نام چاپگر: {printer.name}\n"
+            f"اتصال USB: {addr_lbl}\n"
+            f"عرض کاغذ: {p_width}\n"
+            f"زمان تست: {now_str}\n"
+            "----------------------------------------\n"
+            "تست فونت فارسی: لاته - آمریکانو - پیتزا قارچ و گوشت\n"
+            "ارتباط با پرینتر حرارتی USB برقرار و فونت فارسی صحیح است.\n"
+            "========================================\n"
+        )
+        ok, err = send_to_usb_printer(
+            test_text,
+            usb_device_path=getattr(printer, "usb_device_path", None),
+            usb_vendor_id=getattr(printer, "usb_vendor_id", None),
+            usb_product_id=getattr(printer, "usb_product_id", None),
+            usb_interface=int(getattr(printer, "usb_interface", 0) or 0),
+            usb_out_endpoint=getattr(printer, "usb_out_endpoint", None),
+            paper_width=p_width,
+            font_family=font_family,
+            font_size=font_size,
+        )
+        return {
+            "success": ok,
+            "printer_id": printer.id,
+            "printer_name": printer.name,
+            "connection_type": "usb",
+            "usb_device_path": getattr(printer, "usb_device_path", None),
+            "usb_vendor_id": getattr(printer, "usb_vendor_id", None),
+            "usb_product_id": getattr(printer, "usb_product_id", None),
+            "message": "اتصال به چاپگر USB و تست چاپ با موفقیت انجام شد." if ok else err,
+        }
+
+    ip = printer.ip_address or ""
+    port = printer.port or 9100
     test_text = (
         "========================================\n"
         "           تست اتصال چاپگر\n"
@@ -625,7 +885,9 @@ def test_printer_connection(printer: Any) -> Dict[str, Any]:
         "ارتباط با پرینتر حرارتی برقرار و فونت فارسی صحیح است.\n"
         "========================================\n"
     )
-    ok, err = send_to_network_printer(ip, port, test_text, paper_width=p_width, timeout=4)
+    ok, err = send_to_network_printer(
+        ip, port, test_text, paper_width=p_width, timeout=4, font_family=font_family, font_size=font_size
+    )
     return {
         "success": ok,
         "printer_id": printer.id,
@@ -774,14 +1036,37 @@ def dispatch_ticket_to_printers(
             has_browser_printer = True
             browser_contents.append(content_for_pr)
             succeeded += 1
-        elif pr.connection_type == "network":
+        elif pr.connection_type in ("network", "usb"):
             p_width = getattr(pr, "paper_width", "80mm") or "80mm"
-            ok, err_msg = send_to_network_printer(
-                pr.ip_address or "",
-                pr.port or 9100,
-                content_for_pr,
-                paper_width=p_width,
-            )
+            r_font_family, r_font_size = None, None
+            try:
+                from app.services.print_template_service import get_print_template_settings
+                _pt = get_print_template_settings(db)
+                r_font_family = _pt.get("receipt_font_family")
+                r_font_size = _pt.get("receipt_font_size")
+            except Exception:
+                pass
+            if pr.connection_type == "usb":
+                ok, err_msg = send_to_usb_printer(
+                    content_for_pr,
+                    usb_device_path=getattr(pr, "usb_device_path", None),
+                    usb_vendor_id=getattr(pr, "usb_vendor_id", None),
+                    usb_product_id=getattr(pr, "usb_product_id", None),
+                    usb_interface=int(getattr(pr, "usb_interface", 0) or 0),
+                    usb_out_endpoint=getattr(pr, "usb_out_endpoint", None),
+                    paper_width=p_width,
+                    font_family=r_font_family,
+                    font_size=r_font_size,
+                )
+            else:
+                ok, err_msg = send_to_network_printer(
+                    pr.ip_address or "",
+                    pr.port or 9100,
+                    content_for_pr,
+                    paper_width=p_width,
+                    font_family=r_font_family,
+                    font_size=r_font_size,
+                )
             if ok:
                 dispatch.status = "printed"
                 dispatch.error_message = None
@@ -938,15 +1223,39 @@ def dispatch_invoice_to_default_printer(db: Any, invoice: Any) -> Dict[str, Any]
     receipt_text = format_invoice_receipt_text(invoice, cafe_name=cafe_name)
     p_width = getattr(printer, "paper_width", "80mm") or "80mm"
 
-    ok, err = send_to_network_printer(
-        printer.ip_address or "",
-        printer.port or 9100,
-        receipt_text,
-        paper_width=p_width,
-    )
+    inv_font_family, inv_font_size = None, None
+    try:
+        from app.services.print_template_service import get_print_template_settings
+        _pt = get_print_template_settings(db)
+        inv_font_family = _pt.get("invoice_font_family")
+        inv_font_size = max(14, min(28, int(_pt.get("invoice_font_size", 10)) * 2))
+    except Exception:
+        pass
+
+    if printer.connection_type == "usb":
+        ok, err = send_to_usb_printer(
+            receipt_text,
+            usb_device_path=getattr(printer, "usb_device_path", None),
+            usb_vendor_id=getattr(printer, "usb_vendor_id", None),
+            usb_product_id=getattr(printer, "usb_product_id", None),
+            usb_interface=int(getattr(printer, "usb_interface", 0) or 0),
+            usb_out_endpoint=getattr(printer, "usb_out_endpoint", None),
+            paper_width=p_width,
+            font_family=inv_font_family,
+            font_size=inv_font_size,
+        )
+    else:
+        ok, err = send_to_network_printer(
+            printer.ip_address or "",
+            printer.port or 9100,
+            receipt_text,
+            paper_width=p_width,
+            font_family=inv_font_family,
+            font_size=inv_font_size,
+        )
     if ok:
         return {
-            "mode": "invoice_printer_network",
+            "mode": f"invoice_printer_{printer.connection_type}",
             "success": True,
             "printer_id": printer.id,
             "printer_name": printer.name,
@@ -994,3 +1303,119 @@ def dispatch_pos_or_invoice_fallback(db: Any, invoice: Any, payment_method_code:
         }
 
     return dispatch_invoice_to_default_printer(db, invoice)
+
+
+def format_provisional_invoice_receipt_text(preview: Dict[str, Any], cafe_name: str = "کافه بردگیم") -> str:
+    """Formats a pre-settlement provisional invoice (پیش‌فاکتور) for thermal printing."""
+    now_str = format_datetime_shamsi(datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
+    table_label = preview.get("table_name") or f"میز {preview.get('table_number', '')}"
+    lines = [
+        "========================================",
+        f"             {cafe_name}",
+        "      پیش‌فاکتور موقت (تسویه‌نشده)",
+        "========================================",
+        f"میز: {table_label}",
+        f"تاریخ و ساعت: {now_str}",
+        "----------------------------------------",
+    ]
+    game_fee = float(preview.get("game_fee") or 0.0)
+    if game_fee > 0:
+        lines.append(f"ورودی بردگیم: {int(round(game_fee)):,} تومان")
+    for gs in (preview.get("game_services_items") or []):
+        title = gs.get("title") or gs.get("name") or "خدمت بازی"
+        amt = float(gs.get("total_price") or 0.0)
+        lines.append(f"{title}: {int(round(amt)):,} تومان")
+    for it in (preview.get("orders_items") or preview.get("orders") or []):
+        title = it.get("product_name") or it.get("persian_name") or it.get("title") or "آیتم کافه"
+        qty = int(it.get("quantity") or 1)
+        amt = float(it.get("total_price") or 0.0)
+        lines.append(f"{title} × {qty}: {int(round(amt)):,} تومان")
+
+    lines.append("----------------------------------------")
+    subtotal = float(preview.get("subtotal") or 0.0)
+    disc = float(preview.get("discount_amount") or 0.0)
+    tax_amt = float(preview.get("tax_amount") or 0.0)
+    final_amt = float(preview.get("final_amount") or 0.0)
+    lines.append(f"جمع کل: {int(round(subtotal)):,} تومان")
+    if disc > 0:
+        lines.append(f"تخفیف: - {int(round(disc)):,} تومان")
+    if tax_amt > 0:
+        lines.append(f"مالیات: {int(round(tax_amt)):,} تومان")
+    lines.append(f"مبلغ قابل پرداخت: {int(round(final_amt)):,} تومان")
+    lines.append("========================================")
+    lines.append("این برگ پیش‌فاکتور موقت است و تسویه نشده است.")
+    return "\n".join(lines).translate(_ASCII_TO_PERSIAN_DIGITS) + "\n"
+
+
+def dispatch_provisional_invoice_to_default_printer(db: Any, preview: Dict[str, Any]) -> Dict[str, Any]:
+    """Dispatches a provisional pre-settlement invoice to the default invoice printer (network/USB) or browser fallback."""
+    from app.models.setting import AppSetting
+
+    printer, config_err = get_default_invoice_printer(db)
+    if not printer or printer.connection_type == "browser":
+        return {
+            "mode": "browser_fallback",
+            "success": True,
+            "printer_name": printer.name if printer else None,
+            "browser_print": True,
+            "message": (
+                f"چاپگر پیش‌فرض «{printer.name}» از نوع مرورگر است."
+                if printer
+                else (config_err or "چاپگر پیش‌فرض فاکتور تنظیم نشده است؛ چاپ از طریق مرورگر انجام می‌شود.")
+            ),
+        }
+
+    cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
+    cafe_name = cafe_row.value if cafe_row and cafe_row.value else "کافه بردگیم"
+    receipt_text = format_provisional_invoice_receipt_text(preview, cafe_name=cafe_name)
+    p_width = getattr(printer, "paper_width", "80mm") or "80mm"
+
+    inv_font_family, inv_font_size = None, None
+    try:
+        from app.services.print_template_service import get_print_template_settings
+        _pt = get_print_template_settings(db)
+        inv_font_family = _pt.get("invoice_font_family")
+        inv_font_size = max(14, min(28, int(_pt.get("invoice_font_size", 10)) * 2))
+    except Exception:
+        pass
+
+    if printer.connection_type == "usb":
+        ok, err = send_to_usb_printer(
+            receipt_text,
+            usb_device_path=getattr(printer, "usb_device_path", None),
+            usb_vendor_id=getattr(printer, "usb_vendor_id", None),
+            usb_product_id=getattr(printer, "usb_product_id", None),
+            usb_interface=int(getattr(printer, "usb_interface", 0) or 0),
+            usb_out_endpoint=getattr(printer, "usb_out_endpoint", None),
+            paper_width=p_width,
+            font_family=inv_font_family,
+            font_size=inv_font_size,
+        )
+    else:
+        ok, err = send_to_network_printer(
+            printer.ip_address or "",
+            printer.port or 9100,
+            receipt_text,
+            paper_width=p_width,
+            font_family=inv_font_family,
+            font_size=inv_font_size,
+        )
+
+    if ok:
+        return {
+            "mode": f"invoice_printer_{printer.connection_type}",
+            "success": True,
+            "printer_id": printer.id,
+            "printer_name": printer.name,
+            "browser_print": False,
+            "message": f"پیش‌فاکتور با موفقیت روی چاپگر «{printer.name}» چاپ شد.",
+        }
+    return {
+        "mode": "invoice_printer_error",
+        "success": False,
+        "printer_id": printer.id,
+        "printer_name": printer.name,
+        "browser_print": True,
+        "error": err,
+        "message": f"خطا در چاپ پیش‌فاکتور روی «{printer.name}»: {err} — چاپ مرورگر باز می‌شود.",
+    }

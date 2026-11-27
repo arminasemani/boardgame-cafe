@@ -7,6 +7,7 @@ import { MembershipLevel, PaymentMethod, KitchenPrinter } from '@/types';
 import { toPersianDigits, formatPrice } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import LicenseSettingsSection from '@/components/LicenseSettingsSection';
+import PrintTemplateSettingsSection from '@/components/PrintTemplateSettingsSection';
 import { isSuperAdmin, getStoredUser } from '@/lib/auth';
 
 export default function SettingsPage() {
@@ -74,13 +75,32 @@ export default function SettingsPage() {
     name: '',
     ip_address: '',
     port: 9100,
-    connection_type: 'network' as 'network' | 'browser',
+    connection_type: 'network' as 'network' | 'usb' | 'browser',
+    usb_device_path: '',
+    usb_vendor_id: '',
+    usb_product_id: '',
+    usb_interface: 0,
     paper_width: '80mm',
     is_active: true,
     is_kitchen_selected: true,
     is_invoice_selected: false,
     notes: '',
   });
+  const [usbDevices, setUsbDevices] = useState<any[]>([]);
+  const [discoveringUsb, setDiscoveringUsb] = useState(false);
+
+  async function handleDiscoverUsbPrinters() {
+    setDiscoveringUsb(true);
+    try {
+      const res = await api.printers.discoverUsb();
+      setUsbDevices(res?.devices || []);
+      showToast(res?.message || 'جستجوی چاپگرهای USB انجام شد', (res?.devices?.length || 0) > 0 ? 'success' : 'info');
+    } catch (err: any) {
+      showToast(err?.message || 'خطا در جستجوی چاپگرهای USB', 'error');
+    } finally {
+      setDiscoveringUsb(false);
+    }
+  }
   const [savingPrinter, setSavingPrinter] = useState(false);
   const [testingPrinterId, setTestingPrinterId] = useState<number | null>(null);
 
@@ -482,6 +502,10 @@ export default function SettingsPage() {
         ip_address: printerForm.connection_type === 'network' ? printerForm.ip_address.trim() : null,
         port: Number(printerForm.port),
         connection_type: printerForm.connection_type,
+      usb_device_path: printerForm.connection_type === 'usb' ? (printerForm.usb_device_path.trim() || null) : null,
+      usb_vendor_id: printerForm.connection_type === 'usb' ? (printerForm.usb_vendor_id.trim() || null) : null,
+      usb_product_id: printerForm.connection_type === 'usb' ? (printerForm.usb_product_id.trim() || null) : null,
+      usb_interface: printerForm.connection_type === 'usb' ? Number(printerForm.usb_interface || 0) : 0,
         paper_width: printerForm.paper_width,
         is_active: printerForm.is_active,
         is_kitchen_selected: printerForm.is_kitchen_selected,
@@ -778,6 +802,8 @@ export default function SettingsPage() {
       </div>
 
       <LicenseSettingsSection />
+
+      <PrintTemplateSettingsSection cafeName={cafeName} />
 
       {/* Tax Settings Card - تنظیمات مالیات */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
@@ -1391,6 +1417,7 @@ export default function SettingsPage() {
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
                   >
                     <option value="network">چاپگر شبکه (Network TCP/IP)</option>
+                    <option value="usb">چاپگر USB (اتصال مستقیم به سرور)</option>
                     <option value="browser">چاپگر مرورگر (Web Print Dialog)</option>
                   </select>
                 </div>
@@ -1430,6 +1457,93 @@ export default function SettingsPage() {
                       onChange={(e) => setPrinterForm({ ...printerForm, port: Number(e.target.value) })}
                       className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-left"
                     />
+                  </div>
+                </div>
+              )}
+
+
+              {printerForm.connection_type === 'usb' && (
+                <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-indigo-950">تنظیمات چاپگر USB (سمت سرور)</span>
+                    <button
+                      type="button"
+                      onClick={handleDiscoverUsbPrinters}
+                      disabled={discoveringUsb}
+                      className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold"
+                    >
+                      {discoveringUsb ? 'در حال جستجو...' : '🔍 جستجوی چاپگرهای USB'}
+                    </button>
+                  </div>
+
+                  {usbDevices.length > 0 && (
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">انتخاب از دستگاه‌های شناسایی‌شده:</label>
+                      <select
+                        onChange={(e) => {
+                          const idx = Number(e.target.value);
+                          if (isNaN(idx) || !usbDevices[idx]) return;
+                          const d = usbDevices[idx];
+                          setPrinterForm({
+                            ...printerForm,
+                            usb_device_path: d.usb_device_path || '',
+                            usb_vendor_id: d.usb_vendor_id || '',
+                            usb_product_id: d.usb_product_id || '',
+                            usb_interface: Number(d.usb_interface || 0),
+                          });
+                        }}
+                        className="w-full px-2.5 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs"
+                        defaultValue=""
+                      >
+                        <option value="">-- انتخاب چاپگر USB --</option>
+                        {usbDevices.map((d, i) => (
+                          <option key={i} value={i}>{d.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">مسیر دستگاه USB (پیشنهادی در لینوکس/داکر):</label>
+                    <input
+                      type="text"
+                      placeholder="/dev/usb/lp0"
+                      value={printerForm.usb_device_path}
+                      onChange={(e) => setPrinterForm({ ...printerForm, usb_device_path: e.target.value })}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-left"
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Vendor ID:</label>
+                      <input
+                        type="text"
+                        placeholder="0x04b8"
+                        value={printerForm.usb_vendor_id}
+                        onChange={(e) => setPrinterForm({ ...printerForm, usb_vendor_id: e.target.value })}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono text-left"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Product ID:</label>
+                      <input
+                        type="text"
+                        placeholder="0x0202"
+                        value={printerForm.usb_product_id}
+                        onChange={(e) => setPrinterForm({ ...printerForm, usb_product_id: e.target.value })}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono text-left"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Interface:</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={printerForm.usb_interface}
+                        onChange={(e) => setPrinterForm({ ...printerForm, usb_interface: Number(e.target.value) })}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono text-left"
+                      />
+                    </div>
                   </div>
                 </div>
               )}

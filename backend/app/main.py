@@ -33,6 +33,19 @@ try:
             _conn.execute(text("ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS pos_port VARCHAR(100)"))
             _conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS is_invoice_selected BOOLEAN NOT NULL DEFAULT FALSE"))
             _conn.execute(text("ALTER TABLE cafe_tables ADD COLUMN IF NOT EXISTS non_boardgame_customer_id INTEGER"))
+            # USB printer & targeted discount columns (Migration 013)
+            _conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS usb_vendor_id VARCHAR(16)"))
+            _conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS usb_product_id VARCHAR(16)"))
+            _conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS usb_device_path VARCHAR(255)"))
+            _conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS usb_interface INTEGER NOT NULL DEFAULT 0"))
+            _conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS usb_in_endpoint VARCHAR(16)"))
+            _conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS usb_out_endpoint VARCHAR(16)"))
+            _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS discount_target VARCHAR(30) DEFAULT 'invoice'"))
+            _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS discount_type VARCHAR(20) DEFAULT 'fixed'"))
+            _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS discount_value DOUBLE PRECISION NOT NULL DEFAULT 0"))
+            _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS custom_discount_amount DOUBLE PRECISION NOT NULL DEFAULT 0"))
+            _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS membership_discount_amount DOUBLE PRECISION NOT NULL DEFAULT 0"))
+            _conn.execute(text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS discount_breakdown_json TEXT"))
         elif engine.dialect.name == "sqlite":
             for stmt in [
                 "ALTER TABLE invoices ADD COLUMN is_manual BOOLEAN NOT NULL DEFAULT 0",
@@ -52,6 +65,18 @@ try:
                 "ALTER TABLE payment_methods ADD COLUMN pos_port VARCHAR(100)",
                 "ALTER TABLE kitchen_printers ADD COLUMN is_invoice_selected BOOLEAN NOT NULL DEFAULT 0",
                 "ALTER TABLE cafe_tables ADD COLUMN non_boardgame_customer_id INTEGER",
+                "ALTER TABLE kitchen_printers ADD COLUMN usb_vendor_id VARCHAR(16)",
+                "ALTER TABLE kitchen_printers ADD COLUMN usb_product_id VARCHAR(16)",
+                "ALTER TABLE kitchen_printers ADD COLUMN usb_device_path VARCHAR(255)",
+                "ALTER TABLE kitchen_printers ADD COLUMN usb_interface INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE kitchen_printers ADD COLUMN usb_in_endpoint VARCHAR(16)",
+                "ALTER TABLE kitchen_printers ADD COLUMN usb_out_endpoint VARCHAR(16)",
+                "ALTER TABLE invoices ADD COLUMN discount_target VARCHAR(30) DEFAULT 'invoice'",
+                "ALTER TABLE invoices ADD COLUMN discount_type VARCHAR(20) DEFAULT 'fixed'",
+                "ALTER TABLE invoices ADD COLUMN discount_value FLOAT NOT NULL DEFAULT 0",
+                "ALTER TABLE invoices ADD COLUMN custom_discount_amount FLOAT NOT NULL DEFAULT 0",
+                "ALTER TABLE invoices ADD COLUMN membership_discount_amount FLOAT NOT NULL DEFAULT 0",
+                "ALTER TABLE invoices ADD COLUMN discount_breakdown_json TEXT",
             ]:
                 try:
                     _conn.execute(text(stmt))

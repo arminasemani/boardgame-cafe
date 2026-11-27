@@ -1,9 +1,10 @@
-Boardgame Cafe ERP — Modified & New Files Manifest (v10)
-Total files: 71
+Boardgame Cafe ERP — Modified & New Files Manifest (v14)
+Total files: 87
 
 backend/alembic/versions/010_club_tiers_staff_trash_item_printers.py
 backend/alembic/versions/011_non_boardgame_customer.py
 backend/alembic/versions/012_license_system_and_salon_role.py
+backend/alembic/versions/013_print_templates_usb_discounts.py
 backend/app/api/deps.py
 backend/app/api/v1/__init__.py
 backend/app/api/v1/boardgames.py
@@ -15,6 +16,8 @@ backend/app/api/v1/invoices.py
 backend/app/api/v1/kitchen_tickets.py
 backend/app/api/v1/license.py
 backend/app/api/v1/orders.py
+backend/app/api/v1/payment_methods.py
+backend/app/api/v1/printers.py
 backend/app/api/v1/products.py
 backend/app/api/v1/reports.py
 backend/app/api/v1/reservations.py
@@ -29,27 +32,36 @@ backend/app/main.py
 backend/app/models/__init__.py
 backend/app/models/customer.py
 backend/app/models/employee.py
+backend/app/models/invoice.py
 backend/app/models/license.py
 backend/app/models/order.py
+backend/app/models/printer.py
 backend/app/models/table.py
 backend/app/models/user.py
 backend/app/schemas/customer.py
 backend/app/schemas/employee.py
 backend/app/schemas/order.py
+backend/app/schemas/printer.py
 backend/app/schemas/report.py
+backend/app/schemas/session.py
 backend/app/schemas/setting.py
 backend/app/schemas/table.py
 backend/app/schemas/user.py
 backend/app/services/customer_service.py
+backend/app/services/discount_service.py
 backend/app/services/excel_export_service.py
+backend/app/services/html_menu_service.py
 backend/app/services/kitchen_printer_service.py
 backend/app/services/license_service.py
+backend/app/services/print_template_service.py
 backend/app/services/session_service.py
 backend/requirements.txt
 backend/tests/test_license_salon_shelves.py
 backend/tests/test_pure_updates.py
+backend/tests/test_v13_features.py
 docker-compose.yml
 docs/LICENSE_SETUP.md
+docs/UPDATE_GUIDE.md
 frontend/src/app/boardgames/page.tsx
 frontend/src/app/customers/page.tsx
 frontend/src/app/employees/page.tsx
@@ -66,9 +78,13 @@ frontend/src/components/CheckoutModal.tsx
 frontend/src/components/Header.tsx
 frontend/src/components/LicenseSettingsSection.tsx
 frontend/src/components/MobileBottomNav.tsx
+frontend/src/components/PrintTemplateSettingsSection.tsx
 frontend/src/components/Sidebar.tsx
 frontend/src/components/TableCafeOrdersModal.tsx
 frontend/src/lib/api.ts
 frontend/src/lib/auth.ts
 frontend/src/types/index.ts
+start.sh
 tools/license_generator.py
+update.ps1
+update.sh

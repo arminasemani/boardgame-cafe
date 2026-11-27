@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.api.deps import get_db, get_current_user, require_admin
 from app.models.user import User
@@ -354,3 +357,82 @@ def update_settings(
         tax_label=tax_label,
         default_invoice_printer_id=_get_default_invoice_printer_id(db)
     )
+
+
+class PrintTemplateUpdateRequest(BaseModel):
+    invoice_font_family: Optional[str] = None
+    invoice_font_size: Optional[int] = None
+    receipt_font_family: Optional[str] = None
+    receipt_font_size: Optional[int] = None
+
+
+@router.get("/print-templates")
+def get_print_templates_endpoint(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.print_template_service import get_print_template_settings
+    return get_print_template_settings(db)
+
+
+@router.put("/print-templates")
+def update_print_templates_endpoint(
+    payload: PrintTemplateUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    from app.services.print_template_service import save_print_template_settings
+    try:
+        updated = save_print_template_settings(
+            db,
+            invoice_font_family=payload.invoice_font_family,
+            invoice_font_size=payload.invoice_font_size,
+            receipt_font_family=payload.receipt_font_family,
+            receipt_font_size=payload.receipt_font_size,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    log_action(
+        db,
+        username=current_user.username,
+        action="UPDATE_PRINT_TEMPLATES",
+        entity="AppSetting",
+        entity_id="print_templates",
+        details=(
+            f"تغییر تنظیمات قالب چاپ: فاکتور ({updated['invoice_font_family']} / {updated['invoice_font_size']}pt) "
+            f"و فیش آشپزخانه ({updated['receipt_font_family']} / {updated['receipt_font_size']}px)"
+        ),
+        user_id=current_user.id,
+    )
+    return updated
+
+
+@router.get("/print-templates/preview", response_class=HTMLResponse)
+def preview_print_template_endpoint(
+    doc_type: str = Query(default="invoice", pattern="^(invoice|receipt)$"),
+    font_family: Optional[str] = None,
+    font_size: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    from app.services.print_template_service import (
+        get_print_template_settings,
+        render_print_preview_html,
+    )
+    cfg = get_print_template_settings(db)
+    cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
+    cafe_name = (cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or "کافه بردگیم"
+
+    use_family = font_family or (cfg["receipt_font_family"] if doc_type == "receipt" else cfg["invoice_font_family"])
+    use_size = font_size if font_size is not None else (cfg["receipt_font_size"] if doc_type == "receipt" else cfg["invoice_font_size"])
+    try:
+        html_doc = render_print_preview_html(
+            doc_type=doc_type,
+            cafe_name=cafe_name,
+            font_family=use_family,
+            font_size=int(use_size),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return HTMLResponse(content=html_doc)
