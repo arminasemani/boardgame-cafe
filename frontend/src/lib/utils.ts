@@ -175,6 +175,18 @@ export function fromDatetimeLocalString(localValue?: string | null): string | nu
   }
 }
 
+export function getTableStatusConfig(
+  status: string,
+  normalCafeMode: boolean = false
+): { label: string; bg: string; text: string; dot: string } {
+  const base = tableStatusLabels[status] || tableStatusLabels.Available;
+  if (!normalCafeMode) return base;
+  if (status === 'Occupied' || status === 'Non-boardgame' || status === 'غیر بردگیم') {
+    return { ...base, label: 'میز فعال' };
+  }
+  return base;
+}
+
 export const tableStatusLabels: Record<string, { label: string; bg: string; text: string; dot: string }> = {
   Available: { label: 'خالی و آماده', bg: 'bg-emerald-50 border-emerald-200', text: 'text-emerald-700', dot: 'bg-emerald-500' },
   Occupied: { label: 'در حال بازی', bg: 'bg-rose-50 border-rose-200', text: 'text-rose-700', dot: 'bg-rose-500' },

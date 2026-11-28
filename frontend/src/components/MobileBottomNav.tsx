@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { getStoredUser, isSalonRole } from '@/lib/auth';
 import { User } from '@/types';
+import { useNormalCafeMode, isRouteBlockedInNormalCafeMode } from '@/lib/cafeMode';
 
 export default function MobileBottomNav() {
   const pathname = usePathname();
   const [user, setUser] = useState<User | null>(null);
+  const normalCafeMode = useNormalCafeMode();
 
   useEffect(() => {
     const sync = () => setUser(getStoredUser());
@@ -33,7 +35,7 @@ export default function MobileBottomNav() {
         { href: '/reservations', label: 'رزرواسیون', icon: '📅' },
         { href: '/customers', label: 'مشتریان', icon: '👥' },
       ]
-    : allItems.filter((i) => i.href !== '/reservations');
+    : allItems.filter((i) => i.href !== '/reservations' && (!normalCafeMode || !isRouteBlockedInNormalCafeMode(i.href)));
 
   return (
     <nav

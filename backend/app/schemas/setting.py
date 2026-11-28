@@ -27,6 +27,9 @@ class SettingsOut(BaseModel):
     # Default Invoice Printer Configuration
     default_invoice_printer_id: Optional[int] = None
 
+    # Normal Cafe Mode (حالت کافه نرمال)
+    normal_cafe_mode: bool = False
+
     # Google Sheets Real-Time Sync Configuration
     google_sheets_url: Optional[str] = ""
     google_sheets_sheet_name: Optional[str] = "Sheet1"
@@ -62,6 +65,9 @@ class SettingsUpdate(BaseModel):
 
     # Default Invoice Printer Configuration
     default_invoice_printer_id: Optional[int] = None
+
+    # Normal Cafe Mode (حالت کافه نرمال)
+    normal_cafe_mode: Optional[bool] = None
 
     # Google Sheets Real-Time Sync Configuration
     google_sheets_url: Optional[str] = None

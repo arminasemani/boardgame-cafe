@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { TableVisual, Order, Product, ProductCategory } from '@/types';
 import { showToast } from '@/components/Toast';
+import { useNormalCafeMode } from '@/lib/cafeMode';
 import { getStoredUser, canRemoveTableItems } from '@/lib/auth';
 import { toPersianDigits, formatPrice } from '@/lib/utils';
 
@@ -22,6 +23,7 @@ export default function TableCafeOrdersModal({
 }: TableCafeOrdersModalProps) {
   const canRemoveItems = canRemoveTableItems(getStoredUser()?.role);
   const [orders, setOrders] = useState<Order[]>([]);
+  const normalCafeMode = useNormalCafeMode();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -486,7 +488,7 @@ export default function TableCafeOrdersModal({
             </div>
 
             {/* Participant Allocation (if table has players) */}
-            {participants.length > 0 && (
+            {!normalCafeMode && participants.length > 0 && (
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">تخصیص به بازیکن (اختیاری):</label>
                 <select

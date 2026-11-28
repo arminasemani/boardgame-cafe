@@ -4,10 +4,18 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { toPersianDigits, formatPrice, formatDurationPersian, formatDateTime } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
+import { useNormalCafeMode } from '@/lib/cafeMode';
 import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 
 export default function ReportsPage() {
+  const normalCafeMode = useNormalCafeMode();
   const [activeTab, setActiveTab] = useState<'financial' | 'cafe_items' | 'boardgames' | 'tables' | 'customers'>('financial');
+
+  useEffect(() => {
+    if (normalCafeMode && activeTab === 'boardgames') {
+      setActiveTab('financial');
+    }
+  }, [normalCafeMode, activeTab]);
   // Individual section date filter states (Requirement 3)
   const [finStart, setFinStart] = useState('');
   const [finEnd, setFinEnd] = useState('');
@@ -227,7 +235,7 @@ export default function ReportsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs print:hidden">
         <div>
           <h2 className="text-xl font-extrabold text-slate-800">گزارش‌های تحلیلی و آماری کافه</h2>
-          <p className="text-xs text-slate-500 mt-1">بررسی شاخص‌های کلیدی مالی، محبوبیت بازی‌ها، اشغال میزها و رفتار مشتریان</p>
+          <p className="text-xs text-slate-500 mt-1">{normalCafeMode ? 'بررسی شاخص‌های کلیدی مالی، محبوبیت آیتم‌های کافه، بهره‌وری میزها و باشگاه مشتریان' : 'بررسی شاخص‌های کلیدی مالی، محبوبیت بازی‌ها، اشغال میزها و رفتار مشتریان'}</p>
         </div>
         <button
           type="button"
@@ -241,7 +249,7 @@ export default function ReportsPage() {
       {/* Formal Print Header for Analytical Reports */}
       <div className="hidden print:flex items-center justify-between border-b-2 border-black pb-3 mb-4 text-black">
         <div>
-          <div className="text-xs font-bold">سامانه مدیریت هوشمند کافه بردگیم — گزارش تحلیلی</div>
+          <div className="text-xs font-bold">{normalCafeMode ? 'سامانه مدیریت کافه — گزارش تحلیلی' : 'سامانه مدیریت هوشمند کافه بردگیم — گزارش تحلیلی'}</div>
           <h1 className="text-lg font-black mt-0.5">
             {activeTab === 'financial' && 'گزارش درآمد و شاخص‌های مالی'}
             {activeTab === 'cafe_items' && 'گزارش رتبه‌بندی و فروش اقلام کافه'}
@@ -260,7 +268,9 @@ export default function ReportsPage() {
         {[
           { id: 'financial', label: 'درآمد و گزارش مالی', icon: '💰' },
           { id: 'cafe_items', label: 'محبوبیت آیتم‌های کافه', icon: '☕' },
-          { id: 'boardgames', label: 'محبوبیت بردگیم‌ها', icon: '🎲' },
+          ...(!normalCafeMode ? [
+            { id: 'boardgames', label: 'محبوبیت بردگیم‌ها', icon: '🎲' },
+          ] : []),
           { id: 'tables', label: 'بهره‌وری و کارکرد میزها', icon: '🪑' },
           { id: 'customers', label: 'باشگاه مشتریان و بازگشت', icon: '👥' },
         ].map((tab) => (
@@ -301,11 +311,11 @@ export default function ReportsPage() {
                   <div className="text-2xl font-black text-slate-900 mt-2">
                     {formatPrice(financial.average_spend_per_customer)}
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-1">مجموع فروش و تعداد بازیکنان پرداختی از فاکتورهای پرداخت‌شده</p>
+                  <p className="text-[11px] text-slate-400 mt-1">{normalCafeMode ? 'میانگین مبلغ هر فاکتور کافه از فاکتورهای پرداخت‌شده' : 'مجموع فروش و تعداد بازیکنان پرداختی از فاکتورهای پرداخت‌شده'}</p>
                 </div>
 
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-                  <div className="text-xs font-bold text-slate-500">تفکیک درآمد (بازی‌ها در برابر کافه)</div>
+                  <div className="text-xs font-bold text-slate-500">{normalCafeMode ? 'خلاصه درآمد کافه' : 'تفکیک درآمد (بازی‌ها در برابر کافه)'}</div>
                   <div className="space-y-2 mt-3">
                     {financial.revenue_by_category?.map((c: any, idx: number) => (
                       <div key={idx} className="flex justify-between items-center text-xs">
@@ -389,7 +399,7 @@ export default function ReportsPage() {
                       گزارش درآمد ماهانه سال شمسی ({toPersianDigits(selectedJalaliYear || financial.selected_jalali_year || '')})
                     </h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      نمایش درآمد کل، بازی و کافه به تفکیک هر ۱۲ ماه سال شمسی (شامل ماه‌های با درآمد صفر)
+                      {normalCafeMode ? 'نمایش درآمد کافه به تفکیک هر ۱۲ ماه سال شمسی (شامل ماه‌های با درآمد صفر)' : 'نمایش درآمد کل، بازی و کافه به تفکیک هر ۱۲ ماه سال شمسی (شامل ماه‌های با درآمد صفر)'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 text-xs font-bold">
@@ -417,7 +427,7 @@ export default function ReportsPage() {
                       <tr>
                         <th className="py-2.5 px-3">ماه شمسی</th>
                         <th className="py-2.5 px-3 text-center">تعداد فاکتور</th>
-                        <th className="py-2.5 px-3 text-left">درآمد بازی</th>
+                        {!normalCafeMode && <th className="py-2.5 px-3 text-left">درآمد بازی</th>}
                         <th className="py-2.5 px-3 text-left">درآمد کافه</th>
                         <th className="py-2.5 px-3 text-left">جمع درآمد ماه</th>
                         <th className="py-2.5 px-3 w-36">نمودار</th>
@@ -436,9 +446,11 @@ export default function ReportsPage() {
                               <td className="py-2 px-3 text-center font-mono text-slate-600">
                                 {toPersianDigits(m.invoice_count || 0)}
                               </td>
-                              <td className="py-2 px-3 text-left font-mono text-slate-700">
-                                {formatPrice(m.game_revenue || 0)}
-                              </td>
+                              {!normalCafeMode && (
+                                <td className="py-2 px-3 text-left font-mono text-slate-700">
+                                  {formatPrice(m.game_revenue || 0)}
+                                </td>
+                              )}
                               <td className="py-2 px-3 text-left font-mono text-slate-700">
                                 {formatPrice(m.cafe_revenue || 0)}
                               </td>
@@ -742,9 +754,13 @@ export default function ReportsPage() {
                   </div>
                 </div>
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs text-center">
-                  <div className="text-xs text-slate-500 font-bold">میانگین مدت زمان هر نشست بازی</div>
+                  <div className="text-xs text-slate-500 font-bold">
+                    {normalCafeMode ? 'میانگین مبلغ هر فاکتور میز' : 'میانگین مدت زمان هر نشست بازی'}
+                  </div>
                   <div className="text-3xl font-black text-slate-900 mt-2">
-                    {toPersianDigits(tables.average_session_duration_minutes)} دقیقه
+                    {normalCafeMode
+                      ? formatPrice(tables.average_session_duration_minutes || 0)
+                      : `${toPersianDigits(tables.average_session_duration_minutes)} دقیقه`}
                   </div>
                 </div>
               </div>
@@ -753,17 +769,21 @@ export default function ReportsPage() {
                 <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="font-black text-sm text-slate-900">آمار کارکرد و گردش میزها</h3>
-                    <p className="text-[11px] text-slate-500 mt-0.5">تحلیل جامع بهره‌وری سالن، تعداد بازی‌های انجام‌شده و مجموع ساعات اشغال هر میز</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {normalCafeMode
+                        ? 'تحلیل جامع بهره‌وری سالن، تعداد سرویس‌های ثبت‌شده و مجموع فروش کافه هر میز'
+                        : 'تحلیل جامع بهره‌وری سالن، تعداد بازی‌های انجام‌شده و مجموع ساعات اشغال هر میز'}
+                    </p>
                   </div>
                   <button
                     type="button"
                     onClick={handleExportTablesExcel}
                     disabled={exportingTablesExcel}
                     className="py-2 px-3.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-                    title="دانلود لیست اکسل تمام میزها به همراه نشست‌های تکمیل‌شده و مجموع ساعات بازی شده"
+                    title={normalCafeMode ? "دانلود فایل اکسل کارکرد و فروش میزهای کافه" : "دانلود لیست اکسل تمام میزها به همراه نشست‌های تکمیل‌شده و مجموع ساعات بازی شده"}
                   >
                     <span>📥</span>
-                    <span>{exportingTablesExcel ? "در حال صدور اکسل..." : "دانلود اکسل کارکرد و نشست‌های میزها"}</span>
+                    <span>{exportingTablesExcel ? "در حال صدور اکسل..." : (normalCafeMode ? "دانلود اکسل کارکرد میزهای کافه" : "دانلود اکسل کارکرد و نشست‌های میزها")}</span>
                   </button>
                 </div>
                 <div className="overflow-x-auto">
@@ -771,8 +791,8 @@ export default function ReportsPage() {
                     <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
                       <tr>
                         <th className="py-3 px-4">شماره میز</th>
-                        <th className="py-3 px-4">تعداد کل بازی‌های انجام‌شده</th>
-                        <th className="py-3 px-4">مجموع ساعت اشغال میز</th>
+                        <th className="py-3 px-4">{normalCafeMode ? 'تعداد سرویس / فاکتور' : 'تعداد کل بازی‌های انجام‌شده'}</th>
+                        <th className="py-3 px-4">{normalCafeMode ? 'مجموع فروش کافه' : 'مجموع ساعت اشغال میز'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -782,10 +802,10 @@ export default function ReportsPage() {
                             میز شماره {toPersianDigits(t.table_number)}
                           </td>
                           <td className="py-3 px-4 font-bold text-slate-700">
-                            {toPersianDigits(t.sessions_count)} نشست
+                            {toPersianDigits(t.sessions_count)} {normalCafeMode ? 'فاکتور' : 'نشست'}
                           </td>
                           <td className="py-3 px-4 font-bold text-emerald-800">
-                            {toPersianDigits(t.total_hours)} ساعت
+                            {normalCafeMode ? formatPrice(t.total_revenue || 0) : `${toPersianDigits(t.total_hours)} ساعت`}
                           </td>
                         </tr>
                       ))}

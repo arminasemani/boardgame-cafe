@@ -5,9 +5,11 @@ import { api } from '@/lib/api';
 import { Product, Order, TableVisual, ProductCategory, SessionParticipant, KitchenPrinter } from '@/types';
 import { toPersianDigits, formatPrice, formatDateTime } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
+import { useNormalCafeMode } from '@/lib/cafeMode';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 
 export default function OrdersPage() {
+  const normalCafeMode = useNormalCafeMode();
   const [products, setProducts] = useState<Product[]>([]);
   const [printers, setPrinters] = useState<KitchenPrinter[]>([]);
   const [tables, setTables] = useState<TableVisual[]>([]);
@@ -338,7 +340,7 @@ export default function OrdersPage() {
         <div>
           <h2 className="text-xl font-extrabold text-slate-800">سفارشات کافه و مدیریت منو</h2>
           <p className="text-xs text-slate-500 mt-1">
-            ثبت سفارش، تخصیص اقلام به بازیکنان، اصلاح سفارشات ثبت‌شده و ویرایش قیمت محصولات
+            {normalCafeMode ? 'ثبت سفارش کافه، اصلاح سفارشات ثبت‌شده و ویرایش قیمت محصولات' : 'ثبت سفارش، تخصیص اقلام به بازیکنان، اصلاح سفارشات ثبت‌شده و ویرایش قیمت محصولات'}
           </p>
         </div>
 
@@ -452,7 +454,7 @@ export default function OrdersPage() {
                     <option value="">انتخاب میز کافه...</option>
                     {tables.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.name ? `${t.name} (میز ${toPersianDigits(t.table_number)})` : `میز ${toPersianDigits(t.table_number)}`} ({t.status === 'Occupied' ? 'در حال بازی' : t.status === 'Non-boardgame' || t.status === 'غیر بردگیم' ? 'غیر بردگیم' : 'آماده'})
+                        {t.name ? `${t.name} (میز ${toPersianDigits(t.table_number)})` : `میز ${toPersianDigits(t.table_number)}`} ({t.status === 'Occupied' ? (normalCafeMode ? 'میز فعال' : 'در حال بازی') : t.status === 'Non-boardgame' || t.status === 'غیر بردگیم' ? (normalCafeMode ? 'میز فعال' : 'غیر بردگیم') : 'آماده'})
                       </option>
                     ))}
                   </>
@@ -461,7 +463,7 @@ export default function OrdersPage() {
             </div>
 
             {/* Section 11: Allocate Order to Participant */}
-            {activeParticipants.length > 0 && (
+            {!normalCafeMode && activeParticipants.length > 0 && (
               <div className="p-2.5 bg-amber-50/70 border border-amber-200/80 rounded-xl text-xs space-y-1">
                 <label className="block font-bold text-amber-950">تخصیص سفارش به بازیکن (تسویه جزئی):</label>
                 <select

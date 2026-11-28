@@ -256,22 +256,26 @@ def get_dashboard_stats(
         .count()
     )
 
+    from app.services.cafe_mode_service import is_normal_cafe_mode
+    normal_mode = is_normal_cafe_mode(db)
     is_salon = getattr(current_user, "role", None) == "salon"
     is_admin = getattr(current_user, "role", None) == "admin"
+    eff_active_tables = non_boardgame_tables if normal_mode else active_tables
+    eff_today_rev = today_cafe_sales if normal_mode else today_rev
     return DashboardStats(
-        active_tables_count=active_tables,
+        active_tables_count=eff_active_tables,
         available_tables_count=available_tables,
         total_tables_count=total_tables,
-        active_game_sessions_count=active_sessions,
+        active_game_sessions_count=0 if normal_mode else active_sessions,
         today_visits_count=total_today_visitors,
         today_club_members_count=club_members_today,
         today_guests_count=guests_today,
-        today_revenue=0.0 if is_salon else today_rev,
+        today_revenue=0.0 if is_salon else eff_today_rev,
         today_cafe_sales=0.0 if is_salon else today_cafe_sales,
-        today_game_sales=0.0 if is_salon else today_game_sales,
-        boardgame_team_share=float(boardgame_team_share) if is_admin else 0.0,
-        boardgame_team_cafe_share_rate=cafe_share_rate if is_admin else 0.0,
-        boardgame_team_game_share_rate=game_share_rate if is_admin else 0.0,
+        today_game_sales=0.0 if (is_salon or normal_mode) else today_game_sales,
+        boardgame_team_share=(float(boardgame_team_share) if (is_admin and not normal_mode) else 0.0),
+        boardgame_team_cafe_share_rate=(cafe_share_rate if (is_admin and not normal_mode) else 0.0),
+        boardgame_team_game_share_rate=(game_share_rate if (is_admin and not normal_mode) else 0.0),
         today_non_boardgame_cafe_sales=0.0 if is_salon else float(non_boardgame_cafe_sales),
         non_boardgame_tables_count=non_boardgame_tables,
         active_reservations_count=today_reservations,
@@ -627,12 +631,51 @@ def get_table_reports(
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
+    from app.services.cafe_mode_service import is_normal_cafe_mode
+    normal_mode = is_normal_cafe_mode(db)
+
     total_tables = db.query(CafeTable).count() or 1
-    active_tables = db.query(CafeTable).filter(CafeTable.status == "Occupied").count()
+    if normal_mode:
+        active_tables = db.query(CafeTable).filter(CafeTable.status.in_(["Non-boardgame", "غیر بردگیم", "Occupied"])).count()
+    else:
+        active_tables = db.query(CafeTable).filter(CafeTable.status == "Occupied").count()
     utilization = round((active_tables / total_tables) * 100, 1)
 
     tables = db.query(CafeTable).order_by(CafeTable.table_number).all()
     sessions_per_table = []
+
+    if normal_mode:
+        inv_q = db.query(Invoice).filter(
+            Invoice.is_voided == False,
+            Invoice.is_deleted == False,
+            Invoice.status.notin_(["VOID", "CANCELLED"]),
+            Invoice.payment_status.in_(["paid", "PAID"]),
+            Invoice.table_id.isnot(None),
+        )
+        if start_date:
+            inv_q = inv_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+        if end_date:
+            inv_q = inv_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+        paid_invs = inv_q.all()
+        total_cafe_rev_all = 0.0
+        total_invs_all = 0
+        for t in tables:
+            t_invs = [inv for inv in paid_invs if inv.table_id == t.id]
+            t_rev = sum(float(inv.orders_fee or 0.0) for inv in t_invs)
+            total_cafe_rev_all += t_rev
+            total_invs_all += len(t_invs)
+            sessions_per_table.append({
+                "table_number": t.table_number,
+                "sessions_count": len(t_invs),
+                "total_hours": 0.0,
+                "total_revenue": round(t_rev, 2),
+            })
+        avg_bill = round(total_cafe_rev_all / total_invs_all, 0) if total_invs_all > 0 else 0.0
+        return TableReports(
+            overall_utilization_percentage=utilization,
+            sessions_per_table=sessions_per_table,
+            average_session_duration_minutes=float(avg_bill),
+        )
 
     valid_sessions = get_valid_completed_sessions(db, start_date=start_date, end_date=end_date)
 
@@ -668,9 +711,54 @@ def export_tables_report_excel(
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
+    from app.services.cafe_mode_service import is_normal_cafe_mode
+    normal_mode = is_normal_cafe_mode(db)
     tables = db.query(CafeTable).order_by(CafeTable.table_number).all()
     sessions_per_table = []
     detailed_table_sessions = []
+
+    if normal_mode:
+        inv_q = db.query(Invoice).filter(
+            Invoice.is_voided == False,
+            Invoice.is_deleted == False,
+            Invoice.status.notin_(["VOID", "CANCELLED"]),
+            Invoice.payment_status.in_(["paid", "PAID"]),
+            Invoice.table_id.isnot(None),
+        )
+        if start_date:
+            inv_q = inv_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+        if end_date:
+            inv_q = inv_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+        paid_invs = inv_q.all()
+        for t in tables:
+            t_invs = [inv for inv in paid_invs if inv.table_id == t.id]
+            t_rev = sum(float(inv.orders_fee or 0.0) for inv in t_invs)
+            avg_rev = round(t_rev / len(t_invs), 0) if t_invs else 0.0
+            sessions_per_table.append({
+                "table_number": t.table_number,
+                "capacity": t.capacity,
+                "status": t.status,
+                "sessions_count": len(t_invs),
+                "total_revenue": round(t_rev, 2),
+                "avg_revenue": avg_rev,
+            })
+            for inv in t_invs:
+                detailed_table_sessions.append({
+                    "table_number": t.table_number,
+                    "invoice_id": inv.id,
+                    "customer_name": (inv.customer.name if getattr(inv, "customer", None) else None) or "مهمان کافه",
+                    "created_at": inv.created_at.strftime("%Y-%m-%d %H:%M") if inv.created_at else "—",
+                    "cafe_revenue": round(float(inv.orders_fee or 0.0), 2),
+                    "final_amount": round(float(inv.final_amount or 0.0), 2),
+                })
+        detailed_table_sessions.sort(key=lambda x: (x["table_number"], -x["invoice_id"]))
+        excel_bytes = build_tables_report_excel(sessions_per_table, detailed_table_sessions, normal_cafe_mode=True)
+        filename = f"cafe_tables_report_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.xlsx"
+        return StreamingResponse(
+            io.BytesIO(excel_bytes),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename={filename}"}
+        )
 
     valid_sessions = get_valid_completed_sessions(db, start_date=start_date, end_date=end_date)
 
@@ -776,6 +864,9 @@ def get_financial_reports(
     cur_jy, _, _ = gregorian_to_jalali(now.year, now.month, now.day)
     target_jy = jalali_year or cur_jy
 
+    from app.services.cafe_mode_service import is_normal_cafe_mode
+    normal_mode = is_normal_cafe_mode(db)
+
     # Compute last 30 days once and slice for 7-day and requested `days`
     max_days = max(30, days)
     all_daily = []
@@ -789,7 +880,7 @@ def get_financial_reports(
             "date": target_day.isoformat(),
             "jalali_date": f"{jy:04d}/{jm:02d}/{jd:02d}",
             "day_name": target_day.strftime("%A"),
-            "revenue": rev_info["revenue"],
+            "revenue": rev_info["cafe_revenue"] if normal_mode else rev_info["revenue"],
             "invoice_count": rev_info["invoice_count"],
         })
 
@@ -806,8 +897,8 @@ def get_financial_reports(
             "month_number": jm,
             "month": JALALI_MONTH_NAMES[jm - 1],
             "jalali_year": target_jy,
-            "revenue": m_info["revenue"],
-            "game_revenue": m_info["game_revenue"],
+            "revenue": m_info["cafe_revenue"] if normal_mode else m_info["revenue"],
+            "game_revenue": 0.0 if normal_mode else m_info["game_revenue"],
             "cafe_revenue": m_info["cafe_revenue"],
             "invoice_count": m_info["invoice_count"],
         })
@@ -844,10 +935,16 @@ def get_financial_reports(
     orders_fees_total = of_q.scalar()
     standalone_orders_total = so_q.scalar()
     orders_fees_total = float(orders_fees_total or 0.0) + float(standalone_orders_total or 0.0)
-    category_revenue = [
-        {"category": "بازی‌های بردگیم", "revenue": float(game_fees_total)},
-        {"category": "کافه و خوراکی", "revenue": float(orders_fees_total)}
-    ]
+    if normal_mode:
+        game_fees_total = 0.0
+        category_revenue = [
+            {"category": "کافه و خوراکی", "revenue": float(orders_fees_total)}
+        ]
+    else:
+        category_revenue = [
+            {"category": "بازی‌های بردگیم", "revenue": float(game_fees_total)},
+            {"category": "کافه و خوراکی", "revenue": float(orders_fees_total)}
+        ]
 
     total_revenue_all = float(game_fees_total + orders_fees_total)
     
@@ -883,7 +980,10 @@ def get_financial_reports(
         else:
             total_paying_players += 1
 
-    if total_paying_players > 0:
+    if normal_mode:
+        cafe_inv_count = len(paid_invoices)
+        avg_spend = round(float(orders_fees_total) / cafe_inv_count, 2) if cafe_inv_count > 0 else 0.0
+    elif total_paying_players > 0:
         avg_spend = round(total_sales_paid_invoices / total_paying_players, 2)
     else:
         avg_spend = 0.0

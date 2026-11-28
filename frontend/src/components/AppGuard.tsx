@@ -14,9 +14,11 @@ import {
 import { LicenseStatus, User } from '@/types';
 import { showToast } from '@/components/Toast';
 import { toPersianDigits } from '@/lib/utils';
+import { useNormalCafeMode, isRouteBlockedInNormalCafeMode } from '@/lib/cafeMode';
 
 export default function AppGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const normalCafeMode = useNormalCafeMode();
   const [user, setUser] = useState<User | null>(null);
   const [license, setLicense] = useState<LicenseStatus | null>(null);
   const [loadingLicense, setLoadingLicense] = useState(true);
@@ -280,6 +282,31 @@ export default function AppGuard({ children }: { children: React.ReactNode }) {
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
           دسترسی به بخش <strong className="text-amber-700 dark:text-amber-300">تنظیمات سیستم و باشگاه مشتریان</strong> منحصراً در اختیار <strong>مدیر ارشد (مدیر کل)</strong> می‌باشد.
+        </p>
+        <div className="pt-2">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all"
+          >
+            <span>📊</span> بازگشت به داشبورد اصلی
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. Normal Cafe Mode Route Guard (blocks direct URL access to board-game pages)
+  if (normalCafeMode && isRouteBlockedInNormalCafeMode(cleanPath)) {
+    return (
+      <div className="max-w-xl mx-auto my-12 bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/60 rounded-3xl p-8 text-center space-y-4 shadow-sm">
+        <div className="w-16 h-16 bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 rounded-2xl flex items-center justify-center text-3xl mx-auto">
+          ☕
+        </div>
+        <h2 className="text-xl font-black text-slate-800 dark:text-slate-100">
+          این صفحه در حالت کافه نرمال غیرفعال است
+        </h2>
+        <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+          سامانه هم‌اکنون در <strong>حالت کافه نرمال</strong> قرار دارد. برای بازگرداندن این بخش، مدیر ارشد می‌تواند حالت کافه نرمال را در تنظیمات غیرفعال کند.
         </p>
         <div className="pt-2">
           <Link

@@ -522,12 +522,89 @@ def build_popular_cafe_items_excel(items_list: List[Dict[str, Any]], categories_
     return buf.getvalue()
 
 
-def build_tables_report_excel(tables_stats: List[Dict[str, Any]], detailed_sessions: List[Dict[str, Any]]) -> bytes:
+def build_tables_report_excel(
+    tables_stats: List[Dict[str, Any]],
+    detailed_sessions: List[Dict[str, Any]],
+    normal_cafe_mode: bool = False,
+) -> bytes:
     import openpyxl
     from openpyxl.worksheet.table import Table, TableStyleInfo
     from openpyxl.utils import get_column_letter
 
     wb = openpyxl.Workbook()
+
+    if normal_cafe_mode:
+        ws1 = wb.active
+        ws1.title = "کارکرد میزهای کافه"
+        ws1.views.sheetView[0].rightToLeft = True
+        headers1 = [
+            "شماره میز", "ظرفیت (نفر)", "وضعیت فعلی میز",
+            "تعداد سرویس / فاکتور", "مجموع فروش کافه (تومان)", "میانگین هر فاکتور (تومان)"
+        ]
+        ws1.append(headers1)
+        cafe_status_map = {
+            "Available": "خالی و آماده",
+            "Occupied": "میز فعال",
+            "Non-boardgame": "میز فعال",
+            "غیر بردگیم": "میز فعال",
+            "Reserved": "رزرو شده",
+            "Cleaning": "در حال نظافت",
+            "Out of service": "خارج از سرویس",
+        }
+        if tables_stats:
+            for t in tables_stats:
+                st = cafe_status_map.get(t.get("status"), t.get("status") or "خالی")
+                ws1.append([
+                    f"میز {t.get('table_number')}",
+                    int(t.get("capacity", 4)),
+                    st,
+                    int(t.get("sessions_count", 0)),
+                    float(t.get("total_revenue", 0.0)),
+                    float(t.get("avg_revenue", 0.0)),
+                ])
+        else:
+            ws1.append(["میز —", 0, "—", 0, 0.0, 0.0])
+        max_r1 = max(len(tables_stats) + 1, 2)
+        tab1 = Table(displayName="tblCafeTablesSummary", ref=f"A1:F{max_r1}")
+        tab1.tableStyleInfo = TableStyleInfo(name="TableStyleMedium9", showRowStripes=True)
+        ws1.add_table(tab1)
+        for r in range(2, max_r1 + 1):
+            ws1[f"B{r}"].number_format = "0"
+            ws1[f"D{r}"].number_format = "#,##0"
+            ws1[f"E{r}"].number_format = "#,##0"
+            ws1[f"F{r}"].number_format = "#,##0"
+        for col in ws1.columns:
+            max_len = max(len(str(cell.value or "")) for cell in col)
+            ws1.column_dimensions[get_column_letter(col[0].column)].width = max(max_len + 5, 14)
+
+        ws2 = wb.create_sheet(title="ریز فاکتورهای میزها")
+        ws2.views.sheetView[0].rightToLeft = True
+        ws2.append(["شماره میز", "شماره فاکتور", "نام مشتری", "تاریخ و ساعت", "فروش کافه (تومان)", "مبلغ نهایی (تومان)"])
+        if detailed_sessions:
+            for s in detailed_sessions:
+                ws2.append([
+                    f"میز {s.get('table_number')}",
+                    s.get("invoice_id", "—"),
+                    s.get("customer_name", "مهمان کافه"),
+                    s.get("created_at", "—"),
+                    float(s.get("cafe_revenue", 0.0)),
+                    float(s.get("final_amount", 0.0)),
+                ])
+        else:
+            ws2.append(["میز —", "—", "هیچ فاکتوری ثبت نشده است", "—", 0.0, 0.0])
+        max_r2 = max(len(detailed_sessions) + 1, 2)
+        tab2 = Table(displayName="tblCafeTableInvoices", ref=f"A1:F{max_r2}")
+        tab2.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
+        ws2.add_table(tab2)
+        for r in range(2, max_r2 + 1):
+            ws2[f"E{r}"].number_format = "#,##0"
+            ws2[f"F{r}"].number_format = "#,##0"
+        for col in ws2.columns:
+            max_len = max(len(str(cell.value or "")) for cell in col)
+            ws2.column_dimensions[get_column_letter(col[0].column)].width = max(max_len + 5, 14)
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
 
     # Sheet 1: کارکرد تمام میزها
     ws1 = wb.active

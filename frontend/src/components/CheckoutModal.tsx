@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { CheckoutPreview, Customer, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
 import { getStoredUser, canRemoveTableItems } from '@/lib/auth';
+import { useNormalCafeMode } from '@/lib/cafeMode';
 import { toPersianDigits, formatPrice, formatDateTime, toJalaliDisplay } from '@/lib/utils';
 
 interface CheckoutModalProps {
@@ -25,6 +26,7 @@ export default function CheckoutModal({
   onSuccess,
 }: CheckoutModalProps) {
   const canRemoveItems = canRemoveTableItems(getStoredUser()?.role);
+  const normalCafeMode = useNormalCafeMode();
   const effectiveSessionId = sessionId && sessionId > 0 ? sessionId : (table?.current_session_id || 0);
   const effectiveTableId = table?.id || tableId || 0;
   const [preview, setPreview] = useState<CheckoutPreview | null>(null);
@@ -313,7 +315,7 @@ export default function CheckoutModal({
 
   async function handleConfirmCheckout(withPrint: boolean = true) {
     if (selectedParticipantIds.length === 0 && selectedOrderItemIds.length === 0 && selectedGameServiceIds.length === 0) {
-      showToast('لطفاً حداقل یک ورودی بازیکن، سفارش کافه یا خدمت بازی را برای تسویه انتخاب کنید', 'error');
+      showToast(normalCafeMode ? 'لطفاً حداقل یک سفارش کافه برای تسویه انتخاب کنید' : 'لطفاً حداقل یک ورودی بازیکن، سفارش کافه یا خدمت بازی را برای تسویه انتخاب کنید', 'error');
       return;
     }
     setSubmitting(true);
@@ -352,7 +354,7 @@ export default function CheckoutModal({
 
       showToast(
         preview?.is_non_boardgame
-          ? 'تسویه حساب فاکتور کافه میز غیر بردگیم با موفقیت انجام شد'
+          ? (normalCafeMode ? 'تسویه حساب فاکتور کافه با موفقیت انجام شد' : 'تسویه حساب فاکتور کافه میز غیر بردگیم با موفقیت انجام شد')
           : (isFullSettlement
               ? 'تسویه حساب و بستن میز با موفقیت انجام شد'
               : 'تسویه زودهنگام اقلام انتخابی انجام شد و فاکتور تفکیکی صادر گردید'),
@@ -719,13 +721,13 @@ export default function CheckoutModal({
             <div>
               <h2 className="font-extrabold text-lg text-slate-900">
                 {preview?.is_non_boardgame
-                  ? `تسویه فاکتور کافه ${table?.name || (preview as any)?.table_name || `میز ${toPersianDigits(preview?.table_number || '')}`} (غیر بردگیم)`
+                  ? `تسویه فاکتور ${table?.name || (preview as any)?.table_name || `میز ${toPersianDigits(preview?.table_number || '')}`}${normalCafeMode ? '' : ' (غیر بردگیم)'}`
                   : `تسویه حساب ${table?.name || (preview as any)?.table_name || `میز ${toPersianDigits(preview?.table_number || '')}`}`}
               </h2>
               <p className="text-xs text-slate-500">
                 {preview?.is_non_boardgame
                   ? 'صدور فاکتور اقلام کافه بدون احتساب سرویس بازی'
-                  : 'محاسبه دقیق زمان، تخفیف عضویت هر بازیکن و سفارشات باز کافه'}
+                  : (normalCafeMode ? 'محاسبه دقیق سفارشات کافه و تخفیف تسویه' : 'محاسبه دقیق زمان، تخفیف عضویت هر بازیکن و سفارشات باز کافه')}
               </p>
             </div>
           </div>
@@ -768,7 +770,7 @@ export default function CheckoutModal({
                     <span>☕</span> نوع فاکتور:
                   </span>
                   <span className="font-extrabold text-purple-950 text-sm bg-white px-2 py-0.5 rounded-lg border border-purple-200">
-                    سفارشات کافه (میز غیر بردگیم)
+                    {normalCafeMode ? 'سفارشات میز' : 'سفارشات کافه (میز غیر بردگیم)'}
                   </span>
                 </div>
                 <div className="flex justify-between items-center text-slate-600">
@@ -1354,10 +1356,12 @@ export default function CheckoutModal({
             )}
 
             <div className="space-y-2 border-t border-b border-slate-100 py-3 text-xs">
+              {!normalCafeMode && (
               <div className="flex justify-between items-center">
                 <span className="text-slate-600">هزینه ورودی ساعتی بردگیم (بازیکنان انتخابی):</span>
                 <span className="font-bold text-slate-800">{formatPrice(selectedGameFee)}</span>
               </div>
+              )}
 
               {(selectedGameServicesFee > 0 || (preview?.game_services_items || []).length > 0) && (
                 <div className="flex justify-between items-center text-purple-950 font-medium">
@@ -1400,7 +1404,7 @@ export default function CheckoutModal({
                     onChange={(e) => setDiscountTarget(e.target.value as 'boardgame' | 'cafe' | 'invoice')}
                     className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-bold"
                   >
-                    {effectiveSessionId > 0 && <option value="boardgame">هزینه بردگیم</option>}
+                    {effectiveSessionId > 0 && !normalCafeMode && <option value="boardgame">هزینه بردگیم</option>}
                     <option value="cafe">هزینه کافه</option>
                     {effectiveSessionId > 0 && <option value="invoice">کل فاکتور</option>}
                   </select>
@@ -1475,7 +1479,7 @@ export default function CheckoutModal({
                   {attachedCustomers.length > 1 ? (
                     <div className="text-emerald-700 font-medium">
                       سهم هر یک از {toPersianDigits(attachedCustomers.length)} عضو باشگاه: {toPersianDigits(preview.points_per_customer || 0)} امتیاز
-                      (ساعت بازی به پرونده تمامی {toPersianDigits(attachedCustomers.length)} نفر افزوده می‌شود)
+                      {!normalCafeMode && `(ساعت بازی به پرونده تمامی ${toPersianDigits(attachedCustomers.length)} نفر افزوده می‌شود)`}
                     </div>
                   ) : attachedCustomers.length === 1 ? (
                     <div className="text-emerald-700 font-medium">

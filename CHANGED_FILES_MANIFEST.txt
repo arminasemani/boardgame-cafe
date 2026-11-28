@@ -1,96 +1,106 @@
-Boardgame Cafe ERP — Modified & New Files Manifest (v16)
-Total files: 93
+Boardgame Cafe (Pure) — Modified & New Files Manifest (v19 — Deep Normal Cafe Mode Adaptation)
+Total files: 100 (31 new, 69 modified)
 
-backend/alembic/versions/010_club_tiers_staff_trash_item_printers.py
-backend/alembic/versions/011_non_boardgame_customer.py
-backend/alembic/versions/012_license_system_and_salon_role.py
-backend/alembic/versions/013_print_templates_usb_discounts.py
-backend/alembic/versions/014_item_notes_os_printers_receipt_snapshots.py
-backend/app/api/deps.py
-backend/app/api/v1/__init__.py
-backend/app/api/v1/boardgames.py
-backend/app/api/v1/checkouts.py
-backend/app/api/v1/customers.py
-backend/app/api/v1/employees.py
-backend/app/api/v1/game_services.py
-backend/app/api/v1/invoices.py
-backend/app/api/v1/kitchen_tickets.py
-backend/app/api/v1/license.py
-backend/app/api/v1/orders.py
-backend/app/api/v1/payment_methods.py
-backend/app/api/v1/printers.py
-backend/app/api/v1/products.py
-backend/app/api/v1/reports.py
-backend/app/api/v1/reservations.py
-backend/app/api/v1/sessions.py
-backend/app/api/v1/settings.py
-backend/app/api/v1/shelves.py
-backend/app/api/v1/tables.py
-backend/app/api/v1/users.py
-backend/app/core/config.py
-backend/app/core/jalali.py
-backend/app/main.py
-backend/app/models/__init__.py
-backend/app/models/customer.py
-backend/app/models/employee.py
-backend/app/models/invoice.py
-backend/app/models/license.py
-backend/app/models/order.py
-backend/app/models/printer.py
-backend/app/models/table.py
-backend/app/models/user.py
-backend/app/schemas/customer.py
-backend/app/schemas/employee.py
-backend/app/schemas/order.py
-backend/app/schemas/printer.py
-backend/app/schemas/report.py
-backend/app/schemas/session.py
-backend/app/schemas/setting.py
-backend/app/schemas/table.py
-backend/app/schemas/user.py
-backend/app/services/customer_service.py
-backend/app/services/discount_service.py
-backend/app/services/excel_export_service.py
-backend/app/services/html_menu_service.py
-backend/app/services/invoice_renderer.py
-backend/app/services/kitchen_printer_service.py
-backend/app/services/license_service.py
-backend/app/services/print_template_service.py
-backend/app/services/receipt_renderer.py
-backend/app/services/session_service.py
-backend/requirements.txt
-backend/tests/test_license_salon_shelves.py
-backend/tests/test_pure_updates.py
-backend/tests/test_v13_features.py
-backend/tests/test_v15_kitchen_printers_parity.py
-docker-compose.yml
-docs/LICENSE_SETUP.md
-docs/UPDATE_GUIDE.md
-frontend/src/app/audit/page.tsx
-frontend/src/app/boardgames/page.tsx
-frontend/src/app/customers/page.tsx
-frontend/src/app/employees/page.tsx
-frontend/src/app/globals.css
-frontend/src/app/invoices/page.tsx
-frontend/src/app/layout.tsx
-frontend/src/app/orders/page.tsx
-frontend/src/app/page.tsx
-frontend/src/app/reports/page.tsx
-frontend/src/app/settings/page.tsx
-frontend/src/app/shelves/page.tsx
-frontend/src/components/AppGuard.tsx
-frontend/src/components/CheckoutModal.tsx
-frontend/src/components/Header.tsx
-frontend/src/components/KitchenReceiptHistorySection.tsx
-frontend/src/components/LicenseSettingsSection.tsx
-frontend/src/components/MobileBottomNav.tsx
-frontend/src/components/PrintTemplateSettingsSection.tsx
-frontend/src/components/Sidebar.tsx
-frontend/src/components/TableCafeOrdersModal.tsx
-frontend/src/lib/api.ts
-frontend/src/lib/auth.ts
-frontend/src/types/index.ts
-start.sh
-tools/license_generator.py
-update.ps1
-update.sh
+=== NEW FILES ===
+A  backend/alembic/versions/010_club_tiers_staff_trash_item_printers.py
+A  backend/alembic/versions/011_non_boardgame_customer.py
+A  backend/alembic/versions/012_license_system_and_salon_role.py
+A  backend/alembic/versions/013_print_templates_usb_discounts.py
+A  backend/alembic/versions/014_item_notes_os_printers_receipt_snapshots.py
+A  backend/alembic/versions/015_normal_cafe_mode.py
+A  backend/app/api/v1/license.py
+A  backend/app/models/license.py
+A  backend/app/services/cafe_mode_service.py
+A  backend/app/services/discount_service.py
+A  backend/app/services/html_menu_service.py
+A  backend/app/services/invoice_renderer.py
+A  backend/app/services/license_service.py
+A  backend/app/services/print_template_service.py
+A  backend/app/services/receipt_renderer.py
+A  backend/tests/test_license_salon_shelves.py
+A  backend/tests/test_pure_updates.py
+A  backend/tests/test_v13_features.py
+A  backend/tests/test_v15_kitchen_printers_parity.py
+A  backend/tests/test_v17_normal_cafe_mode.py
+A  docs/LICENSE_SETUP.md
+A  docs/UPDATE_GUIDE.md
+A  frontend/src/components/AppGuard.tsx
+A  frontend/src/components/KitchenReceiptHistorySection.tsx
+A  frontend/src/components/LicenseSettingsSection.tsx
+A  frontend/src/components/NormalCafeModeSettingsSection.tsx
+A  frontend/src/components/PrintTemplateSettingsSection.tsx
+A  frontend/src/lib/cafeMode.ts
+A  tools/license_generator.py
+A  update.ps1
+A  update.sh
+
+=== MODIFIED FILES ===
+M  backend/app/api/deps.py
+M  backend/app/api/v1/__init__.py
+M  backend/app/api/v1/boardgames.py
+M  backend/app/api/v1/checkouts.py
+M  backend/app/api/v1/customers.py
+M  backend/app/api/v1/employees.py
+M  backend/app/api/v1/game_services.py
+M  backend/app/api/v1/invoices.py
+M  backend/app/api/v1/kitchen_tickets.py
+M  backend/app/api/v1/orders.py
+M  backend/app/api/v1/payment_methods.py
+M  backend/app/api/v1/printers.py
+M  backend/app/api/v1/products.py
+M  backend/app/api/v1/reports.py
+M  backend/app/api/v1/reservations.py
+M  backend/app/api/v1/sessions.py
+M  backend/app/api/v1/settings.py
+M  backend/app/api/v1/shelves.py
+M  backend/app/api/v1/tables.py
+M  backend/app/api/v1/users.py
+M  backend/app/core/config.py
+M  backend/app/core/jalali.py
+M  backend/app/main.py
+M  backend/app/models/__init__.py
+M  backend/app/models/customer.py
+M  backend/app/models/employee.py
+M  backend/app/models/invoice.py
+M  backend/app/models/order.py
+M  backend/app/models/printer.py
+M  backend/app/models/table.py
+M  backend/app/models/user.py
+M  backend/app/schemas/customer.py
+M  backend/app/schemas/employee.py
+M  backend/app/schemas/order.py
+M  backend/app/schemas/printer.py
+M  backend/app/schemas/report.py
+M  backend/app/schemas/session.py
+M  backend/app/schemas/setting.py
+M  backend/app/schemas/table.py
+M  backend/app/schemas/user.py
+M  backend/app/services/customer_service.py
+M  backend/app/services/excel_export_service.py
+M  backend/app/services/kitchen_printer_service.py
+M  backend/app/services/session_service.py
+M  backend/requirements.txt
+M  docker-compose.yml
+M  frontend/src/app/audit/page.tsx
+M  frontend/src/app/boardgames/page.tsx
+M  frontend/src/app/customers/page.tsx
+M  frontend/src/app/employees/page.tsx
+M  frontend/src/app/globals.css
+M  frontend/src/app/invoices/page.tsx
+M  frontend/src/app/layout.tsx
+M  frontend/src/app/orders/page.tsx
+M  frontend/src/app/page.tsx
+M  frontend/src/app/reports/page.tsx
+M  frontend/src/app/reservations/page.tsx
+M  frontend/src/app/settings/page.tsx
+M  frontend/src/app/shelves/page.tsx
+M  frontend/src/components/CheckoutModal.tsx
+M  frontend/src/components/Header.tsx
+M  frontend/src/components/MobileBottomNav.tsx
+M  frontend/src/components/Sidebar.tsx
+M  frontend/src/components/TableCafeOrdersModal.tsx
+M  frontend/src/lib/api.ts
+M  frontend/src/lib/auth.ts
+M  frontend/src/lib/utils.ts
+M  frontend/src/types/index.ts
+M  start.sh

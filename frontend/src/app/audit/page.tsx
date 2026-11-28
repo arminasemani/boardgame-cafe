@@ -6,9 +6,11 @@ import { AuditLog } from '@/types';
 import { toPersianDigits, formatDateTime } from '@/lib/utils';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 import { showToast } from '@/components/Toast';
+import { useNormalCafeMode } from '@/lib/cafeMode';
 import KitchenReceiptHistorySection from '@/components/KitchenReceiptHistorySection';
 
 export default function AuditPage() {
+  const normalCafeMode = useNormalCafeMode();
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [usernameFilter, setUsernameFilter] = useState('');
@@ -85,7 +87,7 @@ export default function AuditPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
         <div>
           <h2 className="text-xl font-extrabold text-slate-800">لاگ وقایع و ردگیری عملیات (Audit Log)</h2>
-          <p className="text-xs text-slate-500 mt-1">ثبت شفاف کلیه فعالیت‌های پرسنل (شروع بازی، تسویه، تغییر عضویت، شیفت‌ها و رزرواسیون)</p>
+          <p className="text-xs text-slate-500 mt-1">{normalCafeMode ? 'ثبت شفاف کلیه فعالیت‌های پرسنل (سفارشات، تسویه، تغییر عضویت، شیفت‌ها و رزرواسیون)' : 'ثبت شفاف کلیه فعالیت‌های پرسنل (شروع بازی، تسویه، تغییر عضویت، شیفت‌ها و رزرواسیون)'}</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -160,9 +162,9 @@ export default function AuditPage() {
             className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
           >
             <option value="">همه انواع عملیات</option>
-            <option value="START_SESSION">شروع بازی (START_SESSION)</option>
+            {!normalCafeMode && <option value="START_SESSION">شروع بازی (START_SESSION)</option>}
             <option value="CHECKOUT_SESSION">تسویه فاکتور (CHECKOUT_SESSION)</option>
-            <option value="CANCEL_SESSION">لغو بازی (CANCEL_SESSION)</option>
+            {!normalCafeMode && <option value="CANCEL_SESSION">لغو بازی (CANCEL_SESSION)</option>}
             <option value="CREATE_CUSTOMER">ثبت مشتری (CREATE_CUSTOMER)</option>
             <option value="UPDATE_MEMBERSHIP_LEVEL">تغییر سطح عضویت (UPDATE_MEMBERSHIP)</option>
             <option value="CREATE_RESERVATION">ثبت رزرو (CREATE_RESERVATION)</option>

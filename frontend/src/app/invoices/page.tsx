@@ -7,6 +7,7 @@ import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 import { toPersianDigits, formatPrice, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay, toJalaliDateString } from '@/lib/utils';
 import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 import { showToast } from '@/components/Toast';
+import { useNormalCafeMode } from '@/lib/cafeMode';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 
 function calculatePlayerFinalAmount(p: {
@@ -135,6 +136,7 @@ function getTableDisplayName(table?: CafeTable | null) {
 }
 
 export default function InvoicesPage() {
+  const normalCafeMode = useNormalCafeMode();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [settings, setSettings] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -1446,7 +1448,7 @@ function safeIsoString(val?: any): string {
             type="button"
             onClick={openManualInvoiceModal}
             className="py-2.5 px-4 bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-black rounded-xl flex items-center gap-1.5 shadow-sm transition-all"
-            title="ثبت فاکتور دستی یا قدیمی با تاریخ، بازیکنان، سفارشات و قیمت‌های دلخواه"
+            title={normalCafeMode ? "ثبت فاکتور دستی یا قدیمی با تاریخ، سفارشات و قیمت‌های دلخواه" : "ثبت فاکتور دستی یا قدیمی با تاریخ، بازیکنان، سفارشات و قیمت‌های دلخواه"}
           >
             <span>➕</span> افزودن فاکتور دستی / قدیمی
           </button>
@@ -1552,7 +1554,7 @@ function safeIsoString(val?: any): string {
               }`}
             >
               <span>🎛️</span>
-              <span>فیلتر پیشرفته (میز، بردگیم و کافه)</span>
+              <span>{normalCafeMode ? 'فیلتر پیشرفته (میز و کافه)' : 'فیلتر پیشرفته (میز، بردگیم و کافه)'}</span>
               {activeAdvancedFilterCount > 0 && (
                 <span className="bg-white text-amber-800 text-[10px] font-black px-1.5 py-0.5 rounded-full mr-1">
                   {toPersianDigits(activeAdvancedFilterCount)}
@@ -1696,13 +1698,21 @@ function safeIsoString(val?: any): string {
             )}
           </div>
           <div className="flex flex-wrap items-center gap-3 font-mono">
-            <span className="text-slate-600">فروش بردگیم: <strong>{formatPrice(totalFilteredGameFees)}</strong></span>
-            <span className="text-slate-400">•</span>
+            {!normalCafeMode && (
+              <>
+                <span className="text-slate-600">فروش بردگیم: <strong>{formatPrice(totalFilteredGameFees)}</strong></span>
+                <span className="text-slate-400">•</span>
+              </>
+            )}
             <span className="text-slate-600">فروش کافه: <strong>{formatPrice(totalFilteredOrdersFees)}</strong></span>
-            <span className="text-slate-400">•</span>
-            <span className="bg-amber-100/95 text-amber-950 font-extrabold px-3 py-1 rounded-lg border border-amber-300 shadow-2xs">
-              سهم تیم بردگیم ({toPersianDigits(Math.round(gameShareRate * 100))}٪ بازی + {toPersianDigits(Math.round(cafeShareRate * 100))}٪ کافه): {formatPrice(boardgameTeamShare)}
-            </span>
+            {!normalCafeMode && (
+              <>
+                <span className="text-slate-400">•</span>
+                <span className="bg-amber-100/95 text-amber-950 font-extrabold px-3 py-1 rounded-lg border border-amber-300 shadow-2xs">
+                  سهم تیم بردگیم ({toPersianDigits(Math.round(gameShareRate * 100))}٪ بازی + {toPersianDigits(Math.round(cafeShareRate * 100))}٪ کافه): {formatPrice(boardgameTeamShare)}
+                </span>
+              </>
+            )}
             <span className="text-slate-400">•</span>
             <span className="text-emerald-900 font-extrabold text-sm">
               درآمد خالص: {formatPrice(totalFilteredNetRevenue)}
@@ -1735,7 +1745,7 @@ function safeIsoString(val?: any): string {
                   <th className="p-3.5">شماره فاکتور</th>
                   <th className="p-3.5">میز</th>
                   <th className="p-3.5">مشتری / طرف حساب</th>
-                  <th className="p-3.5">هزینه بازی</th>
+                  {!normalCafeMode && <th className="p-3.5">هزینه بازی</th>}
                   <th className="p-3.5">سفارشات</th>
                   <th className="p-3.5">مبلغ نهایی</th>
                   <th className="p-3.5">روش پرداخت</th>
@@ -1791,7 +1801,7 @@ function safeIsoString(val?: any): string {
                           <span className="text-slate-400">مهمان عادی</span>
                         )}
                       </td>
-                      <td className="p-3.5 font-mono">{formatPrice(inv.game_service_fee || 0)}</td>
+                      {!normalCafeMode && <td className="p-3.5 font-mono">{formatPrice(inv.game_service_fee || 0)}</td>}
                       <td className="p-3.5 font-mono">{formatPrice(inv.orders_fee || 0)}</td>
                       <td className="p-3.5 font-mono font-black text-slate-900 text-sm">
                         <span className={isVoid ? 'line-through text-slate-400' : ''}>
@@ -1961,7 +1971,7 @@ function safeIsoString(val?: any): string {
               {/* Header Box */}
               <div className="border-b-2 border-slate-900 pb-4 flex items-center justify-between">
                 <div>
-                  <h1 className="text-xl font-black text-slate-950">🎲 {settings?.cafe_name || "کافه بردگیم"}</h1>
+                  <h1 className="text-xl font-black text-slate-950">{normalCafeMode ? '☕' : '🎲'} {settings?.cafe_name || (normalCafeMode ? "کافه" : "کافه بردگیم")}</h1>
                   <h2 className="text-sm font-bold text-slate-700 mt-1">گزارش آماری و جدولی صورت‌حساب‌های فروش</h2>
                 </div>
                 <div className="text-left text-xs font-mono space-y-1">
@@ -1983,21 +1993,25 @@ function safeIsoString(val?: any): string {
                     <span className="text-[10px] text-rose-600 block">({toPersianDigits(voidedInvoicesCount)} باطل‌شده)</span>
                   )}
                 </div>
-                <div>
-                  <span className="text-slate-500 block text-[11px]">مجموع خدمات بردگیم:</span>
-                  <strong className="text-sm font-mono text-slate-900">{formatPrice(totalFilteredGameFees)}</strong>
-                </div>
+                {!normalCafeMode && (
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">مجموع خدمات بردگیم:</span>
+                    <strong className="text-sm font-mono text-slate-900">{formatPrice(totalFilteredGameFees)}</strong>
+                  </div>
+                )}
                 <div>
                   <span className="text-slate-500 block text-[11px]">مجموع سفارشات کافه:</span>
                   <strong className="text-sm font-mono text-slate-900">{formatPrice(totalFilteredOrdersFees)}</strong>
-                  {totalFilteredNonBoardgameCafeFees > 0 && (
+                  {!normalCafeMode && totalFilteredNonBoardgameCafeFees > 0 && (
                     <span className="text-[10px] text-purple-700 block font-medium">({formatPrice(totalFilteredNonBoardgameCafeFees)} غیر بردگیم)</span>
                   )}
                 </div>
-                <div>
-                  <span className="text-amber-900 block text-[11px] font-bold">سهم بردگیم ({toPersianDigits(Math.round(gameShareRate * 100))}٪ بازی + {toPersianDigits(Math.round(cafeShareRate * 100))}٪ کافه):</span>
-                  <strong className="text-sm font-mono text-amber-950 font-black">{formatPrice(boardgameTeamShare)}</strong>
-                </div>
+                {!normalCafeMode && (
+                  <div>
+                    <span className="text-amber-900 block text-[11px] font-bold">سهم بردگیم ({toPersianDigits(Math.round(gameShareRate * 100))}٪ بازی + {toPersianDigits(Math.round(cafeShareRate * 100))}٪ کافه):</span>
+                    <strong className="text-sm font-mono text-amber-950 font-black">{formatPrice(boardgameTeamShare)}</strong>
+                  </div>
+                )}
                 <div>
                   <span className="text-slate-500 block text-[11px]">مجموع درآمد خالص:</span>
                   <strong className="text-base font-black font-mono text-emerald-800">{formatPrice(totalFilteredNetRevenue)}</strong>
@@ -2027,7 +2041,7 @@ function safeIsoString(val?: any): string {
                       <th className="p-1.5 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">تاریخ و ساعت</th>
                       <th className="p-1.5 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">میز</th>
                       <th className="p-1.5 print:p-1 text-right font-extrabold border-l border-slate-200 print:border-black">طرف حساب / مشتری</th>
-                      <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">هزینه بازی (تومان)</th>
+                      {!normalCafeMode && <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">هزینه بازی (تومان)</th>}
                       <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">سفارشات (تومان)</th>
                       <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">تخفیف (تومان)</th>
                       <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">مبلغ نهایی (تومان)</th>
@@ -2051,14 +2065,14 @@ function safeIsoString(val?: any): string {
                           <td className="print-wrap p-1.5 print:p-1 text-center font-mono text-[10px] print:text-[6.8pt] border-l border-slate-200 print:border-black">{formatDateTime(inv.created_at)}</td>
                           <td className="p-1.5 print:p-1 text-center font-bold border-l border-slate-200 print:border-black">
                             {getTableDisplayName(inv.table)}
-                            {inv.is_non_boardgame && (
+                            {inv.is_non_boardgame && !normalCafeMode && (
                               <span className="mr-1 text-[9px] print:text-[6.5pt] px-1 py-0.5 rounded bg-purple-100 text-purple-800 font-bold print:border print:border-black print:bg-transparent print:text-black inline-block">
                                 غیر بردگیم
                               </span>
                             )}
                           </td>
                           <td className="p-1.5 print:p-1 text-right font-medium border-l border-slate-200 print:border-black">{inv.customer ? inv.customer.name : 'مشتری مهمان'}</td>
-                          <td className="print-num p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{Math.round(inv.game_service_fee || 0).toLocaleString('fa-IR')}</td>
+                          {!normalCafeMode && <td className="print-num p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{Math.round(inv.game_service_fee || 0).toLocaleString('fa-IR')}</td>}
                           <td className="print-num p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{Math.round(inv.orders_fee || 0).toLocaleString('fa-IR')}</td>
                           <td className="print-num p-1.5 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-200 print:border-black">
                             {inv.discount_amount > 0 ? `-${Math.round(inv.discount_amount).toLocaleString('fa-IR')}` : '۰'}
@@ -2200,7 +2214,7 @@ function safeIsoString(val?: any): string {
                         فیش {toPersianDigits(idx + 1)} از {toPersianDigits(selectedInvoicesList.length)}
                       </div>
                     )}
-                    <h3 className="text-sm sm:text-base font-black text-slate-900 print:text-black">{settings?.cafe_name || 'کافه بردگیم'}</h3>
+                    <h3 className="text-sm sm:text-base font-black text-slate-900 print:text-black">{settings?.cafe_name || (normalCafeMode ? 'کافه' : 'کافه بردگیم')}</h3>
                     <p className="text-[10px] font-bold text-slate-600 print:text-black">فیش تسویه حساب مشتری</p>
                     <div className="mt-1.5 pt-1.5 border-t border-dashed border-slate-400 print:border-black text-[10px] text-slate-800 print:text-black space-y-0.5 text-right">
                       <div className="flex justify-between items-center">
@@ -2380,7 +2394,7 @@ function safeIsoString(val?: any): string {
 
 
                   <div className="text-center text-[10px] text-slate-400 print:text-black mt-3 border-t border-dashed border-slate-200 print:border-black pt-1.5">
-                    از همراهی و انتخاب شما سپاسگزاریم • {settings?.cafe_name || 'کافه بردگیم'}
+                    از همراهی و انتخاب شما سپاسگزاریم • {settings?.cafe_name || (normalCafeMode ? 'کافه' : 'کافه بردگیم')}
                   </div>
                 </div>
                 );

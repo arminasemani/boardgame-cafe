@@ -8,13 +8,15 @@ import { api } from '@/lib/api';
 import { showToast } from '@/components/Toast';
 import LiveTimer from '@/components/LiveTimer';
 import ThemeToggle from '@/components/ThemeToggle';
+import { useNormalCafeMode } from '@/lib/cafeMode';
 
 export default function Header() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [shiftStatus, setShiftStatus] = useState<any>(null);
   const [loadingShift, setLoadingShift] = useState(false);
-  const [cafeName, setCafeName] = useState<string>('کافه بردگیم');
+  const normalCafeMode = useNormalCafeMode();
+  const [cafeName, setCafeName] = useState<string>('کافه');
 
   useEffect(() => {
     const u = getStoredUser();
@@ -26,14 +28,14 @@ export default function Header() {
       const cached = localStorage.getItem('cafe_name');
       if (cached) {
         setCafeName(cached);
-        document.title = `${cached} | سامانه مدیریت کافه بردگیم`;
+        document.title = `${cached} | ${normalCafeMode ? 'سامانه مدیریت کافه' : 'سامانه مدیریت کافه بردگیم'}`;
       }
     } catch (_) {}
 
     api.settings.get().then((s: any) => {
       if (s?.cafe_name) {
         setCafeName(s.cafe_name);
-        document.title = `${s.cafe_name} | سامانه مدیریت کافه بردگیم`;
+        document.title = `${s.cafe_name} | ${s?.normal_cafe_mode ? 'سامانه مدیریت کافه' : 'سامانه مدیریت کافه بردگیم'}`;
         try {
           localStorage.setItem('cafe_name', s.cafe_name);
         } catch (_) {}
@@ -45,7 +47,7 @@ export default function Header() {
         const updated = localStorage.getItem('cafe_name');
         if (updated) {
           setCafeName(updated);
-          document.title = `${updated} | سامانه مدیریت کافه بردگیم`;
+          document.title = `${updated} | ${normalCafeMode ? 'سامانه مدیریت کافه' : 'سامانه مدیریت کافه بردگیم'}`;
         }
       } catch (_) {}
     };
@@ -104,14 +106,14 @@ export default function Header() {
       {/* Brand & Title */}
       <div className="flex items-center gap-3.5">
         <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-600 via-amber-500 to-rose-500 flex items-center justify-center text-white font-black text-xl shadow-sm ring-1 ring-amber-500/20">
-          🎲
+          {normalCafeMode ? '☕' : '🎲'}
         </div>
         <div>
           <h1 className="font-extrabold text-base md:text-lg text-slate-900 dark:text-slate-50 leading-tight tracking-tight">
             {cafeName}
           </h1>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium hidden sm:block">
-            سامانه جامع مدیریت و هوشمندسازی کافه بازی
+            {normalCafeMode ? 'سامانه جامع مدیریت کافه' : 'سامانه جامع مدیریت و هوشمندسازی کافه بازی'}
           </p>
         </div>
       </div>
