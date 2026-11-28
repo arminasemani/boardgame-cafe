@@ -368,11 +368,11 @@ export default function InvoicesPage() {
         api.invoices.list(mode === 'DELETED' ? { only_deleted: true } : {}),
         api.settings.get().catch(() => null),
         api.tables.list().catch(() => []),
-        api.boardgames.list().catch(() => []),
+        normalCafeMode ? Promise.resolve([]) : api.boardgames.list().catch(() => []),
         api.products.list().catch(() => []),
         api.paymentMethods.list().catch(() => []),
         api.customers.list().catch(() => []),
-        api.gameServices.list().catch(() => [])
+        normalCafeMode ? Promise.resolve([]) : api.gameServices.list().catch(() => [])
       ]);
       setInvoices(data);
       setSelectedIds([]);
