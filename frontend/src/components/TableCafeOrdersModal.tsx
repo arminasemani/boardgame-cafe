@@ -29,6 +29,7 @@ export default function TableCafeOrdersModal({
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedProductId, setSelectedProductId] = useState<number | ''>('');
   const [quantity, setQuantity] = useState<number>(1);
+  const [itemNotes, setItemNotes] = useState<string>('');
   const [selectedParticipantId, setSelectedParticipantId] = useState<number | ''>('');
   const [addingItem, setAddingItem] = useState(false);
   const [hasMadeEdits, setHasMadeEdits] = useState(false);
@@ -105,6 +106,7 @@ export default function TableCafeOrdersModal({
           quantity: Number(quantity),
           participant_id: partId,
           is_shared: isShared,
+          notes: itemNotes.trim() || undefined,
         });
       } else {
         // Create new unpaid order for this table/session
@@ -117,6 +119,7 @@ export default function TableCafeOrdersModal({
               quantity: Number(quantity),
               participant_id: partId,
               is_shared: isShared,
+              notes: itemNotes.trim() || undefined,
             },
           ],
         });
@@ -234,6 +237,7 @@ export default function TableCafeOrdersModal({
               title: it.product?.persian_name || it.title || `کالا #${it.product_id}`,
               quantity: Number(it.quantity || 1),
               product_id: it.product_id,
+              notes: (it as any).notes || undefined,
             });
           });
         });
