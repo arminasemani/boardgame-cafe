@@ -5,9 +5,11 @@ import { api } from '@/lib/api';
 import { Customer, CustomerDetailOut, MembershipLevel } from '@/types';
 import { toPersianDigits, formatPrice, formatDate, formatDateTime, membershipColors } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
+import { useNormalCafeMode } from '@/lib/cafeMode';
 import { canAccessManagement, getStoredUser, isSalonRole } from '@/lib/auth';
 
 export default function CustomersPage() {
+  const normalCafeMode = useNormalCafeMode();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [levels, setLevels] = useState<MembershipLevel[]>([]);
   const [loading, setLoading] = useState(true);
@@ -314,7 +316,7 @@ export default function CustomersPage() {
                     <>
                       <th className="py-3.5 px-4">امتیاز وفاداری</th>
                       <th className="py-3.5 px-4">تعداد مراجعه</th>
-                      <th className="py-3.5 px-4">ساعت بازی</th>
+                      {!normalCafeMode && <th className="py-3.5 px-4">ساعت بازی</th>}
                       <th className="py-3.5 px-4">مجموع خرید</th>
                       <th className="py-3.5 px-4 text-center">عملیات</th>
                     </>
@@ -342,9 +344,11 @@ export default function CustomersPage() {
                       <td className="py-3.5 px-4 text-slate-700 font-medium">
                         {toPersianDigits(c.total_visits)} بار
                       </td>
-                      <td className="py-3.5 px-4 text-slate-700 font-medium">
-                        {toPersianDigits(c.total_game_hours)} ساعت
-                      </td>
+                      {!normalCafeMode && (
+                        <td className="py-3.5 px-4 text-slate-700 font-medium">
+                          {toPersianDigits(c.total_game_hours)} ساعت
+                        </td>
+                      )}
                       <td className="py-3.5 px-4 font-bold text-emerald-800">
                         {formatPrice(c.total_spending)}
                       </td>
@@ -444,12 +448,14 @@ export default function CustomersPage() {
                   ✏️ تغییر امتیاز
                 </button>
               </div>
-              <div>
-                <div className="text-[10px] text-slate-400 font-bold">کل ساعت بازی</div>
-                <div className="text-sm font-black text-slate-800 mt-0.5">
-                  {toPersianDigits(selectedCustDetail.total_game_hours)} ساعت
+              {!normalCafeMode && (
+                <div>
+                  <div className="text-[10px] text-slate-400 font-bold">کل ساعت بازی</div>
+                  <div className="text-sm font-black text-slate-800 mt-0.5">
+                    {toPersianDigits(selectedCustDetail.total_game_hours)} ساعت
+                  </div>
                 </div>
-              </div>
+              )}
               <div>
                 <div className="text-[10px] text-slate-400 font-bold">مجموع هزینه</div>
                 <div className="text-sm font-black text-emerald-700 mt-0.5">
@@ -459,6 +465,7 @@ export default function CustomersPage() {
             </div>
 
             {/* Recent Sessions */}
+            {!normalCafeMode && (
             <div className="space-y-2 mb-4">
               <h4 className="font-extrabold text-slate-800 text-xs flex items-center gap-1.5">
                 <span>🎮</span> تاریخچه نشست‌های بازی بردگیم:
@@ -481,6 +488,7 @@ export default function CustomersPage() {
                 <div className="p-3 text-center text-slate-400 bg-slate-50 rounded-xl text-[11px]">هنوز سابقه بازی ثبت نشده است</div>
               )}
             </div>
+            )}
 
             {/* Points Transactions */}
             <div className="space-y-2 mb-4">

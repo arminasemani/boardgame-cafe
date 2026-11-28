@@ -1,3 +1,4 @@
+from app.services.cafe_mode_service import is_normal_cafe_mode
 from app.core import format_datetime_shamsi
 from typing import List, Optional, Any
 from datetime import datetime, date, timezone, timedelta
@@ -1788,7 +1789,7 @@ def print_invoice_html(
         raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
 
     cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
-    cafe_name = (cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or "کافه بردگیم"
+    cafe_name = (cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or ("کافه" if is_normal_cafe_mode(db) else "کافه بردگیم")
     tpl_cfg = get_print_template_settings(db)
 
     pm_obj = db.query(PaymentMethod).filter(
@@ -1830,6 +1831,7 @@ def print_invoice_html(
         "payment_method_display": pm_display,
         "is_voided": str(invoice.status or "").upper() in ("VOIDED", "CANCELLED"),
         "void_reason": getattr(invoice, "void_reason", None),
+        "normal_cafe_mode": __import__("app.services.cafe_mode_service", fromlist=["is_normal_cafe_mode"]).is_normal_cafe_mode(db),
         "is_provisional": False,
         "players": invoice.players or [],
         "game_service_fee": total_gs_fee,

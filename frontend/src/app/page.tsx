@@ -4,8 +4,9 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { getStoredUser, canRemoveTableItems, isSalonRole, isSuperAdmin } from '@/lib/auth';
+import { useNormalCafeMode } from '@/lib/cafeMode';
 import { DashboardStats, TableVisual, TableGroup } from '@/types';
-import { toPersianDigits, formatPrice, tableStatusLabels } from '@/lib/utils';
+import { toPersianDigits, formatPrice, tableStatusLabels, getTableStatusConfig } from '@/lib/utils';
 import LiveTimer from '@/components/LiveTimer';
 import StartSessionModal from '@/components/StartSessionModal';
 import ResumeGameModal from '@/components/ResumeGameModal';
@@ -54,7 +55,7 @@ export default function DashboardPage() {
   async function handleOccupyNonBoardgame(table: TableVisual) {
     try {
       await api.tables.occupyNonBoardgame(table.id);
-      showToast(`میز شماره ${toPersianDigits(table.table_number)} به حالت غیر بردگیم تغییر یافت`, 'success');
+      showToast(normalCafeMode ? `میز شماره ${toPersianDigits(table.table_number)} باز شد` : `میز شماره ${toPersianDigits(table.table_number)} به حالت غیر بردگیم تغییر یافت`, 'success');
       await loadData();
     } catch (err: any) {
       showToast(err.message || 'خطا در اشغال میز', 'error');
@@ -127,10 +128,10 @@ export default function DashboardPage() {
     try {
       const cid = customerIdStr ? Number(customerIdStr) : null;
       await api.tables.setNonBoardgameCustomer(tableId, cid);
-      showToast(cid ? 'مشتری باشگاه به میز غیربردگیم متصل شد (نام مشتری در فاکتور درج می‌شود)' : 'مشتری میز غیربردگیم حذف شد', 'success');
+      showToast(normalCafeMode ? (cid ? 'مشتری باشگاه به میز متصل شد (نام مشتری در فاکتور درج می‌شود)' : 'مشتری میز حذف شد') : (cid ? 'مشتری باشگاه به میز غیربردگیم متصل شد (نام مشتری در فاکتور درج می‌شود)' : 'مشتری میز غیربردگیم حذف شد'), 'success');
       loadData();
     } catch (err: any) {
-      showToast(err.message || 'خطا در تنظیم مشتری میز غیربردگیم', 'error');
+      showToast(err.message || (normalCafeMode ? 'خطا در تنظیم مشتری میز' : 'خطا در تنظیم مشتری میز غیربردگیم'), 'error');
     } finally {
       setSavingNbgCustTableId(null);
     }
@@ -233,12 +234,13 @@ export default function DashboardPage() {
   const cafeRate = stats?.boardgame_team_cafe_share_rate ?? 0.15;
   const gameRate = stats?.boardgame_team_game_share_rate ?? 0.80;
 
+  const normalCafeMode = useNormalCafeMode();
   const currentUserRole = getStoredUser()?.role;
   const isSalon = isSalonRole(currentUserRole);
   const isAdmin = isSuperAdmin(currentUserRole);
 
   const kpis = [
-    { label: 'میزهای در حال بازی', val: stats?.active_tables_count, total: stats?.total_tables_count, icon: '🔥', color: 'from-rose-500 to-amber-600', sub: 'میز فعال' },
+    { label: normalCafeMode ? 'میزهای فعال' : 'میزهای در حال بازی', val: stats?.active_tables_count, total: stats?.total_tables_count, icon: normalCafeMode ? '☕' : '🔥', color: 'from-rose-500 to-amber-600', sub: 'میز فعال' },
     { label: 'میزهای خالی و آماده', val: stats?.available_tables_count, total: stats?.total_tables_count, icon: '🟢', color: 'from-emerald-500 to-teal-600', sub: 'آماده پذیرش' },
     ...(!isSalon
       ? [
@@ -248,11 +250,11 @@ export default function DashboardPage() {
             icon: '💰',
             color: 'from-amber-600 to-yellow-500',
             isCurrency: true,
-            sub: `کافه: ${formatPrice(stats?.today_cafe_sales || 0)} • بازی: ${formatPrice(stats?.today_game_sales || 0)}`,
+            sub: normalCafeMode ? 'فروش امروز کافه' : `کافه: ${formatPrice(stats?.today_cafe_sales || 0)} • بازی: ${formatPrice(stats?.today_game_sales || 0)}`,
           },
         ]
       : []),
-    ...(isAdmin
+    ...(isAdmin && !normalCafeMode
       ? [
           {
             label: 'دریافتی تیم بردگیم',
@@ -336,7 +338,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Today Sales & Boardgame Team Share Breakdown Bar */}
-      {!isSalon && (
+      {!isSalon && !normalCafeMode && (
       <div className="bg-gradient-to-l from-slate-900 via-amber-950 to-slate-900 text-white rounded-2xl p-4 sm:p-5 shadow-sm border border-amber-900/30 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -384,21 +386,25 @@ export default function DashboardPage() {
             </span>
           </div>
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => setQuickQrOpen(true)}
-              className="py-1.5 px-3 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
-            >
-              <span>📷</span> شروع بازی با اسکن QR
-            </button>
+            {!normalCafeMode && (
+              <button
+                onClick={() => setQuickQrOpen(true)}
+                className="py-1.5 px-3 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
+              >
+                <span>📷</span> شروع بازی با اسکن QR
+              </button>
+            )}
             <div className="hidden md:flex items-center gap-3 text-xs text-slate-500 font-medium">
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> خالی
               </span>
+              {!normalCafeMode && (
+                <span className="flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" /> بازی فعال
+                </span>
+              )}
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" /> بازی فعال
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-purple-500" /> غیر بردگیم
+                <span className="w-2.5 h-2.5 rounded-full bg-purple-500" /> {normalCafeMode ? 'میز فعال' : 'غیر بردگیم'}
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> رزرو
@@ -490,7 +496,7 @@ export default function DashboardPage() {
               const isOccupiedResAlert = inAlertWindow && (isOccupied || isNonBoardgame);
               const isEmptyResAlert = inAlertWindow && !isOccupied && !isNonBoardgame;
               const effectiveStatus = isEmptyResAlert ? 'Reserved' : t.status;
-              const statusCfg = tableStatusLabels[effectiveStatus] || tableStatusLabels.Available;
+              const statusCfg = getTableStatusConfig(effectiveStatus, normalCafeMode);
 
               return (
                 <div
@@ -665,11 +671,11 @@ export default function DashboardPage() {
                             <span>☕</span> وضعیت میز:
                           </span>
                           <span className="font-extrabold text-purple-950 bg-white px-2 py-0.5 rounded-lg border border-purple-200">
-                            پذیرش کافه (غیر بردگیم)
+                            {normalCafeMode ? 'میز فعال کافه' : 'پذیرش کافه (غیر بردگیم)'}
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          بدون سرویس بازی • امکان ثبت سفارشات کافه و تسویه مستقل
+                          {normalCafeMode ? 'امکان ثبت سفارشات کافه و تسویه مستقل میز' : 'بدون سرویس بازی • امکان ثبت سفارشات کافه و تسویه مستقل'}
                         </div>
 
                         <div className="pt-1.5 border-t border-purple-200/60 space-y-1">
@@ -738,6 +744,7 @@ export default function DashboardPage() {
                   <div className="mt-4 pt-3 border-t border-slate-100 flex gap-2">
                     {t.status === 'Available' ? (
                       <div className="w-full flex gap-2">
+                        {!normalCafeMode && (
                         <button
                           onClick={() => setStartSessionTable(t)}
                           className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center justify-center gap-1.5"
@@ -745,11 +752,12 @@ export default function DashboardPage() {
                         >
                           <span>▶</span> شروع بازی
                         </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleOccupyNonBoardgame(t)}
                           className="py-2.5 px-3.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center justify-center gap-1.5 shrink-0"
-                          title="اشغال میز در حالت غیر بردگیم (پذیرش کافه بدون بازی)"
+                          title={normalCafeMode ? "باز کردن میز و پذیرش سفارش کافه" : "اشغال میز در حالت غیر بردگیم (پذیرش کافه بدون بازی)"}
                         >
                           <span>☕</span> اشغال میز
                         </button>
@@ -782,6 +790,7 @@ export default function DashboardPage() {
                     ) : isNonBoardgame ? (
                       <div className="w-full space-y-2">
                         <div className="flex gap-2">
+                          {!normalCafeMode && (
                           <button
                             type="button"
                             onClick={() => setStartSessionTable(t)}
@@ -790,6 +799,7 @@ export default function DashboardPage() {
                           >
                             <span>▶</span> شروع بازی
                           </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -983,16 +993,24 @@ export default function DashboardPage() {
             </div>
 
             <div className="bg-purple-50/80 border border-purple-200/80 rounded-xl p-3 text-slate-700 space-y-1.5">
-              <div className="font-bold text-purple-950 flex items-center gap-1.5">
-                <span>🎲</span> بازی جاری: {transferSourceTable.current_boardgame_name || 'ثبت‌نشده'}
-              </div>
+              {!normalCafeMode && (
+                <div className="font-bold text-purple-950 flex items-center gap-1.5">
+                  <span>🎲</span> بازی جاری: {transferSourceTable.current_boardgame_name || 'ثبت‌نشده'}
+                </div>
+              )}
               <div className="text-[11px] text-purple-900">
-                تعداد بازیکنان: <strong>{toPersianDigits(transferSourceTable.current_players || 0)} نفر</strong>
-                {' • '}
+                {!normalCafeMode && (
+                  <>
+                    تعداد بازیکنان: <strong>{toPersianDigits(transferSourceTable.current_players || 0)} نفر</strong>
+                    {' • '}
+                  </>
+                )}
                 سفارشات باز: <strong>{toPersianDigits(transferSourceTable.unpaid_orders_count || 0)} قلم ({formatPrice(transferSourceTable.unpaid_orders_total || 0)})</strong>
               </div>
               <p className="text-[10px] text-slate-500 pt-1 border-t border-purple-200/50">
-                با انتقال میز، کلیه سوابق زمانی، بازیکنان، سفارشات کافه و صورت‌حساب باز به صورت یکپارچه به میز مقصد منتقل شده و میز فعلی به وضعیت «خالی و آماده» تغییر می‌یابد.
+                {normalCafeMode
+                  ? 'با انتقال میز، کلیه سفارشات کافه و صورت‌حساب باز به صورت یکپارچه به میز مقصد منتقل شده و میز فعلی به وضعیت «خالی و آماده» تغییر می‌یابد.'
+                  : 'با انتقال میز، کلیه سوابق زمانی، بازیکنان، سفارشات کافه و صورت‌حساب باز به صورت یکپارچه به میز مقصد منتقل شده و میز فعلی به وضعیت «خالی و آماده» تغییر می‌یابد.'}
               </p>
             </div>
 

@@ -463,8 +463,8 @@ class TestSalonRoleRBAC(unittest.TestCase):
 
         # reports.py redacts today_revenue & boardgame_team_share for salon
         rep_src = (BACKEND_DIR / "app/api/v1/reports.py").read_text(encoding="utf-8")
-        self.assertIn('today_revenue=0.0 if is_salon else today_rev', rep_src)
-        self.assertIn('boardgame_team_share=float(boardgame_team_share) if is_admin else 0.0', rep_src)
+        self.assertIn('today_revenue=0.0 if is_salon else eff_today_rev', rep_src)
+        self.assertIn('boardgame_team_share=(float(boardgame_team_share) if (is_admin and not normal_mode) else 0.0)', rep_src)
 
         # sessions.py allows salon to register guest to club during checkout
         sess_src = (BACKEND_DIR / "app/api/v1/sessions.py").read_text(encoding="utf-8")

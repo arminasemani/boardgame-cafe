@@ -5,6 +5,7 @@ from app.core.config import settings
 from app.core.database import engine, Base
 from app.api.v1 import api_router
 from app.services.license_service import LicenseEnforcementMiddleware
+from app.services.cafe_mode_service import NormalCafeModeMiddleware
 import app.models  # ensure models are registered with Base.metadata
 
 # Create tables on startup if not already created (useful for quick local dev / SQLite)
@@ -116,6 +117,7 @@ except Exception:
     pass
 
 # License Enforcement Middleware (added before CORSMiddleware so CORS headers are always attached)
+app.add_middleware(NormalCafeModeMiddleware)
 app.add_middleware(LicenseEnforcementMiddleware)
 
 # CORS Middleware supporting both container and local origins

@@ -37,6 +37,7 @@ def generate_public_html_menu(
     billing_interval_minutes: int = 30,
     max_billable_hours: Optional[float] = None,
     included_categories: Optional[List[str]] = None,
+    normal_cafe_mode: bool = False,
 ) -> str:
     safe_cafe = html.escape((cafe_name or "کافه بردگیم").strip())
 
@@ -309,13 +310,8 @@ def generate_public_html_menu(
   <div class="container">
     <header class="hero">
       <h1>{safe_cafe}</h1>
-      <p class="hero-sub">منوی کافه و تعرفه خدمات بردگیم</p>
-      <div class="pricing-box">
-        <div class="pricing-title">🎲 تعرفه و نحوه محاسبه هزینه بردگیم</div>
-        <ul class="pricing-list">
-          {pricing_items_html}
-        </ul>
-      </div>
+      <p class="hero-sub">{"منوی کافه" if normal_cafe_mode else "منوی کافه و تعرفه خدمات بردگیم"}</p>
+      {"" if normal_cafe_mode else f'<div class="pricing-box"><div class="pricing-title">🎲 تعرفه و نحوه محاسبه هزینه بردگیم</div><ul class="pricing-list">{pricing_items_html}</ul></div>'}
     </header>
 
     {f'<nav class="cat-nav" aria-label="دسته‌بندی‌های منو">{nav_html}</nav>' if nav_html else ''}

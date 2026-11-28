@@ -1340,7 +1340,7 @@ def dispatch_pos_or_invoice_fallback(db: Any, invoice: Any, payment_method_code:
     return dispatch_invoice_to_default_printer(db, invoice)
 
 
-def format_provisional_invoice_receipt_text(preview: Dict[str, Any], cafe_name: str = "کافه بردگیم") -> str:
+def format_provisional_invoice_receipt_text(preview: Dict[str, Any], cafe_name: str = "کافه بردگیم", normal_cafe_mode: bool = False) -> str:
     """Formats a pre-settlement provisional invoice (پیش‌فاکتور) for thermal printing."""
     now_str = format_datetime_shamsi(datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
     table_label = preview.get("table_name") or f"میز {preview.get('table_number', '')}"
@@ -1354,7 +1354,7 @@ def format_provisional_invoice_receipt_text(preview: Dict[str, Any], cafe_name: 
         "----------------------------------------",
     ]
     game_fee = float(preview.get("game_fee") or 0.0)
-    if game_fee > 0:
+    if game_fee > 0 and not normal_cafe_mode:
         lines.append(f"ورودی بردگیم: {int(round(game_fee)):,} تومان")
     for gs in (preview.get("game_services_items") or []):
         title = gs.get("title") or gs.get("name") or "خدمت بازی"

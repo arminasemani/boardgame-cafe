@@ -755,6 +755,7 @@ export const api = {
   settings: {
     get: () => request<any>('/settings'),
     update: (data: any) => request<any>('/settings', { method: 'PUT', body: JSON.stringify(data) }),
+    checkNormalCafeMode: () => request<{ normal_cafe_mode: boolean; can_enable: boolean; active_boardgame_sessions: any[] }>('/settings/normal-cafe-mode/check'),
     getPrintTemplates: () => request<any>('/settings/print-templates'),
     getPrintPreviewHtml: async (params: {
       doc_type: 'invoice' | 'receipt' | 'kitchen' | 'kitchen_edit';

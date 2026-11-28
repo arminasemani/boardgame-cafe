@@ -21,6 +21,12 @@ from app.services.billing_service import (
     get_max_billable_hours
 )
 from app.services.audit_service import log_action
+from app.services.cafe_mode_service import (
+    is_normal_cafe_mode,
+    set_normal_cafe_mode,
+    get_active_boardgame_sessions_blocking_switch,
+    BOARDGAME_SETTING_FIELDS,
+)
 
 router = APIRouter()
 
@@ -84,7 +90,8 @@ def get_settings(
         tax_percent=tax_rate,
         tax_rate=tax_rate,
         tax_label=tax_label,
-        default_invoice_printer_id=_get_default_invoice_printer_id(db)
+        default_invoice_printer_id=_get_default_invoice_printer_id(db),
+        normal_cafe_mode=is_normal_cafe_mode(db)
     )
 
 @router.put("", response_model=SettingsOut)
@@ -93,6 +100,26 @@ def update_settings(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin)
 ):
+    # Handle Normal Cafe Mode toggle (with active board-game session safety guard)
+    fields_set_mode = getattr(payload, "model_fields_set", getattr(payload, "__fields_set__", set()))
+    current_normal_mode = is_normal_cafe_mode(db)
+    if "normal_cafe_mode" in fields_set_mode and payload.normal_cafe_mode is not None:
+        current_normal_mode = set_normal_cafe_mode(
+            db,
+            bool(payload.normal_cafe_mode),
+            actor_username=current_user.username,
+            user_id=current_user.id,
+        )
+
+    # Block modifying board-game configuration fields while Normal Cafe Mode is active
+    if current_normal_mode:
+        attempted_bg_fields = [f for f in fields_set_mode if f in BOARDGAME_SETTING_FIELDS]
+        if attempted_bg_fields:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="تنظیمات مربوط به بردگیم در حالت کافه نرمال غیرفعال است و قابل ویرایش نیست.",
+            )
+
     # Handle cafe_name update
     if payload.cafe_name is not None and payload.cafe_name.strip():
         _set_setting_value(db, "cafe_name", payload.cafe_name.strip(), "نام کافه")
@@ -355,7 +382,8 @@ def update_settings(
         tax_percent=tax_rate,
         tax_rate=tax_rate,
         tax_label=tax_label,
-        default_invoice_printer_id=_get_default_invoice_printer_id(db)
+        default_invoice_printer_id=_get_default_invoice_printer_id(db),
+        normal_cafe_mode=is_normal_cafe_mode(db)
     )
 
 
@@ -435,7 +463,23 @@ def preview_print_template_endpoint(
             font_family=use_family,
             font_size=int(use_size),
             paper_width=paper_width,
+            normal_cafe_mode=is_normal_cafe_mode(db),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return HTMLResponse(content=html_doc)
+
+
+@router.get("/normal-cafe-mode/check")
+def check_normal_cafe_mode_switch(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """بررسی امکان تغییر به حالت کافه نرمال و لیست نشست‌های فعال بردگیم (در صورت وجود)."""
+    enabled = is_normal_cafe_mode(db)
+    blockers = get_active_boardgame_sessions_blocking_switch(db)
+    return {
+        "normal_cafe_mode": enabled,
+        "can_enable": len(blockers) == 0,
+        "active_boardgame_sessions": blockers,
+    }

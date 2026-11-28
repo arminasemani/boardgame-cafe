@@ -8,6 +8,8 @@ import { toPersianDigits, formatPrice } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import LicenseSettingsSection from '@/components/LicenseSettingsSection';
 import PrintTemplateSettingsSection from '@/components/PrintTemplateSettingsSection';
+import NormalCafeModeSettingsSection from '@/components/NormalCafeModeSettingsSection';
+import { setStoredNormalCafeMode } from '@/lib/cafeMode';
 import { isSuperAdmin, getStoredUser } from '@/lib/auth';
 
 export default function SettingsPage() {
@@ -32,6 +34,7 @@ export default function SettingsPage() {
   const [maxBillableHours, setMaxBillableHours] = useState<number | ''>('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [cafeName, setCafeName] = useState<string>('کافه بردگیم');
+  const [normalCafeMode, setNormalCafeMode] = useState<boolean>(false);
   const [savingCafeName, setSavingCafeName] = useState(false);
   const [cafeShareRate, setCafeShareRate] = useState<number>(0.15);
   const [gameShareRate, setGameShareRate] = useState<number>(0.80);
@@ -163,6 +166,9 @@ export default function SettingsPage() {
         setTaxEnabled(Boolean(settingsData.tax_enabled));
         setTaxPercent(settingsData.tax_percent ?? settingsData.tax_rate ?? 10.0);
         setTaxLabel(settingsData.tax_label || "مالیات ارزش افزوده");
+        const ncm = Boolean(settingsData.normal_cafe_mode);
+        setNormalCafeMode(ncm);
+        setStoredNormalCafeMode(ncm);
         setMaxBillableHours(
           settingsData.max_billable_hours_per_person !== undefined && settingsData.max_billable_hours_per_person !== null && settingsData.max_billable_hours_per_person > 0
             ? settingsData.max_billable_hours_per_person
@@ -642,19 +648,21 @@ export default function SettingsPage() {
           <div>
             <h1 className="text-xl font-extrabold text-slate-900">تنظیمات کلی سیستم</h1>
             <p className="text-xs text-slate-500">
-              مدیریت نام کافه، نرخ‌های ساعتی بازی، چاپگرهای آشپزخانه، روش‌های پرداخت و سطوح باشگاه مشتریان
+              {normalCafeMode ? 'مدیریت نام کافه، چاپگرهای آشپزخانه، روش‌های پرداخت و سطوح باشگاه مشتریان' : 'مدیریت نام کافه، نرخ‌های ساعتی بازی، چاپگرهای آشپزخانه، روش‌های پرداخت و سطوح باشگاه مشتریان'}
             </p>
           </div>
         </div>
 
         {isMgmt && (
           <div className="flex items-center gap-2 flex-wrap">
-            <Link
-              href="/shelves"
-              className="py-2 px-3.5 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold rounded-xl border border-amber-200 shadow-2xs flex items-center gap-1.5 transition-all"
-            >
-              <span>📦</span> مدیریت قفسه‌ها
-            </Link>
+            {!normalCafeMode && (
+              <Link
+                href="/shelves"
+                className="py-2 px-3.5 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold rounded-xl border border-amber-200 shadow-2xs flex items-center gap-1.5 transition-all"
+              >
+                <span>📦</span> مدیریت قفسه‌ها
+              </Link>
+            )}
             <Link
               href="/tables"
               className="py-2 px-3.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl shadow-2xs flex items-center gap-1.5 transition-all"
@@ -686,14 +694,14 @@ export default function SettingsPage() {
 
         <form onSubmit={handleSaveCafeName} className="space-y-4 text-xs">
           <div>
-            <label className="block font-bold text-slate-700 mb-1">نام رسمی کافه بردگیم:</label>
+            <label className="block font-bold text-slate-700 mb-1">{normalCafeMode ? 'نام رسمی کافه:' : 'نام رسمی کافه بردگیم:'}</label>
             <div className="flex flex-col sm:flex-row items-center gap-2">
               <input
                 type="text"
                 required
                 value={cafeName}
                 onChange={(e) => setCafeName(e.target.value)}
-                placeholder="مثلاً: کافه بردگیم دورهمی"
+                placeholder={normalCafeMode ? "مثلاً: کافه دورهمی" : "مثلاً: کافه بردگیم دورهمی"}
                 className="w-full sm:flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-900 text-sm focus:bg-white"
               />
               <button
@@ -709,6 +717,7 @@ export default function SettingsPage() {
       </div>
 
       {/* 2. Global Hourly Rate & Rounding Card */}
+      {!normalCafeMode && (
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">
@@ -822,6 +831,9 @@ export default function SettingsPage() {
           </div>
         </form>
       </div>
+      )}
+
+      <NormalCafeModeSettingsSection normalCafeMode={normalCafeMode} onModeChanged={(m) => { setNormalCafeMode(m); loadData(); }} />
 
       <LicenseSettingsSection />
 
@@ -899,6 +911,7 @@ export default function SettingsPage() {
       </div>
 
       {/* 3. Boardgame Team Share Rates Card */}
+      {!normalCafeMode && (
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">
@@ -952,6 +965,8 @@ export default function SettingsPage() {
           </div>
         </form>
       </div>
+
+            )}
 
       {/* 4. Kitchen Printers Configuration Section */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
@@ -1943,7 +1958,7 @@ export default function SettingsPage() {
                 )}
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">درصد تخفیف ورودی بردگیم (٪):</label>
+                  <label className="block font-bold text-slate-700 mb-1">{normalCafeMode ? 'درصد تخفیف باشگاه مشتریان (٪):' : 'درصد تخفیف ورودی بردگیم (٪):'}</label>
                   <input
                     type="number"
                     min="0"

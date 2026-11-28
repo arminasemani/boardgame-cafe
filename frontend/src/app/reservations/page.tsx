@@ -12,6 +12,7 @@ import {
   getTehranWallClockParts,
 } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
+import { useNormalCafeMode } from '@/lib/cafeMode';
 import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 
 const TIME_OPTIONS = [
@@ -76,6 +77,7 @@ function getDefaultTehranSlot(now: Date = new Date()): { start: string; end: str
 }
 
 export default function ReservationsPage() {
+  const normalCafeMode = useNormalCafeMode();
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [tables, setTables] = useState<CafeTable[]>([]);
   const [boardgames, setBoardgames] = useState<Boardgame[]>([]);
@@ -234,8 +236,8 @@ export default function ReservationsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
         <div>
-          <h2 className="text-xl font-extrabold text-slate-800">سامانه رزرواسیون میز و بردگیم</h2>
-          <p className="text-xs text-slate-500 mt-1">مدیریت نوبت‌ها با جلوگیری هوشمند از تداخل زمانی میز و نسخه‌های فیزیکی بردگیم</p>
+          <h2 className="text-xl font-extrabold text-slate-800">{normalCafeMode ? 'سامانه رزرواسیون میزهای کافه' : 'سامانه رزرواسیون میز و بردگیم'}</h2>
+          <p className="text-xs text-slate-500 mt-1">{normalCafeMode ? 'مدیریت نوبت‌ها و رزرو میزها با جلوگیری هوشمند از تداخل زمانی' : 'مدیریت نوبت‌ها با جلوگیری هوشمند از تداخل زمانی میز و نسخه‌های فیزیکی بردگیم'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2 px-3.5 py-2 bg-amber-50 border border-amber-200/80 rounded-xl text-xs">
@@ -297,7 +299,7 @@ export default function ReservationsPage() {
                   <th className="py-3.5 px-4">میز</th>
                   <th className="py-3.5 px-4">تاریخ و بازه زمانی (تهران GMT+3:30)</th>
                   <th className="py-3.5 px-4">تعداد نفرات</th>
-                  <th className="py-3.5 px-4">بردگیم درخواستی</th>
+                  {!normalCafeMode && <th className="py-3.5 px-4">بردگیم درخواستی</th>}
                   <th className="py-3.5 px-4">وضعیت</th>
                   <th className="py-3.5 px-4 text-center">عملیات</th>
                 </tr>
@@ -326,13 +328,15 @@ export default function ReservationsPage() {
                       <td className="py-3.5 px-4 font-bold text-slate-700">
                         {toPersianDigits(r.number_of_people)} نفر
                       </td>
-                      <td className="py-3.5 px-4 text-slate-600">
-                        {r.boardgame?.persian_name ? (
-                          <span className="font-bold text-slate-800">🎲 {r.boardgame.persian_name}</span>
-                        ) : (
-                          'بدون بازی خاص'
-                        )}
-                      </td>
+                      {!normalCafeMode && (
+                        <td className="py-3.5 px-4 text-slate-600">
+                          {r.boardgame?.persian_name ? (
+                            <span className="font-bold text-slate-800">🎲 {r.boardgame.persian_name}</span>
+                          ) : (
+                            'بدون بازی خاص'
+                          )}
+                        </td>
+                      )}
                       <td className="py-3.5 px-4">
                         <select
                           value={r.status}
@@ -371,7 +375,7 @@ export default function ReservationsPage() {
           <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-100 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
               <div>
-                <h3 className="font-extrabold text-base text-slate-900">ثبت رزرو میز و بردگیم کافه</h3>
+                <h3 className="font-extrabold text-base text-slate-900">{normalCafeMode ? 'ثبت رزرو میز کافه' : 'ثبت رزرو میز و بردگیم کافه'}</h3>
                 <div className="text-[11px] text-amber-800 font-bold mt-0.5 flex items-center gap-1">
                   <span>🕒</span>
                   <span>ساعت فعلی تهران (GMT+3:30):</span>
@@ -437,21 +441,23 @@ export default function ReservationsPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">بردگیم درخواستی (بررسی موجودی نسخه‌ها):</label>
-                <select
-                  value={boardgameId}
-                  onChange={(e) => setBoardgameId(e.target.value ? Number(e.target.value) : '')}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
-                >
-                  <option value="">بدون رزرو بازی خاص</option>
-                  {boardgames.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.persian_name} ({g.category}) — {toPersianDigits(g.total_copies || 1)} نسخه فیزیکی
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {!normalCafeMode && (
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">بردگیم درخواستی (بررسی موجودی نسخه‌ها):</label>
+                  <select
+                    value={boardgameId}
+                    onChange={(e) => setBoardgameId(e.target.value ? Number(e.target.value) : '')}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
+                  >
+                    <option value="">بدون رزرو بازی خاص</option>
+                    {boardgames.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.persian_name} ({g.category}) — {toPersianDigits(g.total_copies || 1)} نسخه فیزیکی
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <ShamsiDateTimePicker

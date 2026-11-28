@@ -1,3 +1,4 @@
+from app.services.cafe_mode_service import is_normal_cafe_mode
 from app.services.session_service import validate_payment_method
 from typing import List, Optional, Dict, Any
 from datetime import datetime
@@ -294,7 +295,8 @@ def get_visual_tables(
                         unpaid_sum += it.total_price
             card.unpaid_orders_count = unpaid_count
             card.unpaid_orders_total = unpaid_sum
-            card.current_boardgame_name = "غیر بردگیم (کافه)"
+            from app.services.cafe_mode_service import is_normal_cafe_mode as _is_ncm
+            card.current_boardgame_name = "میز فعال کافه" if _is_ncm(db) else "غیر بردگیم (کافه)"
             card.current_players = 0
             nbg_cid = getattr(t, "non_boardgame_customer_id", None)
             if nbg_cid:
@@ -760,7 +762,7 @@ def transfer_table(
     )
 
     return {
-        "message": f"میز {'غیر بردگیم ' if is_non_bg else ''}شماره {source_table.table_number} با موفقیت به میز شماره {target_table.table_number} منتقل شد",
+        "message": f"میز {'غیر بردگیم ' if (is_non_bg and not is_normal_cafe_mode(db)) else ''}شماره {source_table.table_number} با موفقیت به میز شماره {target_table.table_number} منتقل شد",
         "session_id": sess_id_result,
         "source_table_number": source_table.table_number,
         "target_table_number": target_table.table_number,
@@ -805,10 +807,10 @@ def occupy_table_non_boardgame(
         action="OCCUPY_TABLE_NON_BOARDGAME",
         entity="CafeTable",
         entity_id=str(table.id),
-        details=f"تغییر وضعیت میز شماره {table.table_number} به حالت غیر بردگیم (پذیرش کافه)",
+        details=(f"باز کردن میز شماره {table.table_number} (پذیرش کافه)" if is_normal_cafe_mode(db) else f"تغییر وضعیت میز شماره {table.table_number} به حالت غیر بردگیم (پذیرش کافه)"),
         user_id=current_user.id
     )
-    return {"message": f"میز شماره {table.table_number} به حالت غیر بردگیم تغییر یافت", "table": table}
+    return {"message": (f"میز شماره {table.table_number} با موفقیت باز شد" if is_normal_cafe_mode(db) else f"میز شماره {table.table_number} به حالت غیر بردگیم تغییر یافت"), "table": table}
 
 
 
@@ -824,7 +826,7 @@ def set_non_boardgame_table_customer(
     if not table:
         raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
     if table.status not in ["Non-boardgame", "غیر بردگیم"]:
-        raise HTTPException(status_code=400, detail="این میز در حالت غیر بردگیم قرار ندارد")
+        raise HTTPException(status_code=400, detail=("این میز در حال حاضر فعال نیست" if is_normal_cafe_mode(db) else "این میز در حالت غیر بردگیم قرار ندارد"))
     cust_name = None
     if payload.customer_id:
         from app.models.customer import Customer as _Cust
@@ -843,11 +845,11 @@ def set_non_boardgame_table_customer(
         action="SET_NON_BOARDGAME_CUSTOMER",
         entity="CafeTable",
         entity_id=str(table.id),
-        details=f"تنظیم مشتری میز غیربردگیم شماره {table.table_number}: {cust_name or 'حذف مشتری'}",
+        details=(f"تنظیم مشتری میز شماره {table.table_number}: {cust_name or 'حذف مشتری'}" if is_normal_cafe_mode(db) else f"تنظیم مشتری میز غیربردگیم شماره {table.table_number}: {cust_name or 'حذف مشتری'}"),
         user_id=current_user.id
     )
     return {
-        "message": f"مشتری میز غیربردگیم شماره {table.table_number} به‌روزرسانی شد",
+        "message": (f"مشتری میز شماره {table.table_number} به‌روزرسانی شد" if is_normal_cafe_mode(db) else f"مشتری میز غیربردگیم شماره {table.table_number} به‌روزرسانی شد"),
         "table_id": table.id,
         "customer_id": table.non_boardgame_customer_id,
         "customer_name": cust_name,
@@ -910,7 +912,7 @@ def get_table_checkout_preview(db: Session, table_id: int) -> Dict[str, Any]:
         "customer_phone": nbg_cust_phone,
         "table_id": table.id,
         "table_number": table.table_number,
-        "boardgame_name": "غیر بردگیم (کافه)",
+        "boardgame_name": ("میز فعال کافه" if is_normal_cafe_mode(db) else "غیر بردگیم (کافه)"),
         "number_of_players": 0,
         "start_time": table.created_at.isoformat() if table.created_at else now_iso,
         "end_time": now_iso,
@@ -1072,7 +1074,7 @@ def checkout_table_logic(
         tax_label=inv_tax_label,
         final_amount=final_amount,
         points_earned=pts,
-        notes=f"تسویه میز غیر بردگیم شماره {table.table_number}" + (f" | {payload.notes}" if payload.notes else ""),
+        notes=(f"تسویه میز شماره {table.table_number}" if is_normal_cafe_mode(db) else f"تسویه میز غیر بردگیم شماره {table.table_number}") + (f" | {payload.notes}" if payload.notes else ""),
         created_at=now
     )
     db.add(invoice)
@@ -1251,7 +1253,7 @@ def print_provisional_table_invoice_html(
 
     preview = _build_provisional_preview_for_table(db, table_id)
     cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
-    cafe_name = (cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or "کافه بردگیم"
+    cafe_name = (cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or ("کافه" if is_normal_cafe_mode(db) else "کافه بردگیم")
     tpl_cfg = get_print_template_settings(db)
 
     customers_list = preview.get("customers") or []
@@ -1299,6 +1301,7 @@ def print_provisional_table_invoice_html(
         "date_fa": format_datetime_shamsi(datetime.now()),
         "payment_method_display": "",
         "is_voided": False,
+        "normal_cafe_mode": __import__("app.services.cafe_mode_service", fromlist=["is_normal_cafe_mode"]).is_normal_cafe_mode(db),
         "is_provisional": True,
         "players": players_payload,
         "game_service_fee": float(preview.get("game_fee") or 0.0),

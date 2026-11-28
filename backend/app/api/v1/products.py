@@ -159,6 +159,7 @@ def export_public_html_menu(
         get_max_billable_hours,
     )
     from app.services.html_menu_service import generate_public_html_menu
+    from app.services.cafe_mode_service import is_normal_cafe_mode
 
     cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
     cafe_name = (cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or "کافه بردگیم"
@@ -178,6 +179,7 @@ def export_public_html_menu(
         billing_interval_minutes=get_billing_interval_minutes(db),
         max_billable_hours=get_max_billable_hours(db),
         included_categories=categories,
+        normal_cafe_mode=is_normal_cafe_mode(db),
     )
     return HTMLResponse(
         content=html_doc,

@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { getStoredUser, canAccessManagement, isSuperAdmin, isSalonRole } from '@/lib/auth';
 import { useState, useEffect } from 'react';
 import { User } from '@/types';
+import { useNormalCafeMode, isRouteBlockedInNormalCafeMode } from '@/lib/cafeMode';
 
 export default function Sidebar() {
   const pathname = usePathname();
@@ -20,10 +21,11 @@ export default function Sidebar() {
   const isMgmt = canAccessManagement(user?.role);
   const isSuper = isSuperAdmin(user?.role);
   const isSalon = isSalonRole(user?.role);
+  const normalCafeMode = useNormalCafeMode();
 
   const allMainNav = [
     { href: '/', label: 'داشبورد اصلی', icon: '📊' },
-    { href: '/tables', label: 'میزها و نشست‌ها', icon: '🪑' },
+    { href: '/tables', label: normalCafeMode ? 'مدیریت میزها' : 'میزها و نشست‌ها', icon: '🪑' },
     { href: '/boardgames', label: 'آرشیو بردگیم‌ها', icon: '🎲' },
     { href: '/game-services', label: 'تعریف خدمات بردگیم', icon: '🎭' },
     { href: '/boardgames/qr-catalog', label: 'چاپ کدهای QR', icon: '🏷️' },
@@ -34,9 +36,12 @@ export default function Sidebar() {
     { href: '/customers', label: 'مشتریان و باشگاه', icon: '👥' },
   ];
 
-  const mainNav = isSalon
+  const roleFilteredNav = isSalon
     ? allMainNav.filter((item) => item.href === '/' || item.href === '/reservations' || item.href === '/customers')
     : allMainNav;
+  const mainNav = normalCafeMode
+    ? roleFilteredNav.filter((item) => !isRouteBlockedInNormalCafeMode(item.href))
+    : roleFilteredNav;
 
   const inventoryNav = [
     { href: '/inventory', label: 'داشبورد انبار', icon: '📊' },
@@ -155,7 +160,7 @@ export default function Sidebar() {
           <div className="font-bold flex items-center gap-1.5 mb-1 text-amber-950 dark:text-amber-200">
             <span>💡</span> راهنمای سریع پرسنل:
           </div>
-          برای شروع بازی روی هر میز، کافیست روی کارت میز کلیک کنید و در ۳ کلیک بازی را فعال نمایید.
+          {normalCafeMode ? 'برای پذیرش مشتری روی هر میز، کافیست روی کارت میز کلیک کرده و میز را باز کنید.' : 'برای شروع بازی روی هر میز، کافیست روی کارت میز کلیک کنید و در ۳ کلیک بازی را فعال نمایید.'}
         </div>
       </div>
     </aside>

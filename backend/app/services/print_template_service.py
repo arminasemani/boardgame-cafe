@@ -207,6 +207,7 @@ def render_print_preview_html(
     font_family: str,
     font_size: int,
     paper_width: str = "80mm",
+    normal_cafe_mode: bool = False,
 ) -> str:
     """
     Delegates directly to the real production renderers (receipt_renderer & invoice_renderer)
@@ -234,7 +235,7 @@ def render_print_preview_html(
     from app.services.invoice_renderer import build_sample_invoice_data, render_unified_invoice_html
     pt = validate_invoice_font_size(font_size)
     return render_unified_invoice_html(
-        build_sample_invoice_data(cafe_name=cafe_name),
+        build_sample_invoice_data(cafe_name=cafe_name, normal_cafe_mode=normal_cafe_mode),
         font_family=validate_font_family(font_family),
         font_size=pt,
         paper_width=paper_width,

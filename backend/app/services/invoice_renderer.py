@@ -34,7 +34,7 @@ def _fmt_price(amount: Any) -> str:
     return _fa(s)
 
 
-def build_sample_invoice_data(cafe_name: str = "کافه بردگیم") -> Dict[str, Any]:
+def build_sample_invoice_data(cafe_name: str = "کافه بردگیم", normal_cafe_mode: bool = False) -> Dict[str, Any]:
     """Sample invoice data for Settings print preview using the exact real invoice template."""
     return {
         "cafe_name": cafe_name,
@@ -47,27 +47,28 @@ def build_sample_invoice_data(cafe_name: str = "کافه بردگیم") -> Dict[
         "is_voided": False,
         "void_reason": None,
         "is_provisional": False,
-        "players": [
+        "normal_cafe_mode": normal_cafe_mode,
+        "players": [] if normal_cafe_mode else [
             {"name": "مهیار", "membershipStatus": "member", "duration": 120, "durationUnit": "minutes", "finalAmount": 160000},
             {"name": "سارا", "membershipStatus": "guest", "duration": 120, "durationUnit": "minutes", "finalAmount": 160000},
         ],
-        "game_service_fee": 320000,
+        "game_service_fee": 0 if normal_cafe_mode else 320000,
         "items": [
             {"title": "لاته فندقی", "quantity": 2, "unit_price": 125000, "total_price": 250000},
             {"title": "سیب زمینی خلالی", "quantity": 1, "unit_price": 385500, "total_price": 385500},
         ],
-        "subtotal": 955500,
-        "discount_amount": 32000,
+        "subtotal": 635500 if normal_cafe_mode else 955500,
+        "discount_amount": 63550 if normal_cafe_mode else 32000,
         "membership_discount_amount": 0,
-        "custom_discount_amount": 32000,
-        "discount_target": "boardgame",
+        "custom_discount_amount": 63550 if normal_cafe_mode else 32000,
+        "discount_target": "invoice" if normal_cafe_mode else "boardgame",
         "discount_type": "percent",
         "discount_value": 10,
         "tax_enabled": False,
         "tax_rate": 0,
         "tax_amount": 0,
         "tax_label": "مالیات ارزش افزوده",
-        "final_amount": 923500,
+        "final_amount": 571950 if normal_cafe_mode else 923500,
         "show_print_button": False,
     }
 
@@ -108,8 +109,9 @@ def render_unified_invoice_html(
     rows_html = ""
     row_idx = 0
 
-    game_fee = float(data.get("game_service_fee") or 0.0)
-    players = data.get("players") or []
+    normal_mode = bool(data.get("normal_cafe_mode"))
+    game_fee = 0.0 if normal_mode else float(data.get("game_service_fee") or 0.0)
+    players = [] if normal_mode else (data.get("players") or [])
     if game_fee > 0 or players:
         row_idx += 1
         p_count = len(players) if players else 1
