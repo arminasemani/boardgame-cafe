@@ -1,4 +1,4 @@
-Boardgame Cafe ERP — Modified & New Files Manifest (v15)
+Boardgame Cafe ERP — Modified & New Files Manifest (v16)
 Total files: 93
 
 backend/alembic/versions/010_club_tiers_staff_trash_item_printers.py
