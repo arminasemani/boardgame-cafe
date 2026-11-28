@@ -1,4 +1,4 @@
-Boardgame Cafe (Pure) — Modified & New Files Manifest (v19 — Deep Normal Cafe Mode Adaptation)
+Boardgame Cafe (Pure) — Modified & New Files Manifest (v20 — Normal Cafe Mode Reports Loading Fix)
 Total files: 100 (31 new, 69 modified)
 
 === NEW FILES ===

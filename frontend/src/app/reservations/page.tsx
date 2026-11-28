@@ -126,9 +126,9 @@ export default function ReservationsPage() {
         api.reservations.list({
           status: statusFilter || undefined,
           phone: phoneSearch || undefined,
-        }),
-        api.tables.list(),
-        api.boardgames.list(),
+        }).catch(() => []),
+        api.tables.list().catch(() => []),
+        normalCafeMode ? Promise.resolve([]) : api.boardgames.list().catch(() => []),
       ]);
       setReservations(resData);
       setTables(tblData);

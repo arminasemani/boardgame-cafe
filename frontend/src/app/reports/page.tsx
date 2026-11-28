@@ -37,7 +37,13 @@ export default function ReportsPage() {
   const [tblPreset, setTblPreset] = useState('ALL');
   const [loadingTbl, setLoadingTbl] = useState(false);
 
-  async function loadFinancialData(start: string = finStart, end: string = finEnd, preset: string = finPreset) {
+  async function loadFinancialData(
+    start: string = finStart,
+    end: string = finEnd,
+    preset: string = finPreset,
+    daysParam: 7 | 30 = dailyDays,
+    yearParam: number | undefined = selectedJalaliYear
+  ) {
     setLoadingFin(true);
     setFinStart(start);
     setFinEnd(end);
@@ -46,6 +52,8 @@ export default function ReportsPage() {
       const data = await api.reports.getFinancial({
         start_date: start || undefined,
         end_date: end || undefined,
+        days: daysParam,
+        jalali_year: yearParam,
       });
       setFinancial(data);
     } catch (err: any) {
@@ -209,10 +217,10 @@ export default function ReportsPage() {
       setLoading(true);
       try {
         const [fin, bg, tbl, cust, cafe] = await Promise.all([
-          api.reports.getFinancial(),
-          api.reports.getBoardgames(),
-          api.reports.getTables(),
-          api.reports.getCustomers(),
+          api.reports.getFinancial({ days: dailyDays, jalali_year: selectedJalaliYear }).catch(() => null),
+          normalCafeMode ? Promise.resolve(null) : api.reports.getBoardgames().catch(() => null),
+          api.reports.getTables().catch(() => null),
+          api.reports.getCustomers().catch(() => null),
           api.reports.getPopularCafeItems().catch(() => null),
         ]);
         setFinancial(fin);
@@ -227,7 +235,7 @@ export default function ReportsPage() {
       }
     }
     loadReports();
-  }, []);
+  }, [normalCafeMode]);
 
   return (
     <div className="space-y-6">
@@ -305,26 +313,56 @@ export default function ReportsPage() {
                 title="فیلتر زمانی درآمد و گزارش مالی:"
               />
               {/* Metric Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className={`grid grid-cols-1 ${normalCafeMode ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4`}>
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-                  <div className="text-xs font-bold text-slate-500">میانگین هزینه کرد هر مشتری</div>
+                  <div className="text-xs font-bold text-slate-500">
+                    {normalCafeMode ? 'میانگین مبلغ هر فاکتور کافه' : 'میانگین هزینه کرد هر مشتری'}
+                  </div>
                   <div className="text-2xl font-black text-slate-900 mt-2">
                     {formatPrice(financial.average_spend_per_customer)}
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-1">{normalCafeMode ? 'میانگین مبلغ هر فاکتور کافه از فاکتورهای پرداخت‌شده' : 'مجموع فروش و تعداد بازیکنان پرداختی از فاکتورهای پرداخت‌شده'}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">{normalCafeMode ? 'میانگین مبلغ هر فاکتور پرداخت‌شده کافه در بازه انتخابی' : 'مجموع فروش و تعداد بازیکنان پرداختی از فاکتورهای پرداخت‌شده'}</p>
                 </div>
 
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-                  <div className="text-xs font-bold text-slate-500">{normalCafeMode ? 'خلاصه درآمد کافه' : 'تفکیک درآمد (بازی‌ها در برابر کافه)'}</div>
+                  <div className="text-xs font-bold text-slate-500">{normalCafeMode ? 'مجموع فروش کافه (بازه انتخابی)' : 'تفکیک درآمد (بازی‌ها در برابر کافه)'}</div>
                   <div className="space-y-2 mt-3">
                     {financial.revenue_by_category?.map((c: any, idx: number) => (
                       <div key={idx} className="flex justify-between items-center text-xs">
                         <span className="font-bold text-slate-700">{c.category}:</span>
-                        <span className="font-black text-amber-900">{formatPrice(c.revenue)}</span>
+                        <span className="font-black text-amber-900 text-base">{formatPrice(c.revenue)}</span>
                       </div>
                     ))}
                   </div>
                 </div>
+
+                {normalCafeMode && (
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+                    <div className="text-xs font-bold text-slate-500">
+                      فروش {dailyDays === 30 ? '۳۰ روز اخیر' : '۷ روز اخیر'}
+                    </div>
+                    <div className="text-2xl font-black text-emerald-800 mt-2">
+                      {formatPrice(
+                        ((dailyDays === 30
+                          ? (financial.daily_revenue_last_30_days || financial.daily_revenue || [])
+                          : (financial.daily_revenue_last_7_days || [])) as any[]).reduce(
+                          (acc: number, d: any) => acc + Number(d.revenue || 0),
+                          0
+                        )
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      تعداد فاکتور: {toPersianDigits(
+                        ((dailyDays === 30
+                          ? (financial.daily_revenue_last_30_days || financial.daily_revenue || [])
+                          : (financial.daily_revenue_last_7_days || [])) as any[]).reduce(
+                          (acc: number, d: any) => acc + Number(d.invoice_count || 0),
+                          0
+                        )
+                      )} فاکتور
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Daily Revenue Chart / Visual Bars (7-day & 30-day toggle) */}
