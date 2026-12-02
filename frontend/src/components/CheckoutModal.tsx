@@ -42,6 +42,8 @@ export default function CheckoutModal({
     { payment_method: 'cash', amount: '' },
   ]);
   const [staffEmployees, setStaffEmployees] = useState<any[]>([]);
+  const [loadingStaff, setLoadingStaff] = useState(false);
+  const [staffLoadError, setStaffLoadError] = useState<string | null>(null);
   const [staffEmployeeId, setStaffEmployeeId] = useState<number | ''>('');
   const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [customDiscount, setCustomDiscount] = useState<number>(0);
@@ -138,7 +140,7 @@ export default function CheckoutModal({
       loadPreview();
       loadExistingCustomers();
       if (canUseStaffAccount) {
-        api.employees.list({ is_active: true }).then((emps) => setStaffEmployees(emps || [])).catch(() => {});
+        loadStaffEmployees();
       }
     }
   }, [isOpen, effectiveSessionId, effectiveTableId]);
@@ -177,6 +179,25 @@ export default function CheckoutModal({
       showToast(msg, 'error');
     } finally {
       setLoadingPreview(false);
+    }
+  }
+
+  async function loadStaffEmployees() {
+    setLoadingStaff(true);
+    setStaffLoadError(null);
+    try {
+      const emps = await api.employees.list(true);
+      setStaffEmployees(emps || []);
+    } catch (err: any) {
+      try {
+        const accs = await api.staffAccounts.list(false);
+        setStaffEmployees((accs || []).map((a: any) => ({ ...a, id: a.employee_id })));
+      } catch {
+        setStaffEmployees([]);
+        setStaffLoadError(err?.message || 'خطا در دریافت لیست پرسنل');
+      }
+    } finally {
+      setLoadingStaff(false);
     }
   }
 
@@ -1748,18 +1769,37 @@ export default function CheckoutModal({
                   <div className="font-bold text-slate-800">
                     ثبت کل مبلغ قابل پرداخت ({formatPrice(finalPayable)}) در حساب پرسنلی:
                   </div>
-                  <select
-                    value={staffEmployeeId}
-                    onChange={(e) => setStaffEmployeeId(e.target.value ? Number(e.target.value) : '')}
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
-                  >
-                    <option value="">انتخاب پرسنل...</option>
-                    {staffEmployees.map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.name} (مانده فعلی: {formatPrice(emp.account_balance || 0)})
-                      </option>
-                    ))}
-                  </select>
+                  {loadingStaff ? (
+                    <div className="py-2 text-slate-500">در حال بارگذاری لیست پرسنل...</div>
+                  ) : staffLoadError ? (
+                    <div className="p-2 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 flex items-center justify-between gap-2">
+                      <span>{staffLoadError}</span>
+                      <button
+                        type="button"
+                        onClick={loadStaffEmployees}
+                        className="px-2 py-1 bg-white border border-rose-300 rounded font-bold text-[11px]"
+                      >
+                        تلاش مجدد
+                      </button>
+                    </div>
+                  ) : staffEmployees.length === 0 ? (
+                    <div className="p-2 bg-amber-50 border border-amber-200 rounded-lg text-amber-900">
+                      هیچ پرسنل فعالی در بخش «پرسنل و شیفت‌ها» تعریف نشده است.
+                    </div>
+                  ) : (
+                    <select
+                      value={staffEmployeeId}
+                      onChange={(e) => setStaffEmployeeId(e.target.value ? Number(e.target.value) : '')}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
+                    >
+                      <option value="">انتخاب پرسنل...</option>
+                      {staffEmployees.map((emp) => (
+                        <option key={emp.id ?? emp.employee_id} value={emp.id ?? emp.employee_id}>
+                          {emp.name} (مانده فعلی: {formatPrice(emp.account_balance || 0)})
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               ) : paymentMode === 'multi' ? (
                 <div className="p-3 bg-amber-50/50 border border-amber-200 rounded-xl space-y-2 text-xs">
