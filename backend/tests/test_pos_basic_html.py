@@ -1,12 +1,14 @@
 """
 Comprehensive tests for the Basic HTML POS (`/pos`) interface:
 - ES5-only JavaScript & RTL HTML compatibility for Android Lollipop (<= 5.0)
+- Category-first item selection UI & search
 - Authentication, login rate limiting, HttpOnly cookie + CSRF protection
-- Strict RBAC (`سالن دار` blocked from cancel/delete/transfer even via direct API)
-- Full table workflow reusing shared services (occupy, start/stop game, grouped items + notes,
-  customer assignment, pre-invoice printing, transfer, cancel, single-method settlement)
-- Rejection of multi-method / split payments and `حساب پرسنلی`
-- Idempotency key deduplication & Normal Cafe Mode enforcement
+- Strict RBAC (`سالن دار` blocked from cancel/delete/transfer AND decrementing item qty)
+- Batch order submission, repeated-item merging, single consolidated kitchen receipt,
+  printer error non-rollback + retry, and idempotency key deduplication
+- Full settlement ONLY (rejects partial/early/split/staff-account settlement)
+- Paused game resumption (`ادامه بازی`) preserving existing session + Normal Cafe Mode blocking
+- Premature cancellation prevention (polling guard & XHR timeout/error state preservation)
 - Port 3000 Docker/Windows LAN deployment configuration checks
 """
 import os
@@ -59,7 +61,6 @@ class TestPosBasicHtml(unittest.TestCase):
         Base.metadata.create_all(bind=self.engine)
         self.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=self.engine)
 
-        # Reset in-memory rate-limit & idempotency caches between tests
         with pos_html._RATE_LOCK:
             pos_html._FAILED_LOGINS.clear()
         with pos_html._IDEM_LOCK:
@@ -128,8 +129,8 @@ class TestPosBasicHtml(unittest.TestCase):
 
         self.game = Boardgame(
             name="Catan",
-            qr_code_identifier="CATAN-01",
             persian_name="کاتان",
+            qr_code_identifier="CATAN-01",
             hourly_rate=50000.0,
             is_active=True,
             total_copies=2,
@@ -151,7 +152,14 @@ class TestPosBasicHtml(unittest.TestCase):
             price=120000.0,
             is_available=True,
         )
-        self.db.add_all([self.prod_coffee, self.prod_cake])
+        self.prod_hidden = Product(
+            name="OldTea",
+            persian_name="چای غیرفعال",
+            category="نوشیدنی غیرفعال",
+            price=30000.0,
+            is_available=False,
+        )
+        self.db.add_all([self.prod_coffee, self.prod_cake, self.prod_hidden])
 
         self.customer = Customer(name="علی رضایی", phone="09121112233", is_active=True)
         self.db.add(self.customer)
@@ -179,21 +187,39 @@ class TestPosBasicHtml(unittest.TestCase):
         csrf = c.cookies.get("pos_csrf") or res.json().get("csrf_token") or ""
         return c, csrf
 
-    def test_01_pos_html_is_rtl_es5_only_and_no_split_or_staff_account(self):
+    def test_01_pos_html_is_rtl_es5_only_category_batch_and_no_partial_settlement(self):
         res = self.client.get("/pos")
         self.assertEqual(res.status_code, 200)
         body = res.text
         self.assertIn('dir="rtl"', body)
         self.assertIn("میزهای تسویه نشده", body)
+        self.assertIn("selectCategory", body)
+        self.assertIn("بازگشت به دسته‌بندی‌ها", body)
+        self.assertIn("itemSearchInput", body)
+        self.assertIn("ارسال به سرور", body)
+        self.assertIn("ادامه بازی", body)
+        self.assertIn("isUserInteracting", body)
+        self.assertIn("xhr.timeout", body)
+        # Responsive Lollipop-safe grid cards (no CSS Grid) + safe Persian text wrapping
+        self.assertIn(".pos-grid", body)
+        self.assertIn(".cat-card, .item-card", body)
+        self.assertIn("display: inline-block;", body)
+        self.assertIn("vertical-align: top;", body)
+        self.assertIn("width: 48%;", body)
+        self.assertIn("@media (min-width: 600px)", body)
+        self.assertIn("word-wrap: break-word;", body)
+        self.assertIn("overflow-wrap: break-word;", body)
+        self.assertNotIn("display: grid", body)
         self.assertNotIn("http://", body)
         self.assertNotIn("https://", body)
         self.assertNotIn("حساب پرسنلی", body)
         self.assertNotIn("payment_allocations", body)
+        self.assertNotIn("stepSettleQty", body)
+        self.assertNotIn("selected_order_item_quantities", body)
 
         m = re.search(r"<script[^>]*>(.*?)</script>", body, re.S | re.I)
         self.assertIsNotNone(m, "Script block missing in /pos HTML")
         js = m.group(1)
-        # Strip quoted strings before checking for ES6+ tokens such as '...'
         js_no_strings = re.sub(r"'[^'\\]*(?:\\.[^'\\]*)*'|\"[^\"\\]*(?:\\.[^\"\\]*)*\"", "''", js)
         for pat, label in [
             (r"\bconst\s+", "const"),
@@ -209,150 +235,193 @@ class TestPosBasicHtml(unittest.TestCase):
         ]:
             self.assertIsNone(re.search(pat, js_no_strings), f"Forbidden ES6+ token found: {label}")
 
-    def test_02_auth_required_csrf_and_rate_limiting(self):
+    def test_02_category_filtering_and_auth_csrf_rate_limit(self):
         # Unauthenticated API call -> 401
-        r0 = self.client.get("/pos/api/state")
-        self.assertEqual(r0.status_code, 401)
+        self.assertEqual(self.client.get("/pos/api/state").status_code, 401)
 
-        # Login with salon user
         c, csrf = self._login("salon_u")
         r_ok = c.get("/pos/api/state")
         self.assertEqual(r_ok.status_code, 200)
-        self.assertEqual(r_ok.json()["user"]["role"], "salon")
-        self.assertFalse(r_ok.json()["user"]["can_cancel_or_transfer"])
+        data = r_ok.json()
+        self.assertEqual(data["user"]["role"], "salon")
+        self.assertFalse(data["user"]["can_cancel_or_transfer"])
+        self.assertFalse(data["user"]["can_decrement_or_delete"])
+        # Active categories only (inactive product's category must not appear)
+        self.assertIn("نوشیدنی گرم", data["categories"])
+        self.assertIn("کیک و دسر", data["categories"])
+        self.assertNotIn("نوشیدنی غیرفعال", data["categories"])
+        prod_ids = [p["id"] for p in data["products"]]
+        self.assertIn(self.prod_coffee.id, prod_ids)
+        self.assertIn(self.prod_cake.id, prod_ids)
+        self.assertNotIn(self.prod_hidden.id, prod_ids)
 
         # Cookie-based POST without CSRF -> 403
-        r_no_csrf = c.post(f"/pos/api/tables/{self.t1.id}/occupy")
-        self.assertEqual(r_no_csrf.status_code, 403)
+        self.assertEqual(c.post(f"/pos/api/tables/{self.t1.id}/occupy").status_code, 403)
 
         # Cookie-based POST with valid CSRF -> 200
-        r_with_csrf = c.post(
-            f"/pos/api/tables/{self.t1.id}/occupy",
-            headers={"X-CSRF-Token": csrf},
+        self.assertEqual(
+            c.post(f"/pos/api/tables/{self.t1.id}/occupy", headers={"X-CSRF-Token": csrf}).status_code,
+            200,
         )
-        self.assertEqual(r_with_csrf.status_code, 200)
 
         # Rate limiting after _RATE_MAX_ATTEMPTS failed logins
         c2 = TestClient(self.app)
         for _ in range(pos_html._RATE_MAX_ATTEMPTS):
-            rf = c2.post("/pos/auth/login", json={"username": "salon_u", "password": "wrong"})
-            self.assertEqual(rf.status_code, 401)
-        r_locked = c2.post("/pos/auth/login", json={"username": "salon_u", "password": "Pass1234!"})
-        self.assertEqual(r_locked.status_code, 429)
+            self.assertEqual(c2.post("/pos/auth/login", json={"username": "salon_u", "password": "wrong"}).status_code, 401)
+        self.assertEqual(c2.post("/pos/auth/login", json={"username": "salon_u", "password": "Pass1234!"}).status_code, 429)
 
-    def test_03_salon_user_blocked_from_cancel_delete_and_transfer(self):
-        # Staff sets up a table with an item
+    def test_03_salon_user_blocked_from_decrement_delete_cancel_and_transfer(self):
         c_staff, csrf_staff = self._login("staff_u")
-        r_occ = c_staff.post(f"/pos/api/tables/{self.t1.id}/occupy", headers={"X-CSRF-Token": csrf_staff})
-        self.assertEqual(r_occ.status_code, 200)
+        self.assertEqual(c_staff.post(f"/pos/api/tables/{self.t1.id}/occupy", headers={"X-CSRF-Token": csrf_staff}).status_code, 200)
 
-        r_add = c_staff.post(
-            f"/pos/api/tables/{self.t1.id}/add-item",
-            json={"product_id": self.prod_coffee.id, "quantity": 2, "notes": "کم‌شکر"},
+        # Batch submit 2 Americanos
+        r_sub = c_staff.post(
+            f"/pos/api/tables/{self.t1.id}/submit-order",
+            json={"new_items": [{"product_id": self.prod_coffee.id, "quantity": 2, "notes": "کم‌شکر"}], "qty_updates": []},
             headers={"X-CSRF-Token": csrf_staff},
         )
-        self.assertEqual(r_add.status_code, 200)
+        self.assertEqual(r_sub.status_code, 200, r_sub.text)
         detail = c_staff.get(f"/pos/api/tables/{self.t1.id}").json()
         item_id = detail["preview"]["orders_items"][0]["id"]
         order_id = detail["preview"]["orders_items"][0]["order_id"]
 
-        # Login as سالن دار (salon)
+        # سالن دار login
         c_salon, csrf_salon = self._login("salon_u")
 
+        # سالن دار CAN increment (2 -> 3)
+        r_inc = c_salon.post(
+            f"/pos/api/tables/{self.t1.id}/submit-order",
+            json={"new_items": [], "qty_updates": [{"order_id": order_id, "item_id": item_id, "quantity": 3}]},
+            headers={"X-CSRF-Token": csrf_salon},
+        )
+        self.assertEqual(r_inc.status_code, 200, r_inc.text)
+
+        # سالن دار CANNOT decrement (3 -> 2) or delete (3 -> 0) via batch submit
+        r_dec = c_salon.post(
+            f"/pos/api/tables/{self.t1.id}/submit-order",
+            json={"new_items": [], "qty_updates": [{"order_id": order_id, "item_id": item_id, "quantity": 2}]},
+            headers={"X-CSRF-Token": csrf_salon},
+        )
+        self.assertEqual(r_dec.status_code, 403)
+
+        r_zero = c_salon.post(
+            f"/pos/api/tables/{self.t1.id}/submit-order",
+            json={"new_items": [], "qty_updates": [{"order_id": order_id, "item_id": item_id, "quantity": 0}]},
+            headers={"X-CSRF-Token": csrf_salon},
+        )
+        self.assertEqual(r_zero.status_code, 403)
+
         # Direct DELETE item -> 403
-        r_del = c_salon.delete(
-            f"/pos/api/orders/{order_id}/items/{item_id}",
-            headers={"X-CSRF-Token": csrf_salon},
+        self.assertEqual(
+            c_salon.delete(f"/pos/api/orders/{order_id}/items/{item_id}", headers={"X-CSRF-Token": csrf_salon}).status_code,
+            403,
         )
-        self.assertEqual(r_del.status_code, 403)
-
         # Direct transfer -> 403
-        r_tr = c_salon.post(
-            f"/pos/api/tables/{self.t1.id}/transfer",
-            json={"target_table_id": self.t2.id, "notify_kitchen": False},
-            headers={"X-CSRF-Token": csrf_salon},
+        self.assertEqual(
+            c_salon.post(
+                f"/pos/api/tables/{self.t1.id}/transfer",
+                json={"target_table_id": self.t2.id, "notify_kitchen": False},
+                headers={"X-CSRF-Token": csrf_salon},
+            ).status_code,
+            403,
         )
-        self.assertEqual(r_tr.status_code, 403)
-
         # Direct cancel -> 403
-        r_can = c_salon.post(
-            f"/pos/api/tables/{self.t1.id}/cancel",
-            json={"notify_kitchen": False},
-            headers={"X-CSRF-Token": csrf_salon},
+        self.assertEqual(
+            c_salon.post(
+                f"/pos/api/tables/{self.t1.id}/cancel",
+                json={"notify_kitchen": False},
+                headers={"X-CSRF-Token": csrf_salon},
+            ).status_code,
+            403,
         )
-        self.assertEqual(r_can.status_code, 403)
 
-        # Verify item and table are untouched
+        # Verify quantity is still 3 and table still Non-boardgame
         db_check = self.SessionLocal()
         try:
-            self.assertIsNotNone(db_check.query(OrderItem).filter(OrderItem.id == item_id).first())
+            self.assertEqual(db_check.query(OrderItem).filter(OrderItem.id == item_id).first().quantity, 3)
             self.assertEqual(db_check.query(CafeTable).filter(CafeTable.id == self.t1.id).first().status, "Non-boardgame")
         finally:
             db_check.close()
 
-    def test_04_full_table_workflow_shared_logic_and_single_method_restriction(self):
+    def test_04_batch_order_merging_single_kitchen_receipt_retry_and_full_only_settle(self):
         c_staff, csrf_staff = self._login("staff_u")
+        self.assertEqual(c_staff.post(f"/pos/api/tables/{self.t1.id}/occupy", headers={"X-CSRF-Token": csrf_staff}).status_code, 200)
 
-        # 1. Occupy table 1, then start game on already-occupied table
-        self.assertEqual(
-            c_staff.post(f"/pos/api/tables/{self.t1.id}/occupy", headers={"X-CSRF-Token": csrf_staff}).status_code,
-            200,
-        )
-        r_sg = c_staff.post(
-            f"/pos/api/tables/{self.t1.id}/start-game",
-            json={"boardgame_id": self.game.id, "number_of_players": 3},
-            headers={"X-CSRF-Token": csrf_staff},
-        )
-        self.assertEqual(r_sg.status_code, 200, r_sg.text)
+        # 1. Batch submit: 2 Americano (no note) + 1 Americano (no note) + 1 Americano (note="بدون یخ")
+        #    -> must merge into 2 lines (qty=3 no note, qty=1 "بدون یخ") and dispatch ONE kitchen receipt!
+        with patch("app.api.v1.pos_html._dispatch_consolidated_kitchen", return_value={"dispatched": True, "error": None}) as mock_kd:
+            idem_batch = "batch-idem-1"
+            payload_batch = {
+                "new_items": [
+                    {"product_id": self.prod_coffee.id, "quantity": 2, "notes": None},
+                    {"product_id": self.prod_coffee.id, "quantity": 1, "notes": ""},
+                    {"product_id": self.prod_coffee.id, "quantity": 1, "notes": "بدون یخ"},
+                ],
+                "qty_updates": [],
+            }
+            r1 = c_staff.post(
+                f"/pos/api/tables/{self.t1.id}/submit-order",
+                json=payload_batch,
+                headers={"X-CSRF-Token": csrf_staff, "X-Idempotency-Key": idem_batch},
+            )
+            self.assertEqual(r1.status_code, 200, r1.text)
+            self.assertTrue(r1.json()["kitchen_dispatched"])
+            self.assertEqual(mock_kd.call_count, 1)
 
-        # 2. Start game directly on empty table 2
-        r_sg2 = c_staff.post(
-            f"/pos/api/tables/{self.t2.id}/start-game",
-            json={"boardgame_id": self.game.id, "number_of_players": 2},
-            headers={"X-CSRF-Token": csrf_staff},
-        )
-        self.assertEqual(r_sg2.status_code, 200, r_sg2.text)
+            # Retry with same X-Idempotency-Key -> no duplicate order items or kitchen receipt!
+            r_dup = c_staff.post(
+                f"/pos/api/tables/{self.t1.id}/submit-order",
+                json=payload_batch,
+                headers={"X-CSRF-Token": csrf_staff, "X-Idempotency-Key": idem_batch},
+            )
+            self.assertEqual(r_dup.status_code, 200)
+            self.assertEqual(mock_kd.call_count, 1)
 
-        # 3. Add cafe item with quantity=2 and note, plus idempotency retry
-        idem_key = "idem-add-1"
-        r_add1 = c_staff.post(
-            f"/pos/api/tables/{self.t1.id}/add-item",
-            json={"product_id": self.prod_coffee.id, "quantity": 2, "notes": "بدون شکر"},
-            headers={"X-CSRF-Token": csrf_staff, "X-Idempotency-Key": idem_key},
-        )
-        self.assertEqual(r_add1.status_code, 200, r_add1.text)
-        r_add_dup = c_staff.post(
-            f"/pos/api/tables/{self.t1.id}/add-item",
-            json={"product_id": self.prod_coffee.id, "quantity": 2, "notes": "بدون شکر"},
-            headers={"X-CSRF-Token": csrf_staff, "X-Idempotency-Key": idem_key},
-        )
-        self.assertEqual(r_add_dup.status_code, 200)
+        db_check = self.SessionLocal()
+        try:
+            items = db_check.query(OrderItem).all()
+            self.assertEqual(len(items), 2)
+            qtys = sorted([it.quantity for it in items])
+            self.assertEqual(qtys, [1, 3])
+        finally:
+            db_check.close()
 
-        # 4. Assign customer
-        r_cust = c_staff.post(
-            f"/pos/api/tables/{self.t1.id}/customer",
-            json={"customer_id": self.customer.id},
-            headers={"X-CSRF-Token": csrf_staff},
-        )
-        self.assertEqual(r_cust.status_code, 200, r_cust.text)
+        # 2. Kitchen print failure on second batch -> order MUST remain committed and retryable!
+        with patch("app.api.v1.pos_html._dispatch_consolidated_kitchen", return_value={"dispatched": False, "error": "چاپگر قطع است"}):
+            r_fail_print = c_staff.post(
+                f"/pos/api/tables/{self.t1.id}/submit-order",
+                json={"new_items": [{"product_id": self.prod_cake.id, "quantity": 1}], "qty_updates": []},
+                headers={"X-CSRF-Token": csrf_staff, "X-Idempotency-Key": "batch-idem-2"},
+            )
+            self.assertEqual(r_fail_print.status_code, 200)
+            self.assertFalse(r_fail_print.json()["kitchen_dispatched"])
+            self.assertTrue(r_fail_print.json()["retry_available"])
 
-        # 5. Stop game on table 1
-        r_stop = c_staff.post(f"/pos/api/tables/{self.t1.id}/stop-game", headers={"X-CSRF-Token": csrf_staff})
-        self.assertEqual(r_stop.status_code, 200, r_stop.text)
-
-        # 6. Pre-invoice print (mock socket printer failure -> non-fatal warning)
-        with patch("app.api.v1.tables.print_provisional_table_invoice_default_printer", side_effect=RuntimeError("Printer offline")):
-            r_pre = c_staff.post(
-                f"/pos/api/tables/{self.t1.id}/print-preinvoice",
+        with patch("app.api.v1.pos_html._dispatch_consolidated_kitchen", return_value={"dispatched": True, "error": None}) as mock_retry:
+            r_retry = c_staff.post(
+                f"/pos/api/tables/{self.t1.id}/retry-kitchen-print",
                 json={},
                 headers={"X-CSRF-Token": csrf_staff},
             )
-            self.assertEqual(r_pre.status_code, 200)
-            self.assertFalse(r_pre.json()["printed"])
-            self.assertIn("خطای چاپ", r_pre.json()["message"])
+            self.assertEqual(r_retry.status_code, 200)
+            self.assertTrue(r_retry.json()["kitchen_dispatched"])
+            self.assertEqual(mock_retry.call_count, 1)
 
-        # 7. Reject split / multi-method / staff-account settlement attempts
+        # 3. Assign customer
+        self.assertEqual(
+            c_staff.post(
+                f"/pos/api/tables/{self.t1.id}/customer",
+                json={"customer_id": self.customer.id},
+                headers={"X-CSRF-Token": csrf_staff},
+            ).status_code,
+            200,
+        )
+
+        # 4. Reject partial settlement, early settlement, split payment, and staff account
         for bad_payload in [
+            {"payment_method": "card", "selected_order_item_quantities": {"1": 1}},
+            {"payment_method": "card", "selected_participant_ids": [1]},
+            {"payment_method": "card", "is_early_settlement": True},
             {"payment_method": "card", "payment_allocations": [{"payment_method": "card", "amount": 1000}]},
             {"payment_method": "card", "staff_employee_id": 1},
             {"payment_method": "staff_account"},
@@ -365,7 +434,7 @@ class TestPosBasicHtml(unittest.TestCase):
             )
             self.assertEqual(r_bad.status_code, 400, f"Should reject {bad_payload}: {r_bad.text}")
 
-        # 8. Single-method settlement -> creates shared Invoice + Payment
+        # 5. Full single-method settlement -> creates shared Invoice + Payment
         r_settle = c_staff.post(
             f"/pos/api/tables/{self.t1.id}/settle",
             json={"payment_method": "card"},
@@ -373,68 +442,77 @@ class TestPosBasicHtml(unittest.TestCase):
         )
         self.assertEqual(r_settle.status_code, 200, r_settle.text)
 
-        db_check = self.SessionLocal()
+        db_check2 = self.SessionLocal()
         try:
-            invs = db_check.query(Invoice).all()
+            invs = db_check2.query(Invoice).all()
             self.assertEqual(len(invs), 1)
             self.assertEqual(invs[0].customer_id, self.customer.id)
-            pays = db_check.query(Payment).filter(Payment.invoice_id == invs[0].id).all()
+            pays = db_check2.query(Payment).filter(Payment.invoice_id == invs[0].id).all()
             self.assertEqual(len(pays), 1)
             self.assertEqual(pays[0].payment_method, "card")
-            # Idempotency verified: only 2 units of coffee (not 4)
-            items = db_check.query(OrderItem).all()
-            self.assertEqual(sum(it.quantity for it in items), 2)
-            # Table 1 is now available again
-            self.assertEqual(db_check.query(CafeTable).filter(CafeTable.id == self.t1.id).first().status, "Available")
+            self.assertEqual(db_check2.query(CafeTable).filter(CafeTable.id == self.t1.id).first().status, "Available")
+        finally:
+            db_check2.close()
+
+    def test_05_pause_and_resume_same_game_session_and_normal_cafe_mode(self):
+        c_staff, csrf_staff = self._login("staff_u")
+
+        # Start game on table 2
+        r_sg = c_staff.post(
+            f"/pos/api/tables/{self.t2.id}/start-game",
+            json={"boardgame_id": self.game.id, "number_of_players": 3},
+            headers={"X-CSRF-Token": csrf_staff},
+        )
+        self.assertEqual(r_sg.status_code, 200, r_sg.text)
+        sess_id = r_sg.json()["session_id"]
+
+        d1 = c_staff.get(f"/pos/api/tables/{self.t2.id}").json()
+        self.assertFalse(d1["is_game_stopped"])
+        self.assertEqual(d1["current_session_id"], sess_id)
+
+        # Stop/pause game
+        r_stop = c_staff.post(f"/pos/api/tables/{self.t2.id}/stop-game", headers={"X-CSRF-Token": csrf_staff})
+        self.assertEqual(r_stop.status_code, 200, r_stop.text)
+
+        d2 = c_staff.get(f"/pos/api/tables/{self.t2.id}").json()
+        self.assertTrue(d2["is_game_stopped"])
+        self.assertEqual(d2["current_session_id"], sess_id)
+
+        # Resume paused game -> MUST keep the exact same session_id (no new session)
+        r_res = c_staff.post(f"/pos/api/tables/{self.t2.id}/resume-game", headers={"X-CSRF-Token": csrf_staff})
+        self.assertEqual(r_res.status_code, 200, r_res.text)
+
+        d3 = c_staff.get(f"/pos/api/tables/{self.t2.id}").json()
+        self.assertFalse(d3["is_game_stopped"])
+        self.assertEqual(d3["current_session_id"], sess_id)
+
+        db_check = self.SessionLocal()
+        try:
+            self.assertEqual(db_check.query(GameSession).count(), 1)
         finally:
             db_check.close()
 
-        # 9. Transfer table 2 -> table 3, then cancel table 3 (by staff)
-        r_tr = c_staff.post(
-            f"/pos/api/tables/{self.t2.id}/transfer",
-            json={"target_table_id": self.t3.id, "notify_kitchen": False},
-            headers={"X-CSRF-Token": csrf_staff},
-        )
-        self.assertEqual(r_tr.status_code, 200, r_tr.text)
-
-        r_can = c_staff.post(
-            f"/pos/api/tables/{self.t3.id}/cancel",
-            json={"notify_kitchen": False},
-            headers={"X-CSRF-Token": csrf_staff},
-        )
-        self.assertEqual(r_can.status_code, 200, r_can.text)
-
-    def test_05_normal_cafe_mode_hides_and_blocks_boardgame_actions(self):
+        # Normal Cafe Mode blocks start-game, stop-game, resume-game
         self.db.add(AppSetting(key="normal_cafe_mode", value="true"))
         self.db.commit()
-
-        c_staff, csrf_staff = self._login("staff_u")
-        state = c_staff.get("/pos/api/state").json()
-        self.assertTrue(state["normal_cafe_mode"])
-
-        r_sg = c_staff.post(
-            f"/pos/api/tables/{self.t1.id}/start-game",
-            json={"boardgame_id": self.game.id, "number_of_players": 2},
-            headers={"X-CSRF-Token": csrf_staff},
-        )
-        self.assertIn(r_sg.status_code, (400, 403))
+        self.assertTrue(c_staff.get("/pos/api/state").json()["normal_cafe_mode"])
+        for ep in ("start-game", "stop-game", "resume-game"):
+            body = {"boardgame_id": self.game.id, "number_of_players": 2} if ep == "start-game" else {}
+            r_blk = c_staff.post(f"/pos/api/tables/{self.t1.id}/{ep}", json=body, headers={"X-CSRF-Token": csrf_staff})
+            self.assertEqual(r_blk.status_code, 403)
 
     def test_06_deployment_and_license_exemption_wiring(self):
-        # License exemptions
         self.assertTrue(is_path_license_exempt("/pos", "GET"))
         self.assertTrue(is_path_license_exempt("/pos/auth/login", "POST"))
         self.assertFalse(is_path_license_exempt("/pos/api/state", "GET"))
 
-        # Next.js rewrites
         next_cfg = Path(ROOT_DIR, "frontend", "next.config.js").read_text(encoding="utf-8")
         self.assertIn('source: "/pos"', next_cfg)
         self.assertIn('source: "/pos/:path*"', next_cfg)
 
-        # Windows launcher binds 0.0.0.0 on port 3000 for LAN access
         cmd_txt = Path(ROOT_DIR, "packaging", "windows", "launcher", "Start Boardgame Cafe.cmd").read_text(encoding="utf-8")
         self.assertIn('set "HOSTNAME=0.0.0.0"', cmd_txt)
 
-        # Windows Inno Setup installer opens TCP port 3000
         iss_txt = Path(ROOT_DIR, "packaging", "windows", "installer.iss").read_text(encoding="utf-8")
         self.assertIn("localport=3000", iss_txt)
 

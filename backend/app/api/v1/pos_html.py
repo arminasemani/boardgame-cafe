@@ -173,6 +173,18 @@ class PosAddItemIn(BaseModel):
     participant_id: Optional[int] = None
 
 
+class PosQtyUpdateIn(BaseModel):
+    order_id: int
+    item_id: int
+    quantity: int
+    notes: Optional[str] = None
+
+
+class PosBatchOrderIn(BaseModel):
+    new_items: List[PosAddItemIn] = []
+    qty_updates: List[PosQtyUpdateIn] = []
+
+
 class PosCustomerIn(BaseModel):
     customer_id: Optional[int] = None
 
@@ -198,11 +210,12 @@ class PosSettleIn(BaseModel):
     discount_type: str = "fixed"
     discount_value: Optional[float] = None
     notes: Optional[str] = None
-    selected_participant_ids: Optional[List[int]] = None
-    selected_order_item_quantities: Optional[Dict[int, int]] = None
-    expected_item_versions: Optional[Dict[int, int]] = None
     tax_enabled: Optional[bool] = None
-    # Explicitly forbidden fields: if sent by modified client, rejected in handler!
+    # Explicitly forbidden fields in Basic HTML POS: rejected in handler!
+    selected_participant_ids: Optional[Any] = None
+    selected_order_item_quantities: Optional[Any] = None
+    expected_item_versions: Optional[Any] = None
+    is_early_settlement: Optional[bool] = None
     payment_allocations: Optional[Any] = None
     staff_employee_id: Optional[Any] = None
 
@@ -349,11 +362,13 @@ def pos_get_state(db: Session = Depends(get_db), current_user: User = Depends(_r
             "full_name": current_user.full_name,
             "role": current_user.role,
             "can_cancel_or_transfer": current_user.role in ("admin", "manager", "staff"),
+            "can_decrement_or_delete": current_user.role in ("admin", "manager", "staff"),
         },
         "table_groups": [{"id": g.id, "name": g.name} for g in groups],
         "tables": tables_out,
+        "categories": list(dict.fromkeys([((p.category or "").strip() or "سایر") for p in products])),
         "products": [
-            {"id": p.id, "name": p.persian_name or p.name, "category": p.category, "price": p.price}
+            {"id": p.id, "name": p.persian_name or p.name, "category": (p.category or "").strip() or "سایر", "price": p.price}
             for p in products
         ],
         "boardgames": [
@@ -385,6 +400,23 @@ def pos_get_table_detail(table_id: int, db: Session = Depends(get_db), current_u
             "preview": None,
         }
     preview = _build_provisional_preview_for_table(db, table_id)
+    is_game_stopped = False
+    cur_bg_name = None
+    cur_players = 0
+    if tbl.current_session_id:
+        sess_obj = db.query(GameSession).filter(GameSession.id == tbl.current_session_id).first()
+        if sess_obj and sess_obj.status == "active":
+            is_game_stopped = bool(
+                sess_obj.end_time is not None
+                or (sess_obj.participants and all(p.leave_time is not None for p in sess_obj.participants))
+            )
+            cur_players = len(sess_obj.participants) or int(sess_obj.number_of_players or 0)
+            active_segs = [s for s in (sess_obj.segments or []) if s.end_time is None]
+            if active_segs:
+                names = [s.boardgame.persian_name for s in active_segs if s.boardgame and s.boardgame.persian_name]
+                cur_bg_name = " + ".join(names) if names else (sess_obj.boardgame.persian_name if sess_obj.boardgame else None)
+            elif sess_obj.boardgame:
+                cur_bg_name = sess_obj.boardgame.persian_name or sess_obj.boardgame.name
     return {
         "table_id": tbl.id,
         "table_number": tbl.table_number,
@@ -392,6 +424,9 @@ def pos_get_table_detail(table_id: int, db: Session = Depends(get_db), current_u
         "status": tbl.status,
         "is_active": True,
         "current_session_id": tbl.current_session_id,
+        "is_game_stopped": is_game_stopped,
+        "current_boardgame_name": cur_bg_name,
+        "current_players": cur_players,
         "preview": preview,
     }
 
@@ -446,6 +481,198 @@ def pos_stop_game(table_id: int, request: Request, db: Session = Depends(get_db)
     out = {"ok": True, "message": "بازی متوقف شد و میز تا تسویه باز می‌ماند"}
     _store_idempotent_result(idem, current_user.id, out)
     return out
+
+
+@router.post("/api/tables/{table_id}/resume-game")
+def pos_resume_game(table_id: int, request: Request, db: Session = Depends(get_db), current_user: User = Depends(_require_pos_salon_or_above)):
+    if is_normal_cafe_mode(db):
+        raise HTTPException(status_code=403, detail="در حالت کافه نرمال عملیات بردگیم غیرفعال است")
+    idem = request.headers.get("X-Idempotency-Key")
+    hit, cached = _get_idempotent_result(idem, current_user.id)
+    if hit:
+        return cached
+    from app.api.v1.tables import resume_table_game
+    res = resume_table_game(table_id=table_id, payload=None, db=db, current_user=current_user)
+    out = {"ok": True, "message": res.get("message", "بازی ادامه یافت")}
+    _store_idempotent_result(idem, current_user.id, out)
+    return out
+
+
+def _dispatch_consolidated_kitchen(db: Session, tbl: CafeTable, ord_obj: Order, current_user: User) -> Dict[str, Any]:
+    try:
+        from app.api.v1.kitchen_tickets import KitchenDispatchRequest, dispatch_kitchen_ticket
+        unpaid_items = [it for it in (ord_obj.items or []) if not getattr(it, "is_paid", False)]
+        kd_res = dispatch_kitchen_ticket(
+            KitchenDispatchRequest(
+                table_id=tbl.id,
+                order_id=ord_obj.id,
+                current_items=[
+                    {
+                        "product_id": it.product_id,
+                        "title": it.product.persian_name if it.product else it.title,
+                        "quantity": int(it.quantity or 1),
+                        "notes": getattr(it, "notes", None),
+                    }
+                    for it in unpaid_items
+                ],
+                recipient_name=current_user.full_name or current_user.username,
+            ),
+            db=db,
+            current_user=current_user,
+        )
+        if kd_res and getattr(kd_res, "printers_failed", 0):
+            return {"dispatched": False, "error": kd_res.message or "خطا در ارسال به برخی چاپگرهای آشپزخانه"}
+        return {"dispatched": True, "error": None}
+    except Exception as exc:
+        return {"dispatched": False, "error": f"خطا در چاپ فیش آشپزخانه: {exc}"}
+
+
+@router.post("/api/tables/{table_id}/submit-order")
+def pos_submit_order_batch(
+    table_id: int,
+    payload: PosBatchOrderIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_require_pos_salon_or_above),
+):
+    """
+    Atomically applies all pending order item additions and quantity edits for a table,
+    then dispatches ONE consolidated kitchen/bar receipt after commit.
+    """
+    idem = request.headers.get("X-Idempotency-Key")
+    hit, cached = _get_idempotent_result(idem, current_user.id)
+    if hit:
+        return cached
+
+    if not payload.new_items and not payload.qty_updates:
+        raise HTTPException(status_code=400, detail="هیچ قلم جدید یا تغییر تعدادی برای ارسال وجود ندارد")
+
+    tbl = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not tbl:
+        raise HTTPException(status_code=404, detail="میز یافت نشد")
+    if tbl.status in ("Available", "Cleaning", "Out of service"):
+        raise HTTPException(status_code=400, detail="ابتدا میز را اشغال کنید")
+
+    # Upfront validation & strict RBAC before any DB mutation
+    for qu in payload.qty_updates:
+        item = db.query(OrderItem).filter(OrderItem.id == qu.item_id, OrderItem.order_id == qu.order_id).first()
+        if not item:
+            raise HTTPException(status_code=404, detail=f"قلم سفارش با شناسه {qu.item_id} یافت نشد")
+        ord_check = db.query(Order).filter(Order.id == qu.order_id).first()
+        if not ord_check or ord_check.table_id != tbl.id or ord_check.payment_status == "paid" or ord_check.status == "cancelled":
+            raise HTTPException(status_code=400, detail="امکان ویرایش سفارش تسویه‌شده یا لغوشده وجود ندارد")
+        if getattr(item, "is_paid", False):
+            raise HTTPException(status_code=400, detail="امکان ویرایش آیتم تسویه‌شده وجود ندارد")
+        if current_user.role == "salon" and (int(qu.quantity) <= 0 or int(qu.quantity) < int(item.quantity or 1)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="نقش سالن دار مجاز به حذف یا کاهش تعداد آیتم از میز/فاکتور نیست",
+            )
+
+    for ni in payload.new_items:
+        if int(ni.quantity or 0) <= 0:
+            raise HTTPException(status_code=400, detail="تعداد کالا باید حداقل ۱ باشد")
+        prod = db.query(Product).filter(Product.id == ni.product_id).first()
+        if not prod:
+            raise HTTPException(status_code=404, detail=f"کالای با شناسه {ni.product_id} یافت نشد")
+        if not bool(getattr(prod, "is_available", True)):
+            raise HTTPException(status_code=400, detail=f"کالای «{prod.persian_name or prod.name}» در حال حاضر غیرفعال است")
+
+    from app.api.v1.orders import add_item_to_order, create_order, update_order_item
+    from app.schemas.order import OrderItemUpdate
+
+    touched_order_ids: List[int] = []
+
+    for qu in payload.qty_updates:
+        update_order_item(
+            order_id=qu.order_id,
+            item_id=qu.item_id,
+            item_in=OrderItemUpdate(quantity=int(qu.quantity), notes=qu.notes),
+            db=db,
+            current_user=current_user,
+        )
+        if qu.order_id not in touched_order_ids:
+            touched_order_ids.append(qu.order_id)
+
+    ord_obj = db.query(Order).filter(
+        Order.table_id == tbl.id,
+        Order.status != "cancelled",
+        Order.payment_status.in_(["unpaid", "partial"]),
+    ).order_by(Order.id.desc()).first()
+
+    if payload.new_items:
+        item_reqs = [
+            OrderItemCreate(
+                product_id=ni.product_id,
+                quantity=max(1, int(ni.quantity or 1)),
+                participant_id=ni.participant_id,
+                is_shared=(ni.participant_id is None),
+                notes=ni.notes,
+            )
+            for ni in payload.new_items
+        ]
+        if ord_obj:
+            for ireq in item_reqs:
+                ord_obj = add_item_to_order(ord_obj.id, ireq, db=db, current_user=current_user)
+        else:
+            ord_obj = create_order(
+                OrderCreate(table_id=tbl.id, session_id=tbl.current_session_id, items=item_reqs),
+                db=db,
+                current_user=current_user,
+            )
+        if ord_obj.id not in touched_order_ids:
+            touched_order_ids.append(ord_obj.id)
+
+    target_order = ord_obj or (
+        db.query(Order).filter(Order.id == touched_order_ids[-1]).first() if touched_order_ids else None
+    )
+
+    kitchen_dispatched = True
+    kitchen_error = None
+    if target_order:
+        kd = _dispatch_consolidated_kitchen(db, tbl, target_order, current_user)
+        kitchen_dispatched = kd["dispatched"]
+        kitchen_error = kd["error"]
+
+    out = {
+        "ok": True,
+        "order_id": target_order.id if target_order else None,
+        "kitchen_dispatched": kitchen_dispatched,
+        "kitchen_error": kitchen_error,
+        "retry_available": bool(target_order and not kitchen_dispatched),
+        "message": (
+            "سفارش با موفقیت ثبت و به آشپزخانه ارسال شد"
+            if kitchen_dispatched
+            else f"سفارش ثبت شد، اما چاپ آشپزخانه ناموفق بود: {kitchen_error}"
+        ),
+    }
+    _store_idempotent_result(idem, current_user.id, out)
+    return out
+
+
+@router.post("/api/tables/{table_id}/retry-kitchen-print")
+def pos_retry_kitchen_print(
+    table_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_require_pos_salon_or_above),
+):
+    tbl = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    if not tbl:
+        raise HTTPException(status_code=404, detail="میز یافت نشد")
+    ord_obj = db.query(Order).filter(
+        Order.table_id == tbl.id,
+        Order.status != "cancelled",
+        Order.payment_status.in_(["unpaid", "partial"]),
+    ).order_by(Order.id.desc()).first()
+    if not ord_obj:
+        raise HTTPException(status_code=404, detail="سفارش فعالی برای چاپ مجدد یافت نشد")
+    kd = _dispatch_consolidated_kitchen(db, tbl, ord_obj, current_user)
+    return {
+        "ok": True,
+        "kitchen_dispatched": kd["dispatched"],
+        "kitchen_error": kd["error"],
+        "message": "فیش آشپزخانه با موفقیت چاپ شد" if kd["dispatched"] else (kd["error"] or "خطا در چاپ آشپزخانه"),
+    }
 
 
 @router.post("/api/tables/{table_id}/add-item")
@@ -599,6 +826,16 @@ def pos_settle_table(table_id: int, payload: PosSettleIn, request: Request, db: 
     """
     pm_clean = (payload.payment_method or "").strip().lower()
     if (
+        payload.selected_order_item_quantities is not None
+        or payload.selected_participant_ids is not None
+        or payload.expected_item_versions is not None
+        or payload.is_early_settlement
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="در نسخه سبک POS فقط تسویه کامل فاکتور مجاز است و تسویه جزئی غیرفعال است",
+        )
+    if (
         payload.payment_allocations is not None
         or payload.staff_employee_id is not None
         or pm_clean in ("staff_account", "multi", "")
@@ -624,9 +861,9 @@ def pos_settle_table(table_id: int, payload: PosSettleIn, request: Request, db: 
         discount_type=payload.discount_type or "fixed",
         discount_value=payload.discount_value,
         notes=payload.notes,
-        selected_participant_ids=payload.selected_participant_ids,
-        selected_order_item_quantities=payload.selected_order_item_quantities,
-        expected_item_versions=payload.expected_item_versions,
+        selected_participant_ids=None,
+        selected_order_item_quantities=None,
+        expected_item_versions=None,
         is_early_settlement=False,
         tax_enabled=payload.tax_enabled,
     )
@@ -735,6 +972,68 @@ _POS_HTML = r"""<!DOCTYPE html>
     .btn-red { background: #be123c; color: #ffffff; border-color: #9f1239; }
     .btn-amber { background: #fef3c7; color: #78350f; border-color: #f59e0b; }
     .btn-sm { min-height: 38px; padding: 6px 10px; font-size: 13px; }
+    .pos-grid {
+      font-size: 0;
+      margin: 0 -4px;
+      direction: rtl;
+      text-align: right;
+    }
+    .cat-card, .item-card {
+      display: inline-block;
+      vertical-align: top;
+      width: 48%;
+      margin: 0 1% 8px 1%;
+      min-height: 70px;
+      padding: 10px 8px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-family: inherit;
+      text-align: right;
+      white-space: normal;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+      cursor: pointer;
+    }
+    .cat-card {
+      background: #fffbeb;
+      border: 2px solid #f59e0b;
+      color: #78350f;
+      font-weight: bold;
+    }
+    .item-card {
+      background: #ffffff;
+      border: 1px solid #94a3b8;
+      color: #0f172a;
+    }
+    .card-title-wrap {
+      display: block;
+      font-weight: bold;
+      font-size: 14px;
+      line-height: 1.4;
+      margin-bottom: 6px;
+      white-space: normal;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+    }
+    .card-meta-wrap {
+      display: block;
+      font-size: 12px;
+      color: #92400e;
+      font-weight: bold;
+      line-height: 1.3;
+    }
+    @media (min-width: 600px) {
+      .cat-card, .item-card {
+        width: 31.33%;
+        margin: 0 1% 8px 1%;
+      }
+    }
+    @media (min-width: 860px) {
+      .cat-card, .item-card {
+        width: 23%;
+        margin: 0 1% 8px 1%;
+      }
+    }
     .container { padding: 10px; max-width: 960px; margin: 0 auto; }
     .card {
       background: #ffffff;
@@ -742,6 +1041,10 @@ _POS_HTML = r"""<!DOCTYPE html>
       border-radius: 10px;
       padding: 12px;
       margin-bottom: 10px;
+    }
+    .draft-card {
+      background: #fffbeb;
+      border: 2px solid #f59e0b;
     }
     .login-box { max-width: 380px; margin: 36px auto; }
     .field { margin-bottom: 12px; }
@@ -815,8 +1118,9 @@ _POS_HTML = r"""<!DOCTYPE html>
       overflow: hidden;
     }
     .qty-box { display: inline-block; direction: ltr; }
-    .qty-box button { min-width: 38px; min-height: 38px; font-size: 16px; font-weight: bold; border: 1px solid #94a3b8; background: #f8fafc; border-radius: 6px; }
-    .qty-box span { display: inline-block; min-width: 28px; text-align: center; font-weight: bold; }
+    .qty-box button { min-width: 42px; min-height: 42px; font-size: 18px; font-weight: bold; border: 1px solid #94a3b8; background: #f8fafc; border-radius: 6px; }
+    .qty-box button:disabled { opacity: 0.35; }
+    .qty-box span { display: inline-block; min-width: 32px; text-align: center; font-weight: bold; font-size: 15px; }
     .clearfix { clear: both; }
   </style>
 </head>
@@ -871,9 +1175,26 @@ _POS_HTML = r"""<!DOCTYPE html>
     var activeTab = 'UNPAID';
     var selectedTableId = null;
     var tableDetail = null;
-    var settleQtyMap = {};
     var busyFlag = false;
     var pollTimer = null;
+
+    // Persistent client-side draft & form state (preserved across renders & slow network retries)
+    var selectedCategory = null;
+    var itemSearchText = '';
+    var pendingNote = '';
+    var pendingAddQty = 1;
+    var pendingNewItems = []; // [{ product_id, name, unit_price, quantity, notes }]
+    var pendingQtyEdits = {}; // { itemId: { order_id, item_id, committed_qty, new_qty, notes } }
+    var activeSubmitIdemKey = null;
+    var lastKitchenError = null;
+    var formDirty = false;
+    var pendingCustId = null;
+    var pendingTransferId = null;
+    var pendingStartBgId = null;
+    var pendingStartPlayers = '2';
+    var pendingSettlePm = null;
+    var pendingSettleDisc = '0';
+    var pendingPrePrinterId = null;
 
     function el(id) { return document.getElementById(id); }
 
@@ -897,6 +1218,10 @@ _POS_HTML = r"""<!DOCTYPE html>
         .replace(/"/g, '&quot;');
     }
 
+    function normNote(s) {
+      return String(s === null || s === undefined ? '' : s).replace(/^\s+|\s+$/g, '');
+    }
+
     function getCookie(name) {
       var m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
       return m ? decodeURIComponent(m[1]) : '';
@@ -906,6 +1231,45 @@ _POS_HTML = r"""<!DOCTYPE html>
       return String(new Date().getTime()) + '-' + String(Math.floor(Math.random() * 100000));
     }
 
+    function hasPendingDraft() {
+      if (pendingNewItems.length > 0) return true;
+      for (var k in pendingQtyEdits) {
+        if (pendingQtyEdits.hasOwnProperty(k)) return true;
+      }
+      return false;
+    }
+
+    function isUserInteracting() {
+      if (hasPendingDraft() || formDirty) return true;
+      var ae = document.activeElement;
+      if (ae && ae.tagName) {
+        var tag = ae.tagName.toUpperCase();
+        if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
+          if (el('detailView').style.display === 'block') return true;
+        }
+      }
+      return false;
+    }
+
+    function resetTableLocalState() {
+      selectedCategory = null;
+      itemSearchText = '';
+      pendingNote = '';
+      pendingAddQty = 1;
+      pendingNewItems = [];
+      pendingQtyEdits = {};
+      activeSubmitIdemKey = null;
+      lastKitchenError = null;
+      formDirty = false;
+      pendingCustId = null;
+      pendingTransferId = null;
+      pendingStartBgId = null;
+      pendingStartPlayers = '2';
+      pendingSettlePm = null;
+      pendingSettleDisc = '0';
+      pendingPrePrinterId = null;
+    }
+
     function showMsg(text, isErr) {
       var bar = el('msgBar');
       bar.className = 'msg-bar ' + (isErr ? 'msg-err' : 'msg-ok');
@@ -913,12 +1277,14 @@ _POS_HTML = r"""<!DOCTYPE html>
       bar.style.display = 'block';
       setTimeout(function () {
         if (bar.innerHTML === esc(text)) { bar.style.display = 'none'; }
-      }, 5000);
+      }, 6500);
     }
 
     function apiCall(method, url, body, cb, idemKey) {
       var xhr = new XMLHttpRequest();
+      var done = false;
       xhr.open(method, url, true);
+      xhr.timeout = 20000;
       xhr.setRequestHeader('Content-Type', 'application/json');
       var csrf = getCookie('pos_csrf');
       if (csrf && method !== 'GET') {
@@ -927,6 +1293,11 @@ _POS_HTML = r"""<!DOCTYPE html>
       if (idemKey && method !== 'GET') {
         xhr.setRequestHeader('X-Idempotency-Key', idemKey);
       }
+      function finish(err, data) {
+        if (done) return;
+        done = true;
+        cb(err, data);
+      }
       xhr.onreadystatechange = function () {
         if (xhr.readyState !== 4) return;
         var parsed = null;
@@ -934,15 +1305,23 @@ _POS_HTML = r"""<!DOCTYPE html>
         if (xhr.status === 401) {
           stopPolling();
           showLogin();
-          cb(new Error((parsed && parsed.detail) || 'نیاز به ورود مجدد'), null);
+          finish(new Error((parsed && parsed.detail) || 'نیاز به ورود مجدد'), null);
           return;
         }
         if (xhr.status >= 200 && xhr.status < 300) {
-          cb(null, parsed || {});
+          finish(null, parsed || {});
+        } else if (xhr.status === 0) {
+          finish(new Error('خطا در ارتباط با سرور؛ اطلاعات شما حفظ شد، دوباره تلاش کنید'), null);
         } else {
           var errMsg = (parsed && parsed.detail) ? String(parsed.detail) : ('خطا (' + xhr.status + ')');
-          cb(new Error(errMsg), null);
+          finish(new Error(errMsg), null);
         }
+      };
+      xhr.ontimeout = function () {
+        finish(new Error('زمان پاسخ سرور به پایان رسید؛ اطلاعات شما حفظ شد، دوباره تلاش کنید'), null);
+      };
+      xhr.onerror = function () {
+        finish(new Error('اختلال شبکه؛ اطلاعات شما حفظ شد، دوباره تلاش کنید'), null);
       };
       xhr.send(body ? JSON.stringify(body) : null);
     }
@@ -957,12 +1336,14 @@ _POS_HTML = r"""<!DOCTYPE html>
     function startPolling() {
       stopPolling();
       pollTimer = setInterval(function () {
-        if (!busyFlag) {
-          if (selectedTableId) {
+        if (busyFlag) return;
+        if (selectedTableId) {
+          // Never wipe pending user drafts or active form selections during polling
+          if (!isUserInteracting()) {
             loadTableDetail(selectedTableId, true);
-          } else {
-            refreshState(false);
           }
+        } else {
+          refreshState(false);
         }
       }, 12000);
     }
@@ -994,10 +1375,12 @@ _POS_HTML = r"""<!DOCTYPE html>
     };
 
     window.doLogout = function () {
+      if (hasPendingDraft() && !confirm('سفارش ارسال‌نشده دارید. آیا از خروج مطمئن هستید؟')) return;
       stopPolling();
       apiCall('POST', '/pos/auth/logout', {}, function () {
         state = null;
         selectedTableId = null;
+        resetTableLocalState();
         showLogin();
       });
     };
@@ -1057,7 +1440,7 @@ _POS_HTML = r"""<!DOCTYPE html>
         var badgeHtml = '<span class="badge badge-free">خالی</span>';
         if (t.status === 'Occupied') {
           cardCls += ' busy';
-          badgeHtml = '<span class="badge badge-busy">مشغول</span>';
+          badgeHtml = '<span class="badge badge-busy">' + (t.is_game_stopped ? 'متوقف (در انتظار تسویه)' : 'مشغول') + '</span>';
         } else if (t.status === 'Non-boardgame' || t.status === 'غیر بردگیم') {
           cardCls += ' nbg';
           badgeHtml = '<span class="badge badge-nbg">' + (state.normal_cafe_mode ? 'میز باز' : 'کافه (غیربردگیم)') + '</span>';
@@ -1088,7 +1471,7 @@ _POS_HTML = r"""<!DOCTYPE html>
 
     window.openTable = function (tableId) {
       selectedTableId = tableId;
-      settleQtyMap = {};
+      resetTableLocalState();
       el('dashView').style.display = 'none';
       el('detailView').style.display = 'block';
       el('detailContent').innerHTML = '<div class="card">در حال بارگذاری اطلاعات میز...</div>';
@@ -1096,8 +1479,12 @@ _POS_HTML = r"""<!DOCTYPE html>
     };
 
     window.backToDash = function () {
+      if (hasPendingDraft() && !confirm('سفارش‌های انتخاب‌شده هنوز به سرور ارسال نشده‌اند. آیا بازگشت و لغو پیش‌نویس را تایید می‌کنید؟')) {
+        return;
+      }
       selectedTableId = null;
       tableDetail = null;
+      resetTableLocalState();
       el('detailView').style.display = 'none';
       el('dashView').style.display = 'block';
       refreshState(false);
@@ -1110,8 +1497,43 @@ _POS_HTML = r"""<!DOCTYPE html>
           return;
         }
         tableDetail = data;
-        renderTableDetail();
+        if (!silent || !isUserInteracting()) {
+          renderTableDetail();
+        }
       });
+    }
+
+    function getCategories() {
+      if (state && state.categories && state.categories.length > 0) return state.categories;
+      var seen = {};
+      var cats = [];
+      var prods = (state && state.products) || [];
+      for (var i = 0; i < prods.length; i++) {
+        var c = prods[i].category || 'سایر';
+        if (!seen[c]) { seen[c] = true; cats.push(c); }
+      }
+      return cats;
+    }
+
+    function findProductById(pid) {
+      var prods = (state && state.products) || [];
+      for (var i = 0; i < prods.length; i++) {
+        if (prods[i].id === pid) return prods[i];
+      }
+      return null;
+    }
+
+    function captureFormInputs() {
+      var e;
+      e = el('addNote'); if (e) pendingNote = e.value;
+      e = el('addQty'); if (e) pendingAddQty = Math.max(1, Number(e.value || 1));
+      e = el('custSelect'); if (e) pendingCustId = e.value;
+      e = el('transferTargetId'); if (e) pendingTransferId = e.value;
+      e = el('startBgId'); if (e) pendingStartBgId = e.value;
+      e = el('startPlayers'); if (e) pendingStartPlayers = e.value;
+      e = el('settlePm'); if (e) pendingSettlePm = e.value;
+      e = el('settleDisc'); if (e) pendingSettleDisc = e.value;
+      e = el('preInvPrinterId'); if (e) pendingPrePrinterId = e.value;
     }
 
     function renderTableDetail() {
@@ -1122,15 +1544,16 @@ _POS_HTML = r"""<!DOCTYPE html>
       if (!d.is_active) {
         h += '<p style="color:#64748b;margin:8px 0;">این میز در حال حاضر خالی است.</p>';
         h += '<div style="margin-top:10px;">';
-        h += '<button type="button" class="btn btn-primary" style="width:100%;margin-bottom:8px;" onclick="posOccupy(' + d.table_id + ')">باز کردن میز (سفارش کافه)</button>';
+        h += '<button type="button" class="btn btn-primary" style="width:100%;margin-bottom:8px;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posOccupy(' + d.table_id + ')">باز کردن میز (سفارش کافه)</button>';
         if (!state.normal_cafe_mode && state.boardgames.length > 0) {
-          h += '<div class="field"><label>شروع بازی جدید:</label><select id="startBgId">';
+          h += '<div class="field"><label>شروع بازی جدید:</label><select id="startBgId" onchange="onFormInput()">';
           for (var g = 0; g < state.boardgames.length; g++) {
-            h += '<option value="' + state.boardgames[g].id + '">' + esc(state.boardgames[g].name) + '</option>';
+            var bgSel = (pendingStartBgId && Number(pendingStartBgId) === state.boardgames[g].id) ? ' selected="selected"' : '';
+            h += '<option value="' + state.boardgames[g].id + '"' + bgSel + '>' + esc(state.boardgames[g].name) + '</option>';
           }
           h += '</select></div>';
-          h += '<div class="field"><label>تعداد نفرات:</label><input id="startPlayers" type="number" class="input" value="2" min="1" /></div>';
-          h += '<button type="button" class="btn btn-green" style="width:100%;" onclick="posStartGame(' + d.table_id + ')">شروع بازی روی میز</button>';
+          h += '<div class="field"><label>تعداد نفرات:</label><input id="startPlayers" type="number" class="input" value="' + esc(pendingStartPlayers || '2') + '" min="1" oninput="onFormInput()" /></div>';
+          h += '<button type="button" class="btn btn-green" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posStartGame(' + d.table_id + ')">شروع بازی روی میز</button>';
         }
         h += '</div></div>';
         el('detailContent').innerHTML = h;
@@ -1140,104 +1563,190 @@ _POS_HTML = r"""<!DOCTYPE html>
       var pv = d.preview || {};
       var orders = pv.orders_items || pv.orders || [];
       var canCancel = !!(state.user && state.user.can_cancel_or_transfer);
+      var canDecrement = !!(state.user && state.user.can_decrement_or_delete);
+
       h += '<div style="margin-top:6px;font-size:13px;">مبلغ کل فعلی: <strong style="color:#92400e;">' + fmtPrice(pv.final_amount || 0) + '</strong></div>';
+      if (d.current_boardgame_name && !state.normal_cafe_mode) {
+        h += '<div style="margin-top:4px;font-size:13px;">بازی: <strong>' + esc(d.current_boardgame_name) + '</strong>' + (d.is_game_stopped ? ' <span class="badge badge-busy">متوقف‌شده</span>' : '') + '</div>';
+      }
       h += '</div>';
 
-      // Start/Stop Game on active table
+      // Start / Stop / Resume Game on active table (hidden in Normal Cafe Mode)
       if (!state.normal_cafe_mode) {
         h += '<div class="card">';
-        if (!d.current_session_id && state.boardgames.length > 0) {
+        if (d.current_session_id && d.is_game_stopped) {
+          h += '<div style="font-size:13px;margin-bottom:8px;color:#9f1239;font-weight:bold;">بازی این میز متوقف شده است (ساعت فعلی حفظ شده).</div>';
+          h += '<button type="button" class="btn btn-green" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posResumeGame(' + d.table_id + ')">ادامه بازی</button>';
+        } else if (d.current_session_id) {
+          h += '<button type="button" class="btn btn-amber" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posStopGame(' + d.table_id + ')">توقف بازی (میز باز بماند)</button>';
+        } else if (state.boardgames.length > 0) {
           h += '<div style="font-weight:bold;margin-bottom:6px;">شروع بازی روی میز باز:</div>';
-          h += '<select id="startBgId" style="margin-bottom:8px;">';
+          h += '<select id="startBgId" style="margin-bottom:8px;" onchange="onFormInput()">';
           for (var gi = 0; gi < state.boardgames.length; gi++) {
-            h += '<option value="' + state.boardgames[gi].id + '">' + esc(state.boardgames[gi].name) + '</option>';
+            var bgSel2 = (pendingStartBgId && Number(pendingStartBgId) === state.boardgames[gi].id) ? ' selected="selected"' : '';
+            h += '<option value="' + state.boardgames[gi].id + '"' + bgSel2 + '>' + esc(state.boardgames[gi].name) + '</option>';
           }
           h += '</select>';
-          h += '<input id="startPlayers" type="number" class="input" value="2" min="1" style="margin-bottom:8px;" />';
-          h += '<button type="button" class="btn btn-green" style="width:100%;" onclick="posStartGame(' + d.table_id + ')">شروع بازی</button>';
-        } else if (d.current_session_id) {
-          h += '<button type="button" class="btn btn-amber" style="width:100%;" onclick="posStopGame(' + d.table_id + ')">توقف بازی (میز باز بماند)</button>';
+          h += '<input id="startPlayers" type="number" class="input" value="' + esc(pendingStartPlayers || '2') + '" min="1" style="margin-bottom:8px;" oninput="onFormInput()" />';
+          h += '<button type="button" class="btn btn-green" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posStartGame(' + d.table_id + ')">شروع بازی</button>';
         }
         h += '</div>';
       }
 
-      // Add Cafe Item
-      h += '<div class="card"><div style="font-weight:bold;margin-bottom:8px;">افزودن سفارش کافه</div>';
-      h += '<div class="field"><select id="addProdId"><option value="">انتخاب کالا...</option>';
-      for (var p = 0; p < state.products.length; p++) {
-        var pr = state.products[p];
-        h += '<option value="' + pr.id + '">' + esc(pr.name) + ' (' + fmtPrice(pr.price) + ')</option>';
+      // 1. Category-first Menu Selection (adds to local draft; NO immediate server send)
+      h += '<div class="card"><div style="font-weight:bold;margin-bottom:8px;">افزودن سفارش کافه (انتخاب بر اساس دسته‌بندی)</div>';
+      h += '<div class="field"><input id="itemSearchInput" type="text" class="input" placeholder="جستجوی سریع نام کالا..." value="' + esc(itemSearchText) + '" oninput="onSearchInput(this.value)" /></div>';
+      h += '<div class="field"><label>تعداد پیش‌فرض برای هر لمس:</label><input id="addQty" type="number" class="input" value="' + esc(pendingAddQty || 1) + '" min="1" oninput="onFormInput()" /></div>';
+      h += '<div class="field"><label>توضیح آشپزخانه (اختیاری):</label><input id="addNote" type="text" class="input" value="' + esc(pendingNote) + '" placeholder="مثلاً بدون شکر" oninput="onFormInput()" /></div>';
+
+      var qSearch = normNote(itemSearchText).toLowerCase();
+      var cats = getCategories();
+      if (qSearch !== '' || selectedCategory !== null) {
+        if (selectedCategory !== null) {
+          h += '<div style="margin-bottom:8px;overflow:hidden;">';
+          h += '<button type="button" class="btn btn-sm btn-amber" onclick="selectCategory(null)">→ بازگشت به دسته‌بندی‌ها</button>';
+          h += ' <strong style="margin-right:8px;">دسته: ' + esc(selectedCategory) + '</strong>';
+          h += '</div>';
+        }
+        var shownItems = 0;
+        h += '<div class="pos-grid">';
+        for (var pi = 0; pi < state.products.length; pi++) {
+          var pr = state.products[pi];
+          var pCat = pr.category || 'سایر';
+          if (selectedCategory !== null && pCat !== selectedCategory) continue;
+          if (qSearch !== '' && String(pr.name || '').toLowerCase().indexOf(qSearch) === -1) continue;
+          shownItems++;
+          h += '<button type="button" class="item-card" onclick="addDraftItem(' + pr.id + ')">';
+          h += '<span class="card-title-wrap">' + esc(pr.name) + '</span>';
+          h += '<span class="card-meta-wrap">' + fmtPrice(pr.price) + '</span>';
+          h += '</button>';
+        }
+        h += '</div>';
+        if (shownItems === 0) {
+          h += '<div style="color:#64748b;padding:8px 0;">کالایی یافت نشد.</div>';
+        }
+      } else {
+        if (cats.length === 0) {
+          h += '<div style="color:#64748b;">دسته‌بندی فعالی یافت نشد.</div>';
+        } else {
+          h += '<div class="pos-grid">';
+          for (var ci2 = 0; ci2 < cats.length; ci2++) {
+            var cname = cats[ci2];
+            var cnt = 0;
+            for (var p2 = 0; p2 < state.products.length; p2++) {
+              if ((state.products[p2].category || 'سایر') === cname) cnt++;
+            }
+            if (cnt === 0) continue;
+            h += '<button type="button" class="cat-card" onclick="selectCategory(\'' + esc(cname).replace(/'/g, "\\'") + '\')">';
+            h += '<span class="card-title-wrap">' + esc(cname) + '</span>';
+            h += '<span class="card-meta-wrap">' + toFaDigits(cnt) + ' کالا</span>';
+            h += '</button>';
+          }
+          h += '</div>';
+        }
       }
-      h += '</select></div>';
-      h += '<div class="field"><label>تعداد:</label><input id="addQty" type="number" class="input" value="1" min="1" /></div>';
-      h += '<div class="field"><label>توضیحات آشپزخانه (اختیاری):</label><input id="addNote" type="text" class="input" placeholder="مثلاً بدون شکر" /></div>';
-      h += '<button type="button" class="btn btn-primary" style="width:100%;" onclick="posAddItem(' + d.table_id + ')">ثبت سفارش</button>';
       h += '</div>';
 
-      // Existing Orders + Partial Counter & Authorized Delete
-      h += '<div class="card"><div style="font-weight:bold;margin-bottom:8px;">اقلام سفارش و انتخاب تعداد تسویه</div>';
+      // 2. Pending Local Draft + Explicit "ارسال به سرور" Button
+      if (hasPendingDraft()) {
+        h += '<div class="card draft-card"><div style="font-weight:bold;margin-bottom:8px;color:#78350f;">پیش‌نویس سفارش (ارسال‌نشده به سرور)</div>';
+        for (var di = 0; di < pendingNewItems.length; di++) {
+          var dn = pendingNewItems[di];
+          h += '<div class="row-line">';
+          h += '<div><strong>' + esc(dn.name) + '</strong> — ' + fmtPrice(dn.unit_price * dn.quantity) + '</div>';
+          if (dn.notes) h += '<div style="font-size:12px;color:#92400e;">توضیح: ' + esc(dn.notes) + '</div>';
+          h += '<div style="margin-top:6px;"><span class="qty-box">';
+          h += '<button type="button" onclick="stepDraftNew(' + di + ',-1)">−</button>';
+          h += '<span>' + toFaDigits(dn.quantity) + '</span>';
+          h += '<button type="button" onclick="stepDraftNew(' + di + ',1)">+</button>';
+          h += '</span></div></div>';
+        }
+        for (var ek in pendingQtyEdits) {
+          if (!pendingQtyEdits.hasOwnProperty(ek)) continue;
+          var qe = pendingQtyEdits[ek];
+          h += '<div class="row-line" style="font-size:13px;">تغییر تعداد «' + esc(qe.title) + '»: از ' + toFaDigits(qe.committed_qty) + ' به <strong>' + toFaDigits(qe.new_qty) + '</strong></div>';
+        }
+        h += '<div style="margin-top:10px;">';
+        h += '<button type="button" class="btn btn-green" style="width:100%;margin-bottom:6px;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posSubmitBatchOrder(' + d.table_id + ')">ارسال به سرور (ثبت نهایی و چاپ آشپزخانه)</button>';
+        h += '<button type="button" class="btn btn-sm" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="discardDraft()">انصراف از پیش‌نویس</button>';
+        h += '</div></div>';
+      }
+
+      if (lastKitchenError) {
+        h += '<div class="card" style="border-color:#f43f5e;background:#fff1f2;">';
+        h += '<div style="color:#9f1239;font-weight:bold;margin-bottom:8px;">' + esc(lastKitchenError) + '</div>';
+        h += '<button type="button" class="btn btn-amber" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posRetryKitchenPrint(' + d.table_id + ')">تلاش مجدد چاپ آشپزخانه</button>';
+        h += '</div>';
+      }
+
+      // 3. Committed Order Items with + / - Quantity Controls (NO partial settlement!)
+      h += '<div class="card"><div style="font-weight:bold;margin-bottom:8px;">اقلام سفارش ثبت‌شده روی میز</div>';
       var unpaidOrders = [];
       for (var oi = 0; oi < orders.length; oi++) {
         if (!orders[oi].is_paid) unpaidOrders.push(orders[oi]);
       }
       if (unpaidOrders.length === 0) {
-        h += '<div style="color:#64748b;">سفارش کافه‌ای ثبت نشده است.</div>';
+        h += '<div style="color:#64748b;">سفارش ثبت‌شده‌ای وجود ندارد.</div>';
       } else {
         for (var ui = 0; ui < unpaidOrders.length; ui++) {
           var it = unpaidOrders[ui];
-          var maxQ = Math.max(1, Number(it.quantity || 1));
-          if (settleQtyMap[it.id] === undefined) settleQtyMap[it.id] = maxQ;
-          var chosen = settleQtyMap[it.id];
+          var committedQ = Math.max(1, Number(it.quantity || 1));
+          var editRec = pendingQtyEdits[it.id];
+          var displayQ = editRec ? editRec.new_qty : committedQ;
+          var disableMinus = (!canDecrement && displayQ <= committedQ) || (canDecrement && displayQ <= 0);
           h += '<div class="row-line">';
-          h += '<div style="font-weight:bold;">' + esc(it.product_name || it.title) + ' — ' + toFaDigits(maxQ) + ' عدد (' + fmtPrice(it.total_price) + ')</div>';
+          h += '<div style="font-weight:bold;">' + esc(it.product_name || it.title) + ' — ' + toFaDigits(displayQ) + ' عدد (' + fmtPrice(it.total_price) + ')</div>';
           if (it.notes) h += '<div style="font-size:12px;color:#92400e;">توضیح: ' + esc(it.notes) + '</div>';
           h += '<div style="margin-top:6px;">';
           h += '<span class="qty-box">';
-          h += '<button type="button" onclick="stepSettleQty(' + it.id + ',' + maxQ + ',-1)">-</button>';
-          h += '<span>' + toFaDigits(chosen) + '</span>';
-          h += '<button type="button" onclick="stepSettleQty(' + it.id + ',' + maxQ + ',1)">+</button>';
+          h += '<button type="button" ' + (disableMinus ? 'disabled="disabled"' : '') + ' onclick="stepCommittedQty(' + it.order_id + ',' + it.id + ',' + committedQ + ',-1,\'' + esc(it.product_name || it.title).replace(/'/g, "\\'") + '\')">−</button>';
+          h += '<span>' + toFaDigits(displayQ) + '</span>';
+          h += '<button type="button" onclick="stepCommittedQty(' + it.order_id + ',' + it.id + ',' + committedQ + ',1,\'' + esc(it.product_name || it.title).replace(/'/g, "\\'") + '\')">+</button>';
           h += '</span>';
           if (canCancel && it.order_id) {
-            h += ' <button type="button" class="btn btn-sm btn-red" style="float:left;" onclick="posDeleteItem(' + it.order_id + ',' + it.id + ')">حذف</button>';
+            h += ' <button type="button" class="btn btn-sm btn-red" style="float:left;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posDeleteItem(' + it.order_id + ',' + it.id + ')">حذف</button>';
           }
           h += '<div class="clearfix"></div></div></div>';
         }
       }
       h += '</div>';
 
-      // Customer Selection
+      // 4. Customer Selection
       h += '<div class="card"><div style="font-weight:bold;margin-bottom:8px;">مشتری فاکتور</div>';
-      h += '<select id="custSelect" style="margin-bottom:8px;"><option value="">مشتری مهمان / آزاد</option>';
+      var activeCustVal = (pendingCustId !== null) ? String(pendingCustId) : (pv.customer_id ? String(pv.customer_id) : '');
+      h += '<select id="custSelect" style="margin-bottom:8px;" onchange="onFormInput()"><option value="">مشتری مهمان / آزاد</option>';
       for (var ci = 0; ci < state.customers.length; ci++) {
         var c = state.customers[ci];
-        h += '<option value="' + c.id + '"' + (pv.customer_id === c.id ? ' selected="selected"' : '') + '>' + esc(c.name) + ' (' + toFaDigits(c.phone) + ')</option>';
+        h += '<option value="' + c.id + '"' + (activeCustVal === String(c.id) ? ' selected="selected"' : '') + '>' + esc(c.name) + ' (' + toFaDigits(c.phone) + ')</option>';
       }
       h += '</select>';
-      h += '<button type="button" class="btn" style="width:100%;" onclick="posSetCustomer(' + d.table_id + ')">ثبت مشتری</button>';
+      h += '<button type="button" class="btn" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posSetCustomer(' + d.table_id + ')">ثبت مشتری</button>';
       h += '</div>';
 
-      // Pre-Invoice Print & Single-Method Settlement (NO split payment, NO staff account)
-      h += '<div class="card"><div style="font-weight:bold;margin-bottom:8px;">پیش‌فاکتور و تسویه نهایی (تک‌روش)</div>';
+      // 5. Pre-Invoice Print & Full Single-Method Settlement ONLY
+      h += '<div class="card"><div style="font-weight:bold;margin-bottom:8px;">پیش‌فاکتور و تسویه کامل (تک‌روش)</div>';
       if (state.invoice_printers && state.invoice_printers.length > 1) {
-        h += '<div class="field"><label>چاپگر پیش‌فاکتور:</label><select id="preInvPrinterId">';
+        h += '<div class="field"><label>چاپگر پیش‌فاکتور:</label><select id="preInvPrinterId" onchange="onFormInput()">';
         for (var ip = 0; ip < state.invoice_printers.length; ip++) {
-          h += '<option value="' + state.invoice_printers[ip].id + '">' + esc(state.invoice_printers[ip].name) + '</option>';
+          var prSel = (pendingPrePrinterId && Number(pendingPrePrinterId) === state.invoice_printers[ip].id) ? ' selected="selected"' : '';
+          h += '<option value="' + state.invoice_printers[ip].id + '"' + prSel + '>' + esc(state.invoice_printers[ip].name) + '</option>';
         }
         h += '</select></div>';
       }
-      h += '<button type="button" class="btn btn-amber" style="width:100%;margin-bottom:10px;" onclick="posPrintPreInvoice(' + d.table_id + ')">چاپ پیش‌فاکتور</button>';
+      h += '<button type="button" class="btn btn-amber" style="width:100%;margin-bottom:10px;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posPrintPreInvoice(' + d.table_id + ')">چاپ پیش‌فاکتور</button>';
 
-      h += '<div class="field"><label>روش پرداخت:</label><select id="settlePm">';
+      h += '<div class="field"><label>روش پرداخت:</label><select id="settlePm" onchange="onFormInput()">';
       for (var mi = 0; mi < state.payment_methods.length; mi++) {
         var pm = state.payment_methods[mi];
-        h += '<option value="' + esc(pm.code) + '">' + esc(pm.name) + '</option>';
+        var pmSel = (pendingSettlePm && pendingSettlePm === pm.code) ? ' selected="selected"' : '';
+        h += '<option value="' + esc(pm.code) + '"' + pmSel + '>' + esc(pm.name) + '</option>';
       }
       h += '</select></div>';
-      h += '<div class="field"><label>تخفیف دستی (تومان):</label><input id="settleDisc" type="number" class="input" value="0" min="0" /></div>';
-      h += '<button type="button" class="btn btn-green" style="width:100%;" onclick="posSettle(' + d.table_id + ')">تسویه و ثبت فاکتور</button>';
+      h += '<div class="field"><label>تخفیف دستی (تومان):</label><input id="settleDisc" type="number" class="input" value="' + esc(pendingSettleDisc || '0') + '" min="0" oninput="onFormInput()" /></div>';
+      h += '<button type="button" class="btn btn-green" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posSettle(' + d.table_id + ')">تسویه کامل و ثبت فاکتور</button>';
       h += '</div>';
 
-      // Transfer & Cancel (ONLY for authorized roles, NEVER for سالن دار)
+      // 6. Transfer & Cancel (ONLY for authorized roles, NEVER for سالن دار)
       if (canCancel) {
         h += '<div class="card"><div style="font-weight:bold;margin-bottom:8px;">انتقال یا لغو میز</div>';
         var availTables = [];
@@ -1245,113 +1754,293 @@ _POS_HTML = r"""<!DOCTYPE html>
           if (!state.tables[ti].is_active && state.tables[ti].id !== d.table_id) availTables.push(state.tables[ti]);
         }
         if (availTables.length > 0) {
-          h += '<div class="field"><select id="transferTargetId">';
+          h += '<div class="field"><select id="transferTargetId" onchange="onFormInput()">';
           for (var ai = 0; ai < availTables.length; ai++) {
-            h += '<option value="' + availTables[ai].id + '">' + esc(availTables[ai].display_name) + '</option>';
+            var tSel = (pendingTransferId && Number(pendingTransferId) === availTables[ai].id) ? ' selected="selected"' : '';
+            h += '<option value="' + availTables[ai].id + '"' + tSel + '>' + esc(availTables[ai].display_name) + '</option>';
           }
           h += '</select></div>';
-          h += '<button type="button" class="btn" style="width:100%;margin-bottom:8px;" onclick="posTransfer(' + d.table_id + ')">انتقال به میز انتخاب‌شده</button>';
+          h += '<button type="button" class="btn" style="width:100%;margin-bottom:8px;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posTransfer(' + d.table_id + ')">انتقال به میز انتخاب‌شده</button>';
         }
-        h += '<button type="button" class="btn btn-red" style="width:100%;" onclick="posCancelTable(' + d.table_id + ')">لغو و آزادسازی میز</button>';
+        h += '<button type="button" class="btn btn-red" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posCancelTable(' + d.table_id + ')">لغو و آزادسازی میز</button>';
         h += '</div>';
       }
 
       el('detailContent').innerHTML = h;
     }
 
-    window.stepSettleQty = function (itemId, maxQ, delta) {
-      var cur = Number(settleQtyMap[itemId] || 0) + delta;
-      if (cur < 0) cur = 0;
-      if (cur > maxQ) cur = maxQ;
-      settleQtyMap[itemId] = cur;
+    window.onFormInput = function () {
+      formDirty = true;
+      captureFormInputs();
+    };
+
+    window.onSearchInput = function (val) {
+      formDirty = true;
+      captureFormInputs();
+      itemSearchText = val;
+      renderTableDetail();
+      var inp = el('itemSearchInput');
+      if (inp) {
+        inp.focus();
+        try { inp.setSelectionRange(val.length, val.length); } catch (e) {}
+      }
+    };
+
+    window.selectCategory = function (cat) {
+      captureFormInputs();
+      selectedCategory = cat;
       renderTableDetail();
     };
 
-    window.posOccupy = function (tableId) {
+    window.addDraftItem = function (productId) {
+      captureFormInputs();
+      var prod = findProductById(productId);
+      if (!prod) return;
+      var q = Math.max(1, Number(pendingAddQty || 1));
+      var n = normNote(pendingNote);
+      activeSubmitIdemKey = null;
+
+      // Merge with existing draft line if same product_id & same normalized note
+      var merged = false;
+      for (var i = 0; i < pendingNewItems.length; i++) {
+        if (pendingNewItems[i].product_id === productId && normNote(pendingNewItems[i].notes) === n) {
+          pendingNewItems[i].quantity += q;
+          merged = true;
+          break;
+        }
+      }
+      if (!merged) {
+        pendingNewItems.push({
+          product_id: prod.id,
+          name: prod.name,
+          unit_price: Number(prod.price || 0),
+          quantity: q,
+          notes: n ? n : null
+        });
+      }
+      pendingAddQty = 1;
+      pendingNote = '';
+      showMsg('«' + prod.name + '» به پیش‌نویس اضافه شد. برای ثبت نهایی «ارسال به سرور» را بزنید.', false);
+      renderTableDetail();
+    };
+
+    window.stepDraftNew = function (idx, delta) {
+      captureFormInputs();
+      if (!pendingNewItems[idx]) return;
+      activeSubmitIdemKey = null;
+      var nq = pendingNewItems[idx].quantity + delta;
+      if (nq <= 0) {
+        pendingNewItems.splice(idx, 1);
+      } else {
+        pendingNewItems[idx].quantity = nq;
+      }
+      renderTableDetail();
+    };
+
+    window.stepCommittedQty = function (orderId, itemId, committedQty, delta, title) {
+      captureFormInputs();
+      var canDecrement = !!(state && state.user && state.user.can_decrement_or_delete);
+      var cur = pendingQtyEdits[itemId] ? pendingQtyEdits[itemId].new_qty : committedQty;
+      var nextQ = cur + delta;
+      if (!canDecrement && nextQ < committedQty) {
+        showMsg('نقش سالن‌دار مجاز به کاهش یا حذف آیتم ثبت‌شده نیست', true);
+        return;
+      }
+      if (nextQ < 0) nextQ = 0;
+      activeSubmitIdemKey = null;
+      if (nextQ === committedQty) {
+        delete pendingQtyEdits[itemId];
+      } else {
+        pendingQtyEdits[itemId] = {
+          order_id: orderId,
+          item_id: itemId,
+          committed_qty: committedQty,
+          new_qty: nextQ,
+          title: title
+        };
+      }
+      renderTableDetail();
+    };
+
+    window.discardDraft = function () {
+      pendingNewItems = [];
+      pendingQtyEdits = {};
+      activeSubmitIdemKey = null;
+      renderTableDetail();
+    };
+
+    window.posSubmitBatchOrder = function (tableId) {
+      if (busyFlag) return;
+      if (!hasPendingDraft()) {
+        showMsg('تغییری برای ارسال وجود ندارد', true);
+        return;
+      }
+      captureFormInputs();
+      var qtyUpdates = [];
+      for (var k in pendingQtyEdits) {
+        if (pendingQtyEdits.hasOwnProperty(k)) {
+          qtyUpdates.push({
+            order_id: pendingQtyEdits[k].order_id,
+            item_id: pendingQtyEdits[k].item_id,
+            quantity: pendingQtyEdits[k].new_qty
+          });
+        }
+      }
+      var newItemsPayload = [];
+      for (var i = 0; i < pendingNewItems.length; i++) {
+        newItemsPayload.push({
+          product_id: pendingNewItems[i].product_id,
+          quantity: pendingNewItems[i].quantity,
+          notes: pendingNewItems[i].notes
+        });
+      }
+      if (!activeSubmitIdemKey) activeSubmitIdemKey = genIdemKey();
       busyFlag = true;
+      renderTableDetail();
+      apiCall('POST', '/pos/api/tables/' + tableId + '/submit-order', {
+        new_items: newItemsPayload,
+        qty_updates: qtyUpdates
+      }, function (err, res) {
+        busyFlag = false;
+        if (err) {
+          showMsg(err.message, true);
+          renderTableDetail();
+          return;
+        }
+        pendingNewItems = [];
+        pendingQtyEdits = {};
+        activeSubmitIdemKey = null;
+        formDirty = false;
+        if (res && res.kitchen_dispatched === false) {
+          lastKitchenError = res.kitchen_error || res.message;
+          showMsg(res.message, true);
+        } else {
+          lastKitchenError = null;
+          showMsg((res && res.message) || 'سفارش ثبت و چاپ شد', false);
+        }
+        loadTableDetail(tableId, false);
+      }, activeSubmitIdemKey);
+    };
+
+    window.posRetryKitchenPrint = function (tableId) {
+      if (busyFlag) return;
+      busyFlag = true;
+      renderTableDetail();
+      apiCall('POST', '/pos/api/tables/' + tableId + '/retry-kitchen-print', {}, function (err, res) {
+        busyFlag = false;
+        if (err) {
+          showMsg(err.message, true);
+          renderTableDetail();
+          return;
+        }
+        if (res && res.kitchen_dispatched) {
+          lastKitchenError = null;
+          showMsg(res.message || 'چاپ مجدد انجام شد', false);
+        } else {
+          lastKitchenError = (res && res.kitchen_error) || 'خطا در چاپ مجدد';
+          showMsg(lastKitchenError, true);
+        }
+        renderTableDetail();
+      });
+    };
+
+    window.posOccupy = function (tableId) {
+      if (busyFlag) return;
+      busyFlag = true;
+      renderTableDetail();
       apiCall('POST', '/pos/api/tables/' + tableId + '/occupy', {}, function (err, res) {
         busyFlag = false;
-        if (err) { showMsg(err.message, true); return; }
+        if (err) { showMsg(err.message, true); renderTableDetail(); return; }
         showMsg(res.message || 'میز باز شد', false);
         loadTableDetail(tableId, false);
       }, genIdemKey());
     };
 
     window.posStartGame = function (tableId) {
+      if (busyFlag) return;
+      captureFormInputs();
       var bgEl = el('startBgId');
       var plEl = el('startPlayers');
       if (!bgEl) return;
       busyFlag = true;
+      renderTableDetail();
       apiCall('POST', '/pos/api/tables/' + tableId + '/start-game', {
         boardgame_id: Number(bgEl.value),
         number_of_players: Number((plEl && plEl.value) || 2)
       }, function (err, res) {
         busyFlag = false;
-        if (err) { showMsg(err.message, true); return; }
+        if (err) { showMsg(err.message, true); renderTableDetail(); return; }
+        formDirty = false;
         showMsg(res.message || 'بازی شروع شد', false);
         loadTableDetail(tableId, false);
       }, genIdemKey());
     };
 
     window.posStopGame = function (tableId) {
+      if (busyFlag) return;
       busyFlag = true;
+      renderTableDetail();
       apiCall('POST', '/pos/api/tables/' + tableId + '/stop-game', {}, function (err, res) {
         busyFlag = false;
-        if (err) { showMsg(err.message, true); return; }
+        if (err) { showMsg(err.message, true); renderTableDetail(); return; }
         showMsg(res.message || 'بازی متوقف شد', false);
         loadTableDetail(tableId, false);
       }, genIdemKey());
     };
 
-    window.posAddItem = function (tableId) {
-      var prodId = el('addProdId').value;
-      var qty = Number(el('addQty').value || 1);
-      var note = el('addNote').value;
-      if (!prodId) { showMsg('لطفاً کالا را انتخاب کنید', true); return; }
+    window.posResumeGame = function (tableId) {
+      if (busyFlag) return;
       busyFlag = true;
-      apiCall('POST', '/pos/api/tables/' + tableId + '/add-item', {
-        product_id: Number(prodId),
-        quantity: qty,
-        notes: note || null
-      }, function (err, res) {
+      renderTableDetail();
+      apiCall('POST', '/pos/api/tables/' + tableId + '/resume-game', {}, function (err, res) {
         busyFlag = false;
-        if (err) { showMsg(err.message, true); return; }
-        showMsg(res.kitchen_warning || res.message || 'سفارش ثبت شد', !!res.kitchen_warning);
+        if (err) { showMsg(err.message, true); renderTableDetail(); return; }
+        showMsg(res.message || 'بازی ادامه یافت', false);
         loadTableDetail(tableId, false);
       }, genIdemKey());
     };
 
     window.posDeleteItem = function (orderId, itemId) {
+      if (busyFlag) return;
       if (!confirm('آیا از حذف این آیتم اطمینان دارید؟')) return;
       var notify = confirm('آیا فیش لغو به آشپزخانه ارسال شود؟');
       busyFlag = true;
+      renderTableDetail();
       apiCall('DELETE', '/pos/api/orders/' + orderId + '/items/' + itemId + '?notify_kitchen=' + (notify ? 'true' : 'false'), null, function (err, res) {
         busyFlag = false;
-        if (err) { showMsg(err.message, true); return; }
+        if (err) { showMsg(err.message, true); renderTableDetail(); return; }
         showMsg(res.message || 'آیتم حذف شد', false);
         loadTableDetail(selectedTableId, false);
       });
     };
 
     window.posSetCustomer = function (tableId) {
+      if (busyFlag) return;
+      captureFormInputs();
       var cid = el('custSelect').value;
       busyFlag = true;
+      renderTableDetail();
       apiCall('POST', '/pos/api/tables/' + tableId + '/customer', {
         customer_id: cid ? Number(cid) : null
       }, function (err, res) {
         busyFlag = false;
-        if (err) { showMsg(err.message, true); return; }
+        if (err) { showMsg(err.message, true); renderTableDetail(); return; }
+        formDirty = false;
         showMsg(res.message || 'مشتری ثبت شد', false);
         loadTableDetail(tableId, false);
       });
     };
 
     window.posPrintPreInvoice = function (tableId) {
+      if (busyFlag) return;
+      captureFormInputs();
       var prEl = el('preInvPrinterId');
       var prId = prEl ? Number(prEl.value) : null;
       busyFlag = true;
+      renderTableDetail();
       apiCall('POST', '/pos/api/tables/' + tableId + '/print-preinvoice', { printer_id: prId }, function (err, res) {
         busyFlag = false;
+        renderTableDetail();
         if (err) { showMsg(err.message, true); return; }
         if (res && res.browser_print) {
           window.open('/api/v1/tables/' + tableId + '/provisional-invoice/print', '_blank');
@@ -1361,68 +2050,81 @@ _POS_HTML = r"""<!DOCTYPE html>
     };
 
     window.posSettle = function (tableId) {
+      if (busyFlag) return;
+      if (hasPendingDraft() && !confirm('پیش‌نویس سفارش ارسال‌نشده دارید که در صورت تسویه نادیده گرفته می‌شود. آیا ادامه می‌دهید؟')) {
+        return;
+      }
+      captureFormInputs();
       var pm = el('settlePm').value;
       var disc = Number(el('settleDisc').value || 0);
-      var pv = (tableDetail && tableDetail.preview) || {};
-      var orders = pv.orders_items || pv.orders || [];
-      var qtyPayload = {};
-      var verPayload = {};
-      var hasAnyOrder = false;
-      for (var i = 0; i < orders.length; i++) {
-        var it = orders[i];
-        if (!it.is_paid) {
-          var q = Number(settleQtyMap[it.id] || 0);
-          if (q > 0) {
-            qtyPayload[it.id] = q;
-            hasAnyOrder = true;
-            if (it.version !== undefined && it.version !== null) verPayload[it.id] = it.version;
-          }
-        }
-      }
       busyFlag = true;
+      renderTableDetail();
       apiCall('POST', '/pos/api/tables/' + tableId + '/settle', {
         payment_method: pm,
-        custom_discount_amount: disc,
-        selected_order_item_quantities: hasAnyOrder ? qtyPayload : null,
-        expected_item_versions: hasAnyOrder ? verPayload : null
+        custom_discount_amount: disc
       }, function (err, res) {
         busyFlag = false;
-        if (err) { showMsg(err.message, true); return; }
+        if (err) { showMsg(err.message, true); renderTableDetail(); return; }
+        pendingNewItems = [];
+        pendingQtyEdits = {};
+        formDirty = false;
         var pRes = res.print_result;
         if (pRes && pRes.success === false) {
           showMsg(res.message + ' — خطای چاپ: ' + (pRes.message || ''), true);
         } else {
-          showMsg(res.message || 'تسویه انجام شد', false);
+          showMsg(res.message || 'تسویه کامل انجام شد', false);
         }
-        backToDash();
+        selectedTableId = null;
+        tableDetail = null;
+        resetTableLocalState();
+        el('detailView').style.display = 'none';
+        el('dashView').style.display = 'block';
+        refreshState(false);
       }, genIdemKey());
     };
 
     window.posTransfer = function (tableId) {
+      if (busyFlag) return;
+      captureFormInputs();
       var targetEl = el('transferTargetId');
       if (!targetEl) return;
       var notify = confirm('آیا فیش انتقال میز به آشپزخانه ارسال شود؟');
       busyFlag = true;
+      renderTableDetail();
       apiCall('POST', '/pos/api/tables/' + tableId + '/transfer', {
         target_table_id: Number(targetEl.value),
         notify_kitchen: notify
       }, function (err, res) {
         busyFlag = false;
-        if (err) { showMsg(err.message, true); return; }
+        if (err) { showMsg(err.message, true); renderTableDetail(); return; }
+        formDirty = false;
         showMsg(res.message || 'میز منتقل شد', false);
-        backToDash();
+        selectedTableId = null;
+        tableDetail = null;
+        resetTableLocalState();
+        el('detailView').style.display = 'none';
+        el('dashView').style.display = 'block';
+        refreshState(false);
       }, genIdemKey());
     };
 
     window.posCancelTable = function (tableId) {
+      if (busyFlag) return;
       if (!confirm('آیا از لغو کامل این میز اطمینان دارید؟')) return;
       var notify = confirm('آیا فیش لغو سفارش به آشپزخانه ارسال شود؟');
       busyFlag = true;
+      renderTableDetail();
       apiCall('POST', '/pos/api/tables/' + tableId + '/cancel', { notify_kitchen: notify }, function (err, res) {
         busyFlag = false;
-        if (err) { showMsg(err.message, true); return; }
+        if (err) { showMsg(err.message, true); renderTableDetail(); return; }
+        formDirty = false;
         showMsg(res.message || 'میز لغو شد', false);
-        backToDash();
+        selectedTableId = null;
+        tableDetail = null;
+        resetTableLocalState();
+        el('detailView').style.display = 'none';
+        el('dashView').style.display = 'block';
+        refreshState(false);
       }, genIdemKey());
     };
 
@@ -1438,5 +2140,11 @@ _POS_HTML = r"""<!DOCTYPE html>
 
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse)
-def serve_pos_html():
-    return HTMLResponse(content=_POS_HTML)
+def pos_html_page():
+    return HTMLResponse(
+        content=_POS_HTML,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+        },
+    )
