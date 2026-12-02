@@ -26,6 +26,14 @@ const nextConfig = {
         source: "/api/:path*",
         destination: `${backendUrl}/api/:path*`,
       },
+      {
+        source: "/pos",
+        destination: `${backendUrl}/pos`,
+      },
+      {
+        source: "/pos/:path*",
+        destination: `${backendUrl}/pos/:path*`,
+      },
     ];
   },
 };

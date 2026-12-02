@@ -59,6 +59,9 @@ LICENSE_EXEMPT_EXACT_PATHS = {
     "/api/v1/openapi.json",
     "/api/v1/auth/login",
     "/api/v1/auth/me",
+    "/pos",
+    "/pos/auth/login",
+    "/pos/auth/logout",
 }
 
 LICENSE_EXEMPT_PREFIXES = (

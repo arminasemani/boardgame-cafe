@@ -1223,6 +1223,122 @@ function safeIsoString(val?: any): string {
           </div>
         </div>
       )}
+      {/* Staff Account History Modal (حساب پرسنلی) */}
+      {staffAcctEmp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-5 border border-slate-200 max-h-[90vh] overflow-y-auto space-y-4 text-xs">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="font-black text-base text-slate-900">
+                  💳 حساب پرسنلی — {staffAcctEmp.name}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  مانده فعلی: <strong className="font-mono text-amber-900">{formatPrice(staffAcctEmp.account_balance || 0)}</strong>
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {isSuper && (
+                  <button
+                    type="button"
+                    onClick={() => openStaffAdjustModal(staffAcctEmp)}
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold"
+                  >
+                    ✏️ ویرایش مانده
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setStaffAcctEmp(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg text-sm"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            {loadingStaffAcctTxs ? (
+              <div className="py-8 text-center text-slate-400">در حال بارگذاری تراکنش‌ها...</div>
+            ) : staffAcctTxs.length === 0 ? (
+              <div className="py-8 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                هنوز تراکنشی برای این حساب ثبت نشده است.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-[11px] text-right border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-y border-slate-200 text-slate-600 font-bold">
+                      <th className="py-2 px-2">تاریخ و ساعت</th>
+                      <th className="py-2 px-2">تغییر</th>
+                      <th className="py-2 px-2">مانده بعد</th>
+                      <th className="py-2 px-2">فاکتور / دلیل</th>
+                      <th className="py-2 px-2">ثبت‌کننده</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {staffAcctTxs.map((tx: any) => (
+                      <tr key={tx.id}>
+                        <td className="py-2 px-2 font-mono text-slate-600 whitespace-nowrap">{toJalaliDisplay(tx.created_at, true)}</td>
+                        <td className={`py-2 px-2 font-mono font-bold whitespace-nowrap ${tx.difference >= 0 ? "text-rose-700" : "text-emerald-700"}`}>
+                          {tx.difference >= 0 ? "+" : ""}{formatPrice(tx.difference)}
+                        </td>
+                        <td className="py-2 px-2 font-mono font-black text-slate-900 whitespace-nowrap">{formatPrice(tx.balance_after)}</td>
+                        <td className="py-2 px-2 text-slate-700">
+                          {tx.invoice_number && <span className="font-mono font-bold text-amber-900 ml-1" dir="ltr">[{tx.invoice_number}]</span>}
+                          {tx.reason || "—"}
+                        </td>
+                        <td className="py-2 px-2 font-bold text-slate-600">{tx.actor_username}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Admin-only Adjust Balance Modal */}
+      {adjustStaffEmp && isSuper && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <form onSubmit={handleSaveStaffAdjust} className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-200 space-y-4 text-xs">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <h3 className="font-black text-sm text-slate-900">ویرایش مانده حساب پرسنلی — {adjustStaffEmp.name}</h3>
+              <button type="button" onClick={() => setAdjustStaffEmp(null)} className="p-1 text-slate-400 hover:text-slate-700">✕</button>
+            </div>
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between">
+              <span className="text-slate-600">مانده فعلی:</span>
+              <strong className="font-mono text-slate-900">{formatPrice(adjustStaffEmp.account_balance || 0)}</strong>
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">مانده جدید (تومان):</label>
+              <input
+                type="number"
+                required
+                value={adjustBalanceVal}
+                onChange={(e) => setAdjustBalanceVal(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-left"
+                dir="ltr"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">دلیل تغییر (الزامی):</label>
+              <textarea
+                required
+                rows={2}
+                value={adjustBalanceReason}
+                onChange={(e) => setAdjustBalanceReason(e.target.value)}
+                placeholder="مثلاً: تسویه نقدی یا اصلاح حساب..."
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
+              />
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setAdjustStaffEmp(null)} className="py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold">انصراف</button>
+              <button type="submit" disabled={savingAdjust} className="flex-1 py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold disabled:opacity-50">
+                {savingAdjust ? "در حال ثبت..." : "ثبت سند تعدیل"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
@@ -1448,122 +1564,6 @@ function ShamsiDateTimePicker({
         </div>
       )}
 
-      {/* Staff Account History Modal (حساب پرسنلی) */}
-      {staffAcctEmp && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-5 border border-slate-200 max-h-[90vh] overflow-y-auto space-y-4 text-xs">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div>
-                <h3 className="font-black text-base text-slate-900">
-                  💳 حساب پرسنلی — {staffAcctEmp.name}
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  مانده فعلی: <strong className="font-mono text-amber-900">{formatPrice(staffAcctEmp.account_balance || 0)}</strong>
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                {isSuper && (
-                  <button
-                    type="button"
-                    onClick={() => openStaffAdjustModal(staffAcctEmp)}
-                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold"
-                  >
-                    ✏️ ویرایش مانده
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setStaffAcctEmp(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg text-sm"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-            {loadingStaffAcctTxs ? (
-              <div className="py-8 text-center text-slate-400">در حال بارگذاری تراکنش‌ها...</div>
-            ) : staffAcctTxs.length === 0 ? (
-              <div className="py-8 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                هنوز تراکنشی برای این حساب ثبت نشده است.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-[11px] text-right border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 border-y border-slate-200 text-slate-600 font-bold">
-                      <th className="py-2 px-2">تاریخ و ساعت</th>
-                      <th className="py-2 px-2">تغییر</th>
-                      <th className="py-2 px-2">مانده بعد</th>
-                      <th className="py-2 px-2">فاکتور / دلیل</th>
-                      <th className="py-2 px-2">ثبت‌کننده</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {staffAcctTxs.map((tx: any) => (
-                      <tr key={tx.id}>
-                        <td className="py-2 px-2 font-mono text-slate-600 whitespace-nowrap">{toJalaliDisplay(tx.created_at, true)}</td>
-                        <td className={`py-2 px-2 font-mono font-bold whitespace-nowrap ${tx.difference >= 0 ? "text-rose-700" : "text-emerald-700"}`}>
-                          {tx.difference >= 0 ? "+" : ""}{formatPrice(tx.difference)}
-                        </td>
-                        <td className="py-2 px-2 font-mono font-black text-slate-900 whitespace-nowrap">{formatPrice(tx.balance_after)}</td>
-                        <td className="py-2 px-2 text-slate-700">
-                          {tx.invoice_number && <span className="font-mono font-bold text-amber-900 ml-1" dir="ltr">[{tx.invoice_number}]</span>}
-                          {tx.reason || "—"}
-                        </td>
-                        <td className="py-2 px-2 font-bold text-slate-600">{tx.actor_username}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Admin-only Adjust Balance Modal */}
-      {adjustStaffEmp && isSuper && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <form onSubmit={handleSaveStaffAdjust} className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-200 space-y-4 text-xs">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h3 className="font-black text-sm text-slate-900">ویرایش مانده حساب پرسنلی — {adjustStaffEmp.name}</h3>
-              <button type="button" onClick={() => setAdjustStaffEmp(null)} className="p-1 text-slate-400 hover:text-slate-700">✕</button>
-            </div>
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between">
-              <span className="text-slate-600">مانده فعلی:</span>
-              <strong className="font-mono text-slate-900">{formatPrice(adjustStaffEmp.account_balance || 0)}</strong>
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">مانده جدید (تومان):</label>
-              <input
-                type="number"
-                required
-                value={adjustBalanceVal}
-                onChange={(e) => setAdjustBalanceVal(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-left"
-                dir="ltr"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">دلیل تغییر (الزامی):</label>
-              <textarea
-                required
-                rows={2}
-                value={adjustBalanceReason}
-                onChange={(e) => setAdjustBalanceReason(e.target.value)}
-                placeholder="مثلاً: تسویه نقدی یا اصلاح حساب..."
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
-              />
-            </div>
-            <div className="flex gap-2 pt-1">
-              <button type="button" onClick={() => setAdjustStaffEmp(null)} className="py-2 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold">انصراف</button>
-              <button type="submit" disabled={savingAdjust} className="flex-1 py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold disabled:opacity-50">
-                {savingAdjust ? "در حال ثبت..." : "ثبت سند تعدیل"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 }
