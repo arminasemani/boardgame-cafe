@@ -562,83 +562,39 @@ def calculate_checkout_preview(db: Session, session_id: int) -> Dict[str, Any]:
             "formatted_duration": f"{int(act_dur)} دقیقه (رند به {int(b_min)} دقیقه)"
         })
 
-    # Orders fee: only sum UNPAID order items
+    # Normalize any legacy duplicate unpaid order items into grouped lines (never split into qty=1!)
+    from app.services.order_grouping_service import normalize_open_orders
+    normalize_open_orders(db, session_id=session.id, commit=True)
+
+    # Orders fee: sum all UNPAID order items across unpaid & partial orders for this session/table
     orders = db.query(Order).filter(
-        (Order.session_id == session.id) | 
-        ((Order.table_id == session.table_id) & (Order.payment_status == "unpaid"))
+        Order.status != "cancelled",
+        (Order.session_id == session.id) |
+        ((Order.table_id == session.table_id) & (Order.payment_status.in_(["unpaid", "partial"])))
     ).all()
-
-    # Split any multi-quantity unpaid items into 1-unit items so they can be settled separately
-    split_occurred = False
-    for order in orders:
-        for item in list(order.items):
-            if not getattr(item, 'is_paid', False) and int(item.quantity or 1) > 1:
-                orig_qty = int(item.quantity)
-                item.quantity = 1
-                item.total_price = item.unit_price
-                for _ in range(orig_qty - 1):
-                    extra_it = OrderItem(
-                        order_id=order.id,
-                        product_id=item.product_id,
-                        participant_id=item.participant_id,
-                        is_shared=item.is_shared,
-                        quantity=1,
-                        unit_price=item.unit_price,
-                        total_price=item.unit_price,
-                        is_paid=False
-                    )
-                    db.add(extra_it)
-                split_occurred = True
-
-    # Split any multi-quantity unpaid game services
-    unpaid_services_raw = db.query(SessionGameService).filter(
-        SessionGameService.session_id == session.id,
-        SessionGameService.is_paid == False
-    ).all()
-    for gs in list(unpaid_services_raw):
-        if int(gs.quantity or 1) > 1:
-            orig_qty = int(gs.quantity)
-            gs.quantity = 1
-            gs.total_price = gs.unit_price
-            for _ in range(orig_qty - 1):
-                extra_gs = SessionGameService(
-                    session_id=gs.session_id,
-                    table_id=gs.table_id,
-                    game_service_id=gs.game_service_id,
-                    participant_id=gs.participant_id,
-                    quantity=1,
-                    unit_price=gs.unit_price,
-                    total_price=gs.unit_price,
-                    is_paid=False,
-                    notes=gs.notes
-                )
-                db.add(extra_gs)
-            split_occurred = True
-
-    if split_occurred:
-        db.commit()
-        # Re-query orders to have fresh items
-        orders = db.query(Order).filter(
-            (Order.session_id == session.id) | 
-            ((Order.table_id == session.table_id) & (Order.payment_status == "unpaid"))
-        ).all()
 
     orders_summary = []
     payable_orders_fee = 0.0
     for order in orders:
         for item in order.items:
-            if not getattr(item, 'is_paid', False) and order.payment_status == "unpaid":
-                payable_orders_fee += item.total_price
+            is_item_paid = bool(getattr(item, 'is_paid', False))
+            if not is_item_paid and order.payment_status in ("unpaid", "partial"):
+                payable_orders_fee += float(item.total_price or 0.0)
+            prod_title = (item.product.persian_name if item.product else None) or getattr(item, "title", None) or "آیتم"
             orders_summary.append({
                 "id": item.id,
                 "order_id": order.id,
-                "product_name": item.product.persian_name if item.product else "آیتم",
-                "quantity": item.quantity,
-                "unit_price": item.unit_price,
-                "total_price": item.total_price,
+                "product_id": item.product_id,
+                "title": prod_title,
+                "product_name": prod_title,
+                "quantity": int(item.quantity or 1),
+                "unit_price": float(item.unit_price or 0.0),
+                "total_price": float(item.total_price or 0.0),
                 "participant_id": item.participant_id,
-                "is_shared": getattr(item, 'is_shared', False),
-                "is_paid": getattr(item, 'is_paid', False)
+                "is_shared": bool(getattr(item, 'is_shared', False)),
+                "is_paid": is_item_paid,
+                "notes": getattr(item, "notes", None),
+                "version": int(getattr(item, "version", 1) or 1),
             })
 
     # Include unpaid session game services (Mafia admission, events, etc.)
@@ -863,6 +819,8 @@ def settle_individual_participant(
     staff_user_id: Optional[int] = None,
     include_orders: bool = True,
     order_item_ids: Optional[List[int]] = None,
+    order_item_quantities: Optional[Dict[int, int]] = None,
+    expected_item_versions: Optional[Dict[int, int]] = None,
     include_game_services: bool = True,
     game_service_ids: Optional[List[int]] = None
 ) -> Dict[str, Any]:
@@ -907,26 +865,25 @@ def settle_individual_participant(
 
     # Check for dedicated order items allocated to this participant
     allocated_orders_fee = 0.0
-    allocated_items = []
+    allocated_entries = []
     if include_orders:
+        from app.services.order_grouping_service import resolve_and_apply_partial_order_settlement
         allocated_items_query = db.query(OrderItem).join(Order, OrderItem.order_id == Order.id).filter(
             OrderItem.participant_id == participant.id,
             OrderItem.is_paid == False,
             Order.status != "cancelled"
         )
-        if order_item_ids:
-            allocated_items_query = allocated_items_query.filter(OrderItem.id.in_(order_item_ids))
-        allocated_items = allocated_items_query.all()
-        for it in allocated_items:
-            allocated_orders_fee += it.total_price
-            it.is_paid = True
-
-        orders_affected = set(it.order for it in allocated_items if it.order)
-        for ord_obj in orders_affected:
-            if all(getattr(item, 'is_paid', False) for item in ord_obj.items):
-                ord_obj.payment_status = "paid"
-            elif any(getattr(item, 'is_paid', False) for item in ord_obj.items):
-                ord_obj.payment_status = "partial"
+        candidate_items = allocated_items_query.all()
+        candidate_orders = list({it.order for it in candidate_items if it.order})
+        if candidate_items:
+            allocated_entries, allocated_orders_fee, _ = resolve_and_apply_partial_order_settlement(
+                db,
+                orders=candidate_orders,
+                all_unpaid_items=candidate_items,
+                selected_order_item_ids=order_item_ids,
+                selected_order_item_quantities=order_item_quantities,
+                expected_item_versions=expected_item_versions,
+            )
 
     # Check for dedicated session game services (Mafia, events) allocated to this participant
     allocated_services_fee = 0.0
@@ -1037,19 +994,20 @@ def settle_individual_participant(
             total_price=gs.total_price
         ))
 
-    # Add allocated order items to invoice
-    for it in allocated_items:
-        prod_title = it.product.persian_name if it.product else "سفارش کافه"
+    # Add allocated order items to invoice (one grouped line per settled entry)
+    for entry in allocated_entries:
         db.add(InvoiceItem(
             invoice_id=indiv_invoice.id,
             item_type="product",
-            product_id=it.product_id,
-            order_item_id=it.id,
+            product_id=entry["product_id"],
+            order_item_id=entry["order_item_id"],
             participant_id=participant.id,
-            title=prod_title,
-            quantity=float(it.quantity),
-            unit_price=it.unit_price,
-            total_price=it.total_price
+            title=entry["title"],
+            quantity=float(entry["quantity"]),
+            unit_price=entry["unit_price"],
+            price_at_time_of_invoice=entry["price_at_time_of_invoice"],
+            total_price=entry["total_price"],
+            notes=entry.get("notes"),
         ))
     db.flush()
 
@@ -1257,6 +1215,8 @@ def complete_session_checkout(
     notes: Optional[str] = None,
     selected_participant_ids: Optional[List[int]] = None,
     selected_order_item_ids: Optional[List[int]] = None,
+    selected_order_item_quantities: Optional[Dict[int, int]] = None,
+    expected_item_versions: Optional[Dict[int, int]] = None,
     selected_game_service_ids: Optional[List[int]] = None,
     is_early_settlement: bool = False,
     checkout_data: Optional[Any] = None,
@@ -1274,6 +1234,8 @@ def complete_session_checkout(
             notes = getattr(checkout_data, "notes", notes)
             selected_participant_ids = getattr(checkout_data, "selected_participant_ids", selected_participant_ids)
             selected_order_item_ids = getattr(checkout_data, "selected_order_item_ids", selected_order_item_ids)
+            selected_order_item_quantities = getattr(checkout_data, "selected_order_item_quantities", selected_order_item_quantities)
+            expected_item_versions = getattr(checkout_data, "expected_item_versions", expected_item_versions)
             selected_game_service_ids = getattr(checkout_data, "selected_game_service_ids", selected_game_service_ids)
             is_early_settlement = getattr(checkout_data, "is_early_settlement", is_early_settlement)
             if hasattr(checkout_data, "tax_enabled") and checkout_data.tax_enabled is not None:
@@ -1340,24 +1302,45 @@ def complete_session_checkout(
             if p.status in ("active", "paused") or (p.leave_time is not None and p.status not in ("completed", "cancelled"))
         ]
 
-    # 2. Identify which order items to bill
+    # 2. Identify and lock open orders/items for counter-based partial or full settlement
+    from app.services.order_grouping_service import resolve_and_apply_partial_order_settlement
     orders = db.query(Order).filter(
-        (Order.session_id == session.id) | 
+        Order.status != "cancelled",
+        (Order.session_id == session.id) |
         ((Order.table_id == session.table_id) & (Order.payment_status.in_(["unpaid", "partial"])))
-    ).all()
-    
+    ).with_for_update().all()
+
     all_unpaid_items = []
     for order in orders:
-        for it in order.items:
-            if not getattr(it, 'is_paid', False):
+        ord_items = db.query(OrderItem).filter(
+            OrderItem.order_id == order.id,
+            OrderItem.is_paid == False
+        ).with_for_update().all()
+        for it in ord_items:
+            if int(it.quantity or 0) > 0:
                 all_unpaid_items.append(it)
 
-    if selected_order_item_ids is not None:
-        order_items_billed = [it for it in all_unpaid_items if it.id in selected_order_item_ids]
+    unpaid_game_services_check = db.query(SessionGameService).filter(
+        SessionGameService.session_id == session.id,
+        SessionGameService.is_paid == False
+    ).all()
+    if selected_game_service_ids is not None:
+        services_preview = [gs for gs in unpaid_game_services_check if gs.id in selected_game_service_ids]
+    elif is_early_settlement and selected_participant_ids:
+        services_preview = [gs for gs in unpaid_game_services_check if gs.participant_id in selected_participant_ids]
     else:
-        order_items_billed = all_unpaid_items
+        services_preview = unpaid_game_services_check
 
-    if not active_participants_billed and not order_items_billed:
+    settled_order_entries, orders_fee, remaining_unpaid_items = resolve_and_apply_partial_order_settlement(
+        db,
+        orders=orders,
+        all_unpaid_items=all_unpaid_items,
+        selected_order_item_ids=selected_order_item_ids,
+        selected_order_item_quantities=selected_order_item_quantities,
+        expected_item_versions=expected_item_versions,
+    )
+
+    if not active_participants_billed and not settled_order_entries and not services_preview:
         raise HTTPException(status_code=400, detail="هیچ بازیکن یا آیتم سفارشی برای تسویه انتخاب نشده است")
 
     # 3. Calculate game fee and club discount per player (Requirement 2)
@@ -1390,17 +1373,7 @@ def complete_session_checkout(
                 p_disc = round((cost * float(c.membership_level.discount_percent)) / 100.0, 2)
         total_membership_discount += p_disc
 
-    # 4. Calculate orders fee and mark items paid
-    orders_fee = 0.0
-    for it in order_items_billed:
-        orders_fee += it.total_price
-        it.is_paid = True
-
-    for order in orders:
-        if all(getattr(it, 'is_paid', False) for it in order.items):
-            order.payment_status = "paid"
-        elif any(getattr(it, 'is_paid', False) for it in order.items):
-            order.payment_status = "partial"
+    # 4. Orders fee and item quantities were already validated and applied atomically above.
 
     # 4.5 Include unpaid session game services (e.g. Mafia, event admission)
     unpaid_game_services = db.query(SessionGameService).filter(
@@ -1462,7 +1435,7 @@ def complete_session_checkout(
         p for p in all_unsettled_participants
         if p not in active_participants_billed and p.status in ("active", "paused")
     ]
-    remaining_unpaid_items = [it for it in all_unpaid_items if it not in order_items_billed]
+    # remaining_unpaid_items already reflects post-partial-settlement unpaid quantities
     remaining_unpaid_services = [gs for gs in unpaid_game_services if gs not in services_to_bill]
 
     is_full_close = (not remaining_active_p and not remaining_unpaid_items and not remaining_unpaid_services) and not is_early_settlement
@@ -1598,18 +1571,20 @@ def complete_session_checkout(
         ))
         gs.is_paid = True
 
-    # Add product invoice items
-    for it in order_items_billed:
+    # Add product invoice items (one grouped line per settled item)
+    for entry in settled_order_entries:
         db.add(InvoiceItem(
             invoice_id=inv.id,
             item_type="product",
-            product_id=it.product_id,
-            order_item_id=it.id,
-            participant_id=it.participant_id,
-            title=it.product.persian_name if it.product else 'کالا',
-            quantity=float(it.quantity),
-            unit_price=it.unit_price,
-            total_price=it.total_price
+            product_id=entry["product_id"],
+            order_item_id=entry["order_item_id"],
+            participant_id=entry["participant_id"],
+            title=entry["title"],
+            quantity=float(entry["quantity"]),
+            unit_price=entry["unit_price"],
+            price_at_time_of_invoice=entry["price_at_time_of_invoice"],
+            total_price=entry["total_price"],
+            notes=entry.get("notes"),
         ))
     db.flush()
 
@@ -1746,11 +1721,15 @@ def complete_session_checkout(
         ],
         "settled_orders": [
             {
-                "id": it.id,
-                "product_name": it.product.persian_name if it.product else "کالا",
-                "quantity": it.quantity,
-                "total_price": it.total_price
-            } for it in order_items_billed
+                "id": entry["order_item_id"],
+                "product_id": entry["product_id"],
+                "title": entry["title"],
+                "product_name": entry["title"],
+                "quantity": entry["quantity"],
+                "unit_price": entry["unit_price"],
+                "total_price": entry["total_price"],
+                "notes": entry.get("notes"),
+            } for entry in settled_order_entries
         ],
         "message": "تسویه حساب نهایی میز و بستن نشست با موفقیت انجام شد." if is_full_close else "تسویه زودهنگام اقلام انتخابی انجام شد و فاکتور تفکیکی صادر گردید."
     }

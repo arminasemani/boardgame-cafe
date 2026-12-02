@@ -267,6 +267,8 @@ def checkout_session(
         notes=checkout_in.notes,
         selected_participant_ids=checkout_in.selected_participant_ids,
         selected_order_item_ids=checkout_in.selected_order_item_ids,
+        selected_order_item_quantities=getattr(checkout_in, "selected_order_item_quantities", None),
+        expected_item_versions=getattr(checkout_in, "expected_item_versions", None),
         selected_game_service_ids=checkout_in.selected_game_service_ids,
         is_early_settlement=checkout_in.is_early_settlement,
         tax_enabled=checkout_in.tax_enabled
@@ -977,6 +979,8 @@ def settle_participant_early(
         staff_user_id=current_user.id,
         include_orders=settle_in.include_orders,
         order_item_ids=settle_in.order_item_ids,
+        order_item_quantities=getattr(settle_in, "order_item_quantities", None),
+        expected_item_versions=getattr(settle_in, "expected_item_versions", None),
         include_game_services=getattr(settle_in, 'include_game_services', True),
         game_service_ids=getattr(settle_in, 'game_service_ids', None)
     )

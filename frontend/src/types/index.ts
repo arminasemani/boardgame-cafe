@@ -312,6 +312,8 @@ export interface OrderItem {
   is_shared?: boolean;
   is_paid?: boolean;
   notes?: string | null;
+  version?: number;
+  notes?: string | null;
   product?: Product;
 }
 

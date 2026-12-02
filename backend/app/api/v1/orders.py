@@ -13,6 +13,12 @@ from app.models.customer import Customer
 from app.schemas.order import OrderOut, OrderCreate, OrderItemCreate, OrderItemUpdate, OrderItemOut
 from app.services.audit_service import log_action
 from app.services.receipt_renderer import sanitize_item_note
+from app.services.order_grouping_service import (
+    upsert_order_item,
+    merge_duplicate_item_if_needed,
+    normalize_item_note,
+    group_invoice_items_for_display,
+)
 from app.services.billing_service import get_tax_settings, get_points_award_rate, recalculate_customer_stats
 from app.services.customer_service import award_customer_points
 
@@ -82,7 +88,7 @@ def create_order(
     db.add(order)
     db.flush()
 
-    total_price = 0.0
+    created_items = []
     for it in order_in.items:
         prod = db.query(Product).filter(Product.id == it.product_id).first()
         if not prod:
@@ -92,23 +98,23 @@ def create_order(
                 status_code=400,
                 detail=f"کالای «{prod.persian_name}» در حال حاضر در منو غیرفعال است و امکان ثبت سفارش برای آن وجود ندارد"
             )
-        
-        unit_p = it.unit_price if it.unit_price is not None else prod.price
-        qty = int(it.quantity) if (it.quantity and it.quantity > 0) else 1
-        for _ in range(qty):
-            total_price += unit_p
-            item_row = OrderItem(
-                order_id=order.id,
-                product_id=prod.id,
-                participant_id=it.participant_id,
-                is_shared=it.is_shared,
-                quantity=1,
-                unit_price=unit_p,
-                total_price=unit_p,
-                notes=sanitize_item_note(getattr(it, 'notes', None))
-            )
-            db.add(item_row)
 
+        unit_p = float(it.unit_price if it.unit_price is not None else prod.price)
+        qty = int(it.quantity) if (it.quantity and it.quantity > 0) else 1
+        upsert_order_item(
+            db,
+            order,
+            product_id=prod.id,
+            quantity=qty,
+            unit_price=unit_p,
+            participant_id=it.participant_id,
+            is_shared=bool(it.is_shared),
+            notes=getattr(it, "notes", None),
+            existing_items=created_items,
+        )
+
+    db.flush()
+    total_price = round(sum(float(x.total_price or 0.0) for x in created_items), 2)
     order.total_price = total_price
     db.commit()
     db.refresh(order)
@@ -153,14 +159,16 @@ def update_order_item(
     if item_in.quantity <= 0:
         db.delete(item)
     else:
-        item.quantity = item_in.quantity
-        item.total_price = item.unit_price * item_in.quantity
+        item.quantity = int(item_in.quantity)
+        item.total_price = round(float(item.unit_price) * item.quantity, 2)
         if item_in.participant_id is not None:
             item.participant_id = item_in.participant_id
         if item_in.is_shared is not None:
             item.is_shared = item_in.is_shared
         if getattr(item_in, 'notes', None) is not None:
-            item.notes = sanitize_item_note(item_in.notes)
+            item.notes = normalize_item_note(item_in.notes)
+        item.version = int(getattr(item, "version", 1) or 1) + 1
+        merge_duplicate_item_if_needed(db, order, item)
 
     db.flush()
 
@@ -202,24 +210,23 @@ def add_item_to_order(
             detail=f"کالای «{prod.persian_name}» در حال حاضر در منو غیرفعال است و امکان افزودن آن به سفارش وجود ندارد"
         )
 
-    unit_p = item_in.unit_price if item_in.unit_price is not None else prod.price
+    unit_p = float(item_in.unit_price if item_in.unit_price is not None else prod.price)
     qty = int(item_in.quantity) if (item_in.quantity and item_in.quantity > 0) else 1
 
-    for _ in range(qty):
-        new_item = OrderItem(
-            order_id=order.id,
-            product_id=prod.id,
-            participant_id=item_in.participant_id,
-            is_shared=item_in.is_shared,
-            quantity=1,
-            unit_price=unit_p,
-            total_price=unit_p,
-            notes=sanitize_item_note(getattr(item_in, 'notes', None))
-        )
-        db.add(new_item)
+    upsert_order_item(
+        db,
+        order,
+        product_id=prod.id,
+        quantity=qty,
+        unit_price=unit_p,
+        participant_id=item_in.participant_id,
+        is_shared=bool(item_in.is_shared),
+        notes=getattr(item_in, "notes", None),
+    )
     db.flush()
 
-    order.total_price = sum(it.total_price for it in order.items)
+    remaining_items = db.query(OrderItem).filter(OrderItem.order_id == order.id).all()
+    order.total_price = round(sum(float(it.total_price or 0.0) for it in remaining_items), 2)
     db.commit()
     db.refresh(order)
 
@@ -297,6 +304,7 @@ def pay_order(
     order.payment_status = "paid"
     for it in unpaid_items:
         it.is_paid = True
+        it.version = int(getattr(it, "version", 1) or 1) + 1
 
     tax_available, cfg_tax_rate, cfg_tax_label = get_tax_settings(db)
     apply_tax = (bool(tax_enabled) and tax_available) if tax_enabled is not None else tax_available
@@ -338,16 +346,34 @@ def pay_order(
     db.add(inv)
     db.flush()
 
-    for it in unpaid_items:
+    grouped_pay_items = group_invoice_items_for_display([
+        {
+            "item_type": "product",
+            "product_id": it.product_id,
+            "order_item_id": it.id,
+            "title": it.title,
+            "quantity": float(it.quantity or 1),
+            "unit_price": float(it.unit_price or 0.0),
+            "total_price": float(it.total_price or 0.0),
+            "notes": getattr(it, "notes", None),
+        }
+        for it in unpaid_items
+    ])
+    for git in grouped_pay_items:
+        matched_oi = next(
+            (x for x in unpaid_items if x.product_id == git["product_id"] and round(float(x.unit_price or 0.0), 2) == round(float(git["unit_price"] or 0.0), 2) and (normalize_item_note(getattr(x, "notes", None)) or "") == (git.get("notes") or "")),
+            None,
+        )
         db.add(InvoiceItem(
             invoice_id=inv.id,
             item_type="product",
-            product_id=it.product_id,
-            order_item_id=it.id,
-            title=it.title,
-            quantity=float(it.quantity),
-            unit_price=float(it.unit_price),
-            total_price=float(it.total_price)
+            product_id=git["product_id"],
+            order_item_id=matched_oi.id if matched_oi else None,
+            title=git["title"],
+            quantity=float(git["quantity"]),
+            unit_price=float(git["unit_price"]),
+            total_price=float(git["total_price"]),
+            notes=git.get("notes"),
         ))
     db.add(Payment(
         invoice_id=inv.id,

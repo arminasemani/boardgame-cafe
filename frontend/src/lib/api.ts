@@ -301,7 +301,7 @@ export const api = {
       request<any>(`/sessions/${sessionId}/segments/${segmentId}/stop`, { method: 'POST' }),
     getSegments: (sessionId: number) => request<any[]>(`/sessions/${sessionId}/segments`),
     getCheckoutPreview: (sessionId: number) => request<any>(`/sessions/${sessionId}/checkout-preview`),
-    checkout: (sessionId: number, data: { payment_method: string; custom_discount_amount?: number; customer_id?: number; customer_ids?: number[]; notes?: string; selected_participant_ids?: number[]; selected_order_item_ids?: number[]; is_early_settlement?: boolean }) =>
+    checkout: (sessionId: number, data: { payment_method: string; custom_discount_amount?: number; discount_target?: string; discount_type?: string; discount_value?: number; customer_id?: number; customer_ids?: number[]; notes?: string; selected_participant_ids?: number[]; selected_order_item_ids?: number[]; selected_order_item_quantities?: Record<number, number>; expected_item_versions?: Record<number, number>; selected_game_service_ids?: number[]; is_early_settlement?: boolean; tax_enabled?: boolean }) =>
       request<any>(`/sessions/${sessionId}/checkout`, { method: 'POST', body: JSON.stringify(data) }),
     cancel: (sessionId: number) => request<any>(`/sessions/${sessionId}/cancel`, { method: 'POST' }),
     delete: (sessionId: number) => request<any>(`/sessions/${sessionId}`, { method: 'DELETE' }),

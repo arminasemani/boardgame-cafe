@@ -143,9 +143,13 @@ def render_unified_invoice_html(
           </td>
         </tr>"""
 
-    for it in (data.get("items") or []):
+    from app.services.order_grouping_service import group_invoice_items_for_display
+    grouped_display_items = group_invoice_items_for_display(data.get("items") or [])
+    for it in grouped_display_items:
         row_idx += 1
         title = html.escape(str(it.get("title") or "آیتم"))
+        note_str = html.escape(str(it.get("notes") or "").strip())
+        note_html = f'<div class="item-note">{note_str}</div>' if note_str else ""
         qty = float(it.get("quantity") or 1)
         qty_disp = int(qty) if qty.is_integer() else qty
         tot = float(it.get("total_price") or 0.0)
@@ -153,7 +157,7 @@ def render_unified_invoice_html(
         rows_html += f"""
         <tr>
           <td class="col-idx">{_fa(row_idx)}</td>
-          <td class="col-title">{title}</td>
+          <td class="col-title">{title}{note_html}</td>
           <td class="col-qty">{_fa(qty_disp)} عدد</td>
           <td class="col-num">{_fmt_price(unit_p)}</td>
           <td class="col-num col-total">{_fmt_price(tot)}</td>
@@ -241,9 +245,10 @@ def render_unified_invoice_html(
     table.inv-table th, table.inv-table td {{ border-bottom: 1px dashed #94a3b8; padding: 4px 2px; vertical-align: top; }}
     table.inv-table th {{ background: #f1f5f9; font-weight: 800; font-size: 0.82em; border-top: 1px solid #000; border-bottom: 1px solid #000; }}
     .col-idx {{ width: 8%; text-align: center; font-variant-numeric: tabular-nums; }}
-    .col-title {{ width: 34%; text-align: right; word-break: break-word; }}
-    .col-qty {{ width: 14%; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }}
-    .col-num {{ width: 22%; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 0.88em; }}
+    .col-title {{ width: 34%; text-align: right; word-break: break-word; overflow-wrap: anywhere; }}
+    .item-note {{ font-size: 0.78em; color: #475569; margin-top: 1px; line-height: 1.3; }}
+    .col-qty {{ width: 14%; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; overflow: hidden; }}
+    .col-num {{ width: 22%; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 0.86em; overflow: hidden; }}
     .col-total {{ font-weight: 800; }}
     .sub-table {{ width: 100%; border-collapse: collapse; font-size: 0.8em; }}
     .sub-table td {{ border: none !important; padding: 1px 2px !important; }}

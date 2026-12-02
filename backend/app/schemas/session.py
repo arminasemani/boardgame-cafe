@@ -1,4 +1,4 @@
-from typing import Optional, List, Any, Literal
+from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
 from pydantic import BaseModel, Field
 from app.schemas.customer import CustomerOut
@@ -35,6 +35,8 @@ class SessionPlayerSettle(BaseModel):
     notes: Optional[str] = None
     include_orders: bool = True
     order_item_ids: Optional[List[int]] = None
+    order_item_quantities: Optional[Dict[int, int]] = None
+    expected_item_versions: Optional[Dict[int, int]] = None
     include_game_services: bool = True
     game_service_ids: Optional[List[int]] = None
 
@@ -170,6 +172,8 @@ class CheckoutCreate(BaseModel):
     notes: Optional[str] = None
     selected_participant_ids: Optional[List[int]] = None
     selected_order_item_ids: Optional[List[int]] = None
+    selected_order_item_quantities: Optional[Dict[int, int]] = None
+    expected_item_versions: Optional[Dict[int, int]] = None
     selected_game_service_ids: Optional[List[int]] = None
     is_early_settlement: bool = False
     tax_enabled: Optional[bool] = None

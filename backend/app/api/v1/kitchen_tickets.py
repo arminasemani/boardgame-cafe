@@ -54,14 +54,27 @@ class KitchenDispatchRequest(BaseModel):
 
 
 def _attach_notes_to_diffs(diffs: List[Dict[str, Any]], current_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    notes_by_title: Dict[str, List[str]] = {}
+    lines_by_title: Dict[str, List[tuple]] = {}
     for it in (current_items or []):
         title = str(it.get("title") or f"کالا #{it.get('product_id')}").strip()
+        qty_raw = float(it.get("quantity", 1.0) or 1.0)
+        qty_disp = int(qty_raw) if qty_raw.is_integer() else qty_raw
         n = sanitize_item_note(it.get("notes") or it.get("note"))
-        if n:
-            notes_by_title.setdefault(title, [])
-            if n not in notes_by_title[title]:
-                notes_by_title[title].append(n)
+        lines_by_title.setdefault(title, []).append((qty_disp, n))
+
+    notes_by_title: Dict[str, List[str]] = {}
+    for title, entries in lines_by_title.items():
+        noted = [(q, n) for (q, n) in entries if n]
+        if not noted:
+            continue
+        has_multiple_lines = len(entries) > 1
+        formatted: List[str] = []
+        for q, n in noted:
+            lbl = f"{n} ({q} عدد)" if has_multiple_lines else n
+            if lbl not in formatted:
+                formatted.append(lbl)
+        notes_by_title[title] = formatted
+
     enriched = []
     for d in diffs:
         copy_d = dict(d)

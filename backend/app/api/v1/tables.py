@@ -11,7 +11,7 @@ from app.models.user import User
 from app.models.table import CafeTable
 from app.models.boardgame import Boardgame
 from app.models.session import GameSession, SessionParticipant, GameSessionSegment, Checkout
-from app.models.order import Order
+from app.models.order import Order, OrderItem
 from app.models.reservation import Reservation
 from app.models.invoice import Invoice, InvoiceItem, Payment
 from app.models.customer import CustomerVisit
@@ -203,8 +203,8 @@ def get_visual_tables(
                 for o in orders:
                     for it in o.items:
                         if not getattr(it, 'is_paid', False):
-                            unpaid_count += 1
-                            unpaid_sum += it.total_price
+                            unpaid_count += int(it.quantity or 1)
+                            unpaid_sum += float(it.total_price or 0.0)
                 card.unpaid_orders_count = unpaid_count
                 card.unpaid_orders_total = unpaid_sum
 
@@ -291,8 +291,8 @@ def get_visual_tables(
             for o in orders:
                 for it in o.items:
                     if not getattr(it, "is_paid", False):
-                        unpaid_count += 1
-                        unpaid_sum += it.total_price
+                        unpaid_count += int(it.quantity or 1)
+                        unpaid_sum += float(it.total_price or 0.0)
             card.unpaid_orders_count = unpaid_count
             card.unpaid_orders_total = unpaid_sum
             from app.services.cafe_mode_service import is_normal_cafe_mode as _is_ncm
@@ -865,6 +865,9 @@ def get_table_checkout_preview(db: Session, table_id: int) -> Dict[str, Any]:
         from app.services.session_service import calculate_checkout_preview
         return calculate_checkout_preview(db=db, session_id=table.current_session_id)
 
+    from app.services.order_grouping_service import normalize_open_orders
+    normalize_open_orders(db, table_id=table.id, commit=True)
+
     orders = db.query(Order).filter(
         Order.table_id == table.id,
         Order.status != "cancelled",
@@ -876,18 +879,20 @@ def get_table_checkout_preview(db: Session, table_id: int) -> Dict[str, Any]:
     for o in orders:
         for it in o.items:
             if not getattr(it, "is_paid", False):
-                prod_title = (it.product.persian_name if getattr(it, "product", None) and it.product else getattr(it, "title", None)) or f"آیتم #{it.product_id}" 
+                prod_title = (it.product.persian_name if getattr(it, "product", None) and it.product else getattr(it, "title", None)) or f"آیتم #{it.product_id}"
                 orders_items.append({
                     "id": it.id,
                     "order_id": o.id,
                     "product_id": it.product_id,
                     "title": prod_title,
                     "product_name": prod_title,
-                    "quantity": it.quantity,
-                    "unit_price": it.unit_price,
-                    "total_price": it.total_price,
-                    "is_shared": True,
-                    "is_paid": False
+                    "quantity": int(it.quantity or 1),
+                    "unit_price": float(it.unit_price or 0.0),
+                    "total_price": float(it.total_price or 0.0),
+                    "is_shared": bool(getattr(it, "is_shared", True)),
+                    "is_paid": False,
+                    "notes": getattr(it, "notes", None),
+                    "version": int(getattr(it, "version", 1) or 1),
                 })
                 orders_fee += float(it.total_price or 0.0)
 
@@ -969,19 +974,31 @@ def checkout_table_logic(
             staff_user_id=current_user_id
         )
 
+    from app.services.order_grouping_service import resolve_and_apply_partial_order_settlement
+
     orders = db.query(Order).filter(
         Order.table_id == table.id,
         Order.status != "cancelled",
         Order.payment_status.in_(["unpaid", "partial"])
-    ).all()
+    ).with_for_update().all()
 
     all_unpaid_items = []
     for o in orders:
-        for it in o.items:
-            if not getattr(it, "is_paid", False):
+        ord_items = db.query(OrderItem).filter(
+            OrderItem.order_id == o.id,
+            OrderItem.is_paid == False
+        ).with_for_update().all()
+        for it in ord_items:
+            if int(it.quantity or 0) > 0:
                 all_unpaid_items.append(it)
 
     if not all_unpaid_items:
+        req_qty_map = getattr(payload, "selected_order_item_quantities", None)
+        if req_qty_map and any(int(v or 0) > 0 for v in req_qty_map.values()):
+            raise HTTPException(
+                status_code=409,
+                detail="اقلام انتخاب‌شده قبلاً تسویه شده‌اند؛ لطفاً صفحه را تازه‌سازی کنید",
+            )
         table.status = "Available"
         table.current_session_id = None
         db.commit()
@@ -996,15 +1013,19 @@ def checkout_table_logic(
             "is_non_boardgame": True
         }
 
-    selected_items = all_unpaid_items
-    if payload.selected_order_item_ids:
-        selected_items = [it for it in all_unpaid_items if it.id in payload.selected_order_item_ids]
+    settled_entries, orders_fee, remaining_unpaid = resolve_and_apply_partial_order_settlement(
+        db,
+        orders=orders,
+        all_unpaid_items=all_unpaid_items,
+        selected_order_item_ids=payload.selected_order_item_ids,
+        selected_order_item_quantities=getattr(payload, "selected_order_item_quantities", None),
+        expected_item_versions=getattr(payload, "expected_item_versions", None),
+    )
 
-    if not selected_items:
+    if not settled_entries:
         raise HTTPException(status_code=400, detail="هیچ آیتم سفارشی برای تسویه انتخاب نشده است")
 
     clean_pm = validate_payment_method(db, payload.payment_method or "card")
-    orders_fee = sum(float(it.total_price or 0.0) for it in selected_items)
     from app.services.discount_service import calculate_settlement_discount
     try:
         disc_calc = calculate_settlement_discount(
@@ -1080,26 +1101,21 @@ def checkout_table_logic(
     db.add(invoice)
     db.flush()
 
-    for it in selected_items:
+    for entry in settled_entries:
         inv_item = InvoiceItem(
             invoice_id=invoice.id,
             item_type="product",
-            product_id=it.product_id,
-            order_item_id=it.id,
-            title=(it.product.persian_name if getattr(it, "product", None) and it.product else getattr(it, "title", None)) or f"آیتم #{it.product_id}",
-            quantity=it.quantity,
-            unit_price=it.unit_price,
-            total_price=it.total_price
+            product_id=entry["product_id"],
+            order_item_id=entry["order_item_id"],
+            title=entry["title"],
+            quantity=float(entry["quantity"]),
+            unit_price=entry["unit_price"],
+            price_at_time_of_invoice=entry["price_at_time_of_invoice"],
+            total_price=entry["total_price"],
+            notes=entry.get("notes"),
         )
         db.add(inv_item)
-        it.is_paid = True
     db.flush()
-
-    for o in orders:
-        if all(getattr(it, "is_paid", False) for it in o.items):
-            o.payment_status = "paid"
-        elif any(getattr(it, "is_paid", False) for it in o.items):
-            o.payment_status = "partial"
 
     if final_amount > 0:
         payment = Payment(
@@ -1116,7 +1132,6 @@ def checkout_table_logic(
         from app.services.customer_service import award_customer_points
         award_customer_points(db, cust_obj, pts, reason=f"امتیاز تسویه کافه فاکتور {inv_num}", session_id=None)
 
-    remaining_unpaid = [it for it in all_unpaid_items if not getattr(it, "is_paid", False)]
     if not remaining_unpaid:
         table.status = "Available"
         table.current_session_id = None
@@ -1282,15 +1297,21 @@ def print_provisional_table_invoice_html(
             "unit_price": gs.get("unit_price") or gs.get("total_price") or 0,
             "total_price": gs.get("total_price") or 0,
         })
+    from app.services.order_grouping_service import group_invoice_items_for_display
+    raw_order_payload = []
     for it in (preview.get("orders_items") or preview.get("orders") or []):
         if it.get("is_paid"):
             continue
-        items_payload.append({
+        raw_order_payload.append({
+            "item_type": "product",
+            "product_id": it.get("product_id"),
             "title": it.get("product_name") or it.get("persian_name") or it.get("title") or "آیتم کافه",
             "quantity": it.get("quantity") or 1,
             "unit_price": it.get("unit_price") or it.get("total_price") or 0,
             "total_price": it.get("total_price") or 0,
+            "notes": it.get("notes"),
         })
+    items_payload.extend(group_invoice_items_for_display(raw_order_payload))
 
     invoice_data = {
         "cafe_name": cafe_name,
