@@ -40,17 +40,22 @@ def _extract_invoice_and_items_data(invoices: List[Any]):
             "pay_method": pay_method
         })
 
-        # Items
+        # Items (grouped cleanly per invoice without mutating historical DB rows)
+        from app.services.order_grouping_service import group_invoice_items_for_display
         inv_items = getattr(inv, "items", []) or []
         if inv_items:
-            for it in inv_items:
-                cat = "Cafe" if getattr(it, "item_type", "") == "product" else "Boardgame"
-                q = float(getattr(it, "quantity", 1.0) or 1.0)
+            grouped_export_items = group_invoice_items_for_display(inv_items)
+            for it in grouped_export_items:
+                cat = "Cafe" if it.get("item_type") == "product" else "Boardgame"
+                q = float(it.get("quantity", 1.0) or 1.0)
                 qty_val = int(q) if q.is_integer() else round(q, 1)
-                u_price = float(getattr(it, "unit_price", 0.0) or 0.0)
+                u_price = float(it.get("unit_price", 0.0) or 0.0)
+                item_label = it.get("title", "آیتم")
+                if it.get("notes") and cat == "Cafe":
+                    item_label = f"{item_label} ({it['notes']})"
                 items_rows.append({
                     "number": num,
-                    "item_name": getattr(it, "title", "آیتم"),
+                    "item_name": item_label,
                     "category": cat,
                     "qty": qty_val,
                     "unit_price": u_price

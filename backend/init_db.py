@@ -30,10 +30,12 @@ def ensure_schema_columns():
             if engine.dialect.name == "postgresql":
                 conn.execute(text("ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS pos_port VARCHAR(100)"))
                 conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS is_invoice_selected BOOLEAN NOT NULL DEFAULT FALSE"))
+                conn.execute(text("ALTER TABLE order_items ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1"))
             elif engine.dialect.name == "sqlite":
                 for stmt in [
                     "ALTER TABLE payment_methods ADD COLUMN pos_port VARCHAR(100)",
                     "ALTER TABLE kitchen_printers ADD COLUMN is_invoice_selected BOOLEAN NOT NULL DEFAULT 0",
+                    "ALTER TABLE order_items ADD COLUMN version INTEGER NOT NULL DEFAULT 1",
                 ]:
                     try:
                         conn.execute(text(stmt))

@@ -73,6 +73,7 @@ class OrderItemOut(BaseModel):
     is_shared: bool = False
     is_paid: bool = False
     notes: Optional[str] = None
+    version: int = 1
     product: Optional[ProductOut] = None
 
     class Config:

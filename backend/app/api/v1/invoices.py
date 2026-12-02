@@ -1808,16 +1808,20 @@ def print_invoice_html(
         if (invoice.table and getattr(invoice.table, "name", None))
         else (f"میز {invoice.table.table_number}" if invoice.table else "سفارش خارج از میز")
     )
-    prod_items = [
+    from app.services.order_grouping_service import group_invoice_items_for_display
+    prod_items = group_invoice_items_for_display([
         {
+            "item_type": "product",
+            "product_id": getattr(it, "product_id", None),
             "title": str(it.title or "آیتم"),
             "quantity": float(it.quantity or 1),
             "unit_price": float(it.unit_price or 0.0),
             "total_price": float(it.total_price or 0.0),
+            "notes": getattr(it, "notes", None),
         }
         for it in (invoice.items or [])
         if it.item_type != "game_service"
-    ]
+    ])
     gs_items = [it for it in (invoice.items or []) if it.item_type == "game_service"]
     total_gs_fee = sum(float(it.total_price or 0.0) for it in gs_items) if gs_items else float(invoice.game_service_fee or 0.0)
 

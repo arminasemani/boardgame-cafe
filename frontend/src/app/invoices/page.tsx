@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { Invoice, InvoicePlayerEntry, CafeTable, Boardgame, Product, PaymentMethod, Customer, GameServiceItem } from '@/types';
 import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 import { toPersianDigits, formatPrice, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay, toJalaliDateString } from '@/lib/utils';
+import { groupDisplayInvoiceItems } from '@/lib/orderGrouping';
 import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 import { showToast } from '@/components/Toast';
 import { useNormalCafeMode } from '@/lib/cafeMode';
@@ -2261,7 +2262,7 @@ function safeIsoString(val?: any): string {
                     <tbody className="divide-y divide-slate-200 print:divide-black">
                       {inv.items && inv.items.length > 0 ? (() => {
                         const gsItems = inv.items.filter((it) => it.item_type === 'game_service');
-                        const prodItems = inv.items.filter((it) => it.item_type !== 'game_service');
+                        const prodItems = groupDisplayInvoiceItems(inv.items.filter((it) => it.item_type !== 'game_service'));
                         const invPlayers = extractPlayersFromInvoice(inv, settings?.non_member_hourly_rate || 80000);
                         const totalGsFee = gsItems.reduce((acc, it) => acc + Number(it.total_price || 0), 0);
                         const playerCount = invPlayers.length > 0 ? invPlayers.length : gsItems.length;
@@ -2326,15 +2327,20 @@ function safeIsoString(val?: any): string {
                             {prodItems.map((it, itemIdx) => {
                               const unitP = it.unit_price || (it.quantity ? Math.round((it.total_price || 0) / it.quantity) : it.total_price);
                               return (
-                                <tr key={it.id || `prod-${itemIdx}`}>
-                                  <td className="p-1 border-l border-slate-300 print:border-black break-words">{it.title}</td>
-                                  <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">
-                                    {toPersianDigits(it.quantity)}
+                                <tr key={it.key || it.id || `prod-${itemIdx}`}>
+                                  <td className="p-1 border-l border-slate-300 print:border-black break-words">
+                                    <div>{it.title}</div>
+                                    {it.notes && (
+                                      <div className="text-[8.5px] text-slate-500 print:text-black">{it.notes}</div>
+                                    )}
                                   </td>
-                                  <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">
+                                  <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono whitespace-nowrap">
+                                    {toPersianDigits(it.quantity)} عدد
+                                  </td>
+                                  <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono whitespace-nowrap">
                                     {Math.round(unitP || 0).toLocaleString('fa-IR')}
                                   </td>
-                                  <td className="p-1 text-left font-mono font-bold">
+                                  <td className="p-1 text-left font-mono font-bold whitespace-nowrap">
                                     {Math.round(it.total_price || 0).toLocaleString('fa-IR')}
                                   </td>
                                 </tr>

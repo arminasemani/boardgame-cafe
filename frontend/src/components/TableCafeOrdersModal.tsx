@@ -338,8 +338,10 @@ export default function TableCafeOrdersModal({
                       className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-amber-300 transition-all"
                     >
                       <div className="space-y-0.5">
-                        <div className="font-extrabold text-slate-900 text-xs flex items-center gap-2">
-                          <span>{it.product?.persian_name || it.title || 'کالای کافه'}</span>
+                        <div className="font-extrabold text-slate-900 text-xs flex items-center gap-2 flex-wrap">
+                          <span>
+                            {it.product?.persian_name || it.title || 'کالای کافه'} — {toPersianDigits(it.quantity)}
+                          </span>
                           {part ? (
                             <span className="px-2 py-0.5 bg-amber-100 text-amber-900 rounded-md font-bold text-[10px]">
                               سهم: {part.name}

@@ -1578,6 +1578,21 @@ def install_compat():
     sa_decl_mod.declarative_base = declarative_base
     sa_ext_mod.declarative = sa_decl_mod
 
+    class _CompatInspector:
+        def __init__(self, bind):
+            self._bind = bind
+        def get_table_names(self):
+            conn = self._bind._get_conn() if hasattr(self._bind, "_get_conn") else None
+            if conn is None:
+                return []
+            return [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+        def get_columns(self, table_name):
+            conn = self._bind._get_conn() if hasattr(self._bind, "_get_conn") else None
+            if conn is None:
+                return []
+            return [{"name": r[1]} for r in conn.execute(f'PRAGMA table_info("{table_name}")').fetchall()]
+
+    sa_mod.inspect = lambda obj: _CompatInspector(obj)
     sys.modules["sqlalchemy"] = sa_mod
     sys.modules["sqlalchemy.orm"] = sa_orm_mod
     sys.modules["sqlalchemy.ext"] = sa_ext_mod

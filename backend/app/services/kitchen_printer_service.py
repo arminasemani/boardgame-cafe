@@ -1141,10 +1141,14 @@ def format_invoice_receipt_text(inv: Any, cafe_name: str = "کافه بردگی�
         f"تاریخ و ساعت: {now_str}",
         "----------------------------------------",
     ]
-    for item in getattr(inv, "items", []):
-        qty_val = int(item.quantity or 1)
-        price_val = f"{int(round(float(item.total_price or 0))):,}".translate(_ASCII_TO_PERSIAN_DIGITS)
-        lines.append(f"{item.title} ({str(qty_val).translate(_ASCII_TO_PERSIAN_DIGITS)} عدد): {price_val} تومان")
+    from app.services.order_grouping_service import group_invoice_items_for_display
+    grouped_inv_items = group_invoice_items_for_display(getattr(inv, "items", []) or [])
+    for item in grouped_inv_items:
+        q_raw = float(item.get("quantity") or 1)
+        qty_val = int(q_raw) if q_raw.is_integer() else q_raw
+        price_val = f"{int(round(float(item.get('total_price') or 0))):,}".translate(_ASCII_TO_PERSIAN_DIGITS)
+        note_suffix = f" [{item['notes']}]" if item.get("notes") else ""
+        lines.append(f"{item['title']}{note_suffix} — {str(qty_val).translate(_ASCII_TO_PERSIAN_DIGITS)} عدد: {price_val} تومان")
     lines.extend([
         "----------------------------------------",
         f"جمع کل: {f'{int(round(float(inv.subtotal or 0))):,}'.translate(_ASCII_TO_PERSIAN_DIGITS)} تومان",
@@ -1360,11 +1364,26 @@ def format_provisional_invoice_receipt_text(preview: Dict[str, Any], cafe_name: 
         title = gs.get("title") or gs.get("name") or "خدمت بازی"
         amt = float(gs.get("total_price") or 0.0)
         lines.append(f"{title}: {int(round(amt)):,} تومان")
-    for it in (preview.get("orders_items") or preview.get("orders") or []):
-        title = it.get("product_name") or it.get("persian_name") or it.get("title") or "آیتم کافه"
-        qty = int(it.get("quantity") or 1)
-        amt = float(it.get("total_price") or 0.0)
-        lines.append(f"{title} × {qty}: {int(round(amt)):,} تومان")
+    from app.services.order_grouping_service import group_invoice_items_for_display
+    raw_prov_orders = [
+        {
+            "item_type": "product",
+            "product_id": it.get("product_id"),
+            "title": it.get("product_name") or it.get("persian_name") or it.get("title") or "آیتم کافه",
+            "quantity": float(it.get("quantity") or 1),
+            "unit_price": float(it.get("unit_price") or 0.0),
+            "total_price": float(it.get("total_price") or 0.0),
+            "notes": it.get("notes"),
+        }
+        for it in (preview.get("orders_items") or preview.get("orders") or [])
+        if not it.get("is_paid")
+    ]
+    for git in group_invoice_items_for_display(raw_prov_orders):
+        q_raw = float(git.get("quantity") or 1)
+        qty = int(q_raw) if q_raw.is_integer() else q_raw
+        amt = float(git.get("total_price") or 0.0)
+        note_suffix = f" [{git['notes']}]" if git.get("notes") else ""
+        lines.append(f"{git['title']}{note_suffix} — {qty} عدد: {int(round(amt)):,} تومان")
 
     lines.append("----------------------------------------")
     subtotal = float(preview.get("subtotal") or 0.0)
