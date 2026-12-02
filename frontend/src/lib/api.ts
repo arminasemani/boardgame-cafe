@@ -568,8 +568,10 @@ export const api = {
   },
 
   employees: {
-    list: (isActive?: boolean) =>
-      request<any[]>(`/employees${isActive !== undefined ? `?is_active=${isActive}` : ''}`),
+    list: (isActive?: boolean | { is_active?: boolean }) => {
+      const activeFlag = typeof isActive === 'object' && isActive !== null ? isActive.is_active : isActive;
+      return request<any[]>(`/employees${activeFlag !== undefined ? `?is_active=${activeFlag}` : ''}`);
+    },
     create: (data: any) => request<any>('/employees', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: any) => request<any>(`/employees/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (employeeId: number) => request<any>(`/employees/${employeeId}`, { method: 'DELETE' }),

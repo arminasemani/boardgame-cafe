@@ -469,5 +469,26 @@ class TestStaffAccountsMultiPaymentAndPrinters(unittest.TestCase):
         self.assertIn("transferNotifyKitchen", dash_txt)
 
 
+    def test_employees_endpoint_and_ui_wiring_for_staff_account(self):
+        from app.schemas.employee import EmployeeOut
+        emps_out = [EmployeeOut.from_orm(e) for e in self.db.query(Employee).filter(Employee.is_active == True).all()]
+        self.assertEqual({e.name: e.account_balance for e in emps_out}["سارا"], 100000.0)
+        accs = list_staff_accounts(include_inactive=False, db=self.db, current_user=self.manager)
+        names = {a.name: a.account_balance for a in accs}
+        self.assertIn("آرمین", names)
+        self.assertIn("سارا", names)
+        self.assertEqual(names["سارا"], 100000.0)
+
+        cm_txt = Path(ROOT_DIR, "frontend", "src", "components", "CheckoutModal.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("api.employees.list({ is_active: true })", cm_txt)
+        self.assertIn("api.employees.list(true)", cm_txt)
+        self.assertIn("loadStaffEmployees", cm_txt)
+
+        emp_page_txt = Path(ROOT_DIR, "frontend", "src", "app", "employees", "page.tsx").read_text(encoding="utf-8")
+        self.assertIn("حساب پرسنلی", emp_page_txt)
+        self.assertIn("openStaffAccountModal", emp_page_txt)
+        self.assertIn("openStaffAdjustModal", emp_page_txt)
+
+
 if __name__ == "__main__":
     unittest.main()

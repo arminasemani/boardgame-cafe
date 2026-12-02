@@ -58,6 +58,7 @@ class EmployeeOut(EmployeeBase):
     hire_date: datetime
     created_at: datetime
     active_shift: Optional[EmployeeShiftOut] = None
+    account_balance: float = 0.0
     teachable_games_count: int = 0
     teaching_percentage: float = 0.0
 
