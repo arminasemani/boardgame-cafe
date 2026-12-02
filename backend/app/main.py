@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.database import engine, Base
 from app.api.v1 import api_router
+from app.api.v1 import pos_html
 from app.services.license_service import LicenseEnforcementMiddleware
 from app.services.cafe_mode_service import NormalCafeModeMiddleware
 import app.models  # ensure models are registered with Base.metadata
@@ -130,6 +131,7 @@ app.add_middleware(
 )
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
+app.include_router(pos_html.router, prefix="/pos", tags=["POS Basic HTML"])
 
 @app.get("/")
 def root():
