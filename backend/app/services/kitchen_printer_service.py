@@ -1149,11 +1149,22 @@ def format_invoice_receipt_text(inv: Any, cafe_name: str = "کافه بردگی�
         price_val = f"{int(round(float(item.get('total_price') or 0))):,}".translate(_ASCII_TO_PERSIAN_DIGITS)
         note_suffix = f" [{item['notes']}]" if item.get("notes") else ""
         lines.append(f"{item['title']}{note_suffix} — {str(qty_val).translate(_ASCII_TO_PERSIAN_DIGITS)} عدد: {price_val} تومان")
+    from app.services.payment_allocation_service import format_payment_breakdown_fa
+    pm_rows = format_payment_breakdown_fa(None, inv)
+    pm_lines = []
+    if len(pm_rows) > 1 or (pm_rows and pm_rows[0]["payment_method"] == "staff_account"):
+        pm_lines.append("جزئیات پرداخت:")
+        for pr in pm_rows:
+            amt_fa = f"{int(round(float(pr['amount'] or 0))):,}".translate(_ASCII_TO_PERSIAN_DIGITS)
+            pm_lines.append(f"  - {pr['label']}: {amt_fa} تومان")
+    elif pm_rows:
+        pm_lines.append(f"روش پرداخت: {pm_rows[0]['label']}")
     lines.extend([
         "----------------------------------------",
         f"جمع کل: {f'{int(round(float(inv.subtotal or 0))):,}'.translate(_ASCII_TO_PERSIAN_DIGITS)} تومان",
         f"تخفیف: {f'{int(round(float(inv.discount_amount or 0))):,}'.translate(_ASCII_TO_PERSIAN_DIGITS)} تومان",
         f"مبلغ قابل پرداخت: {f'{int(round(float(inv.final_amount or 0))):,}'.translate(_ASCII_TO_PERSIAN_DIGITS)} تومان",
+        *pm_lines,
         "========================================",
         f"از همراهی شما سپاسگزاریم • {cafe_name}",
         "\n\n\n\n"
@@ -1401,11 +1412,37 @@ def format_provisional_invoice_receipt_text(preview: Dict[str, Any], cafe_name: 
     return "\n".join(lines).translate(_ASCII_TO_PERSIAN_DIGITS) + "\n"
 
 
-def dispatch_provisional_invoice_to_default_printer(db: Any, preview: Dict[str, Any]) -> Dict[str, Any]:
-    """Dispatches a provisional pre-settlement invoice to the default invoice printer (network/USB) or browser fallback."""
+def dispatch_provisional_invoice_to_default_printer(db: Any, preview: Dict[str, Any], printer_id: Optional[int] = None) -> Dict[str, Any]:
+    """Dispatches a provisional pre-settlement invoice to the selected or default invoice printer."""
     from app.models.setting import AppSetting
+    from app.models.printer import KitchenPrinter
 
-    printer, config_err = get_default_invoice_printer(db)
+    printer = None
+    config_err = None
+    if printer_id is not None:
+        printer = db.query(KitchenPrinter).filter(KitchenPrinter.id == int(printer_id)).first()
+        if not printer:
+            return {
+                "mode": "invoice_printer_error",
+                "success": False,
+                "printer_id": printer_id,
+                "printer_name": None,
+                "browser_print": False,
+                "error": "چاپگر انتخاب‌شده یافت نشد",
+                "message": "چاپگر انتخاب‌شده یافت نشد.",
+            }
+        if not printer.is_active:
+            return {
+                "mode": "invoice_printer_error",
+                "success": False,
+                "printer_id": printer.id,
+                "printer_name": printer.name,
+                "browser_print": False,
+                "error": f"چاپگر «{printer.name}» غیرفعال است",
+                "message": f"چاپگر «{printer.name}» غیرفعال است.",
+            }
+    else:
+        printer, config_err = get_default_invoice_printer(db)
     if not printer or printer.connection_type == "browser":
         return {
             "mode": "browser_fallback",
@@ -1627,9 +1664,10 @@ def send_raw_payload_to_os_printer(os_printer_name: str, raw_payload: bytes) -> 
                 win32print.ClosePrinter(hprinter)
             return True, None
         except ImportError:
-            return False, "کتابخانه pywin32 برای ارسال مستقیم به چاپگر ویندوز نصب نیست."
+            # Fallback via Windows PowerShell + winspool.Drv raw spooler API (no pywin32 required)
+            return _send_raw_via_windows_powershell(pname, raw_payload)
         except Exception as exc:
-            return False, f"خطا در ارسال به چاپگر ویندوز «{pname}»: {exc}"
+            return False, f"خطا در ارسال به چاپگر ویندوز «{pname}»: اتصال یا درایور چاپگر بررسی شود ({type(exc).__name__})."
 
     # macOS / Linux CUPS lp -d <name> -o raw
     try:
@@ -1749,3 +1787,283 @@ def send_kitchen_snapshot_to_printer(
         return True, None, None
     except Exception as exc:
         return False, f"خطای اتصال به پرینتر {ip}:{port} - {exc}", None
+
+
+def _send_raw_via_windows_powershell(printer_name: str, raw_payload: bytes) -> Tuple[bool, Optional[str]]:
+    """
+    Windows raw ESC/POS spooler fallback using PowerShell + winspool.Drv
+    in case pywin32 is unavailable in a non-packaged or custom Python environment.
+    Never exposes raw technical tracebacks to end users.
+    """
+    import base64 as _b64
+    import subprocess as _subprocess
+
+    b64_data = _b64.b64encode(raw_payload).decode("ascii")
+    safe_printer = printer_name.replace("'", "''")
+    ps_script = f"""
+$ErrorActionPreference = 'Stop'
+$sig = @'
+using System;
+using System.Runtime.InteropServices;
+public class RawPrinterHelper {{
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+  public class DOCINFOA {{
+    [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;
+    [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;
+    [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;
+  }}
+  [DllImport("winspool.Drv", EntryPoint="OpenPrinterW", SetLastError=true, CharSet=CharSet.Unicode)]
+  public static extern bool OpenPrinter(string src, out IntPtr hPrinter, IntPtr pd);
+  [DllImport("winspool.Drv", EntryPoint="ClosePrinter", SetLastError=true)]
+  public static extern bool ClosePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint="StartDocPrinterW", SetLastError=true, CharSet=CharSet.Unicode)]
+  public static extern bool StartDocPrinter(IntPtr hPrinter, Int32 level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFOA di);
+  [DllImport("winspool.Drv", EntryPoint="EndDocPrinter", SetLastError=true)]
+  public static extern bool EndDocPrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint="StartPagePrinter", SetLastError=true)]
+  public static extern bool StartPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint="EndPagePrinter", SetLastError=true)]
+  public static extern bool EndPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint="WritePrinter", SetLastError=true)]
+  public static extern bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, Int32 dwCount, out Int32 dwWritten);
+  public static bool SendBytes(string szPrinterName, byte[] bytes) {{
+    IntPtr hPrinter = IntPtr.Zero;
+    if (!OpenPrinter(szPrinterName, out hPrinter, IntPtr.Zero)) return false;
+    try {{
+      DOCINFOA di = new DOCINFOA();
+      di.pDocName = "BoardgameCafe Receipt";
+      di.pDataType = "RAW";
+      if (!StartDocPrinter(hPrinter, 1, di)) return false;
+      try {{
+        if (!StartPagePrinter(hPrinter)) return false;
+        try {{
+          IntPtr pUnmanagedBytes = Marshal.AllocCoTaskMem(bytes.Length);
+          try {{
+            Marshal.Copy(bytes, 0, pUnmanagedBytes, bytes.Length);
+            int written = 0;
+            return WritePrinter(hPrinter, pUnmanagedBytes, bytes.Length, out written);
+          }} finally {{ Marshal.FreeCoTaskMem(pUnmanagedBytes); }}
+        }} finally {{ EndPagePrinter(hPrinter); }}
+      }} finally {{ EndDocPrinter(hPrinter); }}
+    }} finally {{ ClosePrinter(hPrinter); }}
+  }}
+}}
+'@
+Add-Type -TypeDefinition $sig -Language CSharp | Out-Null
+$bytes = [Convert]::FromBase64String('{b64_data}')
+$ok = [RawPrinterHelper]::SendBytes('{safe_printer}', $bytes)
+if (-not $ok) {{ exit 2 }}
+"""
+    try:
+        res = _subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if res.returncode == 0:
+            return True, None
+        return False, f"ارسال فیش به چاپگر ویندوز «{printer_name}» ناموفق بود. لطفاً روشن بودن چاپگر و درایور آن را بررسی کنید."
+    except Exception:
+        return False, f"امکان ارتباط با سرویس چاپ ویندوز برای چاپگر «{printer_name}» وجود ندارد."
+
+
+def dispatch_cancel_or_transfer_kitchen_receipt(
+    db: Any,
+    *,
+    event_type: str,
+    table_label: str,
+    items: List[Dict[str, Any]],
+    actor_name: str,
+    actor_id: Optional[int] = None,
+    table_id: Optional[int] = None,
+    order_id: Optional[int] = None,
+    source_table_label: Optional[str] = None,
+    target_table_label: Optional[str] = None,
+    reference_number: Optional[str] = None,
+    reason_note: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Sends a cancellation (`لغو سفارش`) or table-transfer (`انتقال میز`) receipt
+    to EVERY currently active kitchen printer (`is_active=True` & `is_kitchen_selected=True`).
+    Logs every attempt & immutable snapshot in KitchenTicket / KitchenTicketDispatch.
+    Never raises on printer failure so the completed cancellation/transfer is preserved.
+    """
+    from app.models.printer import KitchenPrinter, KitchenTicket, KitchenTicketDispatch
+    from app.services.receipt_renderer import (
+        build_kitchen_receipt_snapshot,
+        extract_short_receipt_number,
+        render_kitchen_receipt_html,
+    )
+    from app.services.print_template_service import get_print_template_settings
+
+    ev = "transfer" if event_type == "transfer" else "cancel"
+    now = datetime.datetime.utcnow()
+    ticket_num = f"KT-{ev.upper()}-{now.strftime('%Y%m%d%H%M%S%f')[:18]}-{order_id or table_id or 0}"
+
+    active_kitchen_printers = (
+        db.query(KitchenPrinter)
+        .filter(KitchenPrinter.is_active == True, KitchenPrinter.is_kitchen_selected == True)
+        .all()
+    )
+
+    normalized_diffs: List[Dict[str, Any]] = []
+    for it in (items or []):
+        q = float(it.get("quantity") or 1)
+        normalized_diffs.append({
+            "product_id": it.get("product_id"),
+            "title": str(it.get("title") or "آیتم کافه"),
+            "quantity": q,
+            "new_quantity": q,
+            "delta": -q if ev == "cancel" else q,
+            "change_type": "cancelled" if ev == "cancel" else "added",
+            "status_fa": "لغو شد" if ev == "cancel" else "انتقال میز",
+            "notes": it.get("notes"),
+        })
+
+    if not normalized_diffs and ev == "transfer":
+        normalized_diffs.append({
+            "title": f"انتقال کل سفارشات {source_table_label or ''} به {target_table_label or ''}",
+            "quantity": 1,
+            "new_quantity": 1,
+            "delta": 1,
+            "change_type": "added",
+            "status_fa": "انتقال میز",
+            "notes": reason_note,
+        })
+
+    ticket = KitchenTicket(
+        ticket_number=ticket_num,
+        order_id=order_id,
+        table_id=table_id,
+        table_name=table_label,
+        ticket_type=ev,
+        raw_content="",
+        items_json=json.dumps(normalized_diffs, ensure_ascii=False),
+        status="pending",
+        created_by_id=actor_id,
+        created_at=now,
+        recipient_name=actor_name or "پرسنل",
+        resend_count=0,
+    )
+    db.add(ticket)
+    db.flush()
+
+    short_num = extract_short_receipt_number(ticket_num, fallback_id=ticket.id)
+    ticket.short_receipt_number = short_num
+
+    snapshot = build_kitchen_receipt_snapshot(
+        ticket_number=ticket_num,
+        ticket_id=ticket.id,
+        table_label=table_label,
+        recipient_name=actor_name or "پرسنل",
+        items=normalized_diffs,
+        is_correction=True,
+        event_type=ev,
+        source_table_label=source_table_label,
+        target_table_label=target_table_label,
+        reference_number=reference_number,
+        reason_note=reason_note,
+        created_at=datetime.datetime.now(),
+        printer_names=[p.name for p in active_kitchen_printers],
+        printer_ids=[p.id for p in active_kitchen_printers],
+    )
+    tpl = get_print_template_settings(db)
+    r_font = tpl.get("receipt_font_family") or "Vazirmatn"
+    r_size = int(tpl.get("receipt_font_size") or 20)
+    rendered_html = render_kitchen_receipt_html(
+        snapshot,
+        font_family=r_font,
+        font_size=r_size,
+        paper_width="80mm",
+    )
+    ticket.snapshot_json = json.dumps(snapshot, ensure_ascii=False)
+    ticket.rendered_html = rendered_html
+    ticket.raw_content = format_kitchen_ticket_text(
+        ticket_number=short_num,
+        table_name=table_label,
+        diffs=normalized_diffs,
+        user_name=actor_name or "پرسنل",
+        ticket_type="change",
+    )
+    db.flush()
+
+    attempted = len(active_kitchen_printers)
+    succeeded = 0
+    failed = 0
+    errors: List[str] = []
+    browser_htmls: List[str] = []
+
+    if attempted == 0:
+        ticket.status = "submitted"
+        db.commit()
+        return {
+            "ticket_id": ticket.id,
+            "ticket_number": ticket.ticket_number,
+            "printers_attempted": 0,
+            "printers_succeeded": 0,
+            "printers_failed": 0,
+            "has_browser_printer": True,
+            "browser_htmls": [rendered_html],
+            "errors": [],
+            "message": "هیچ چاپگر فعال آشپزخانه‌ای تعریف نشده است؛ فیش در تاریخچه ثبت و آماده چاپ مرورگر شد.",
+        }
+
+    for pr in active_kitchen_printers:
+        dispatch = KitchenTicketDispatch(
+            ticket_id=ticket.id,
+            printer_id=pr.id,
+            printer_name=pr.name,
+            status="pending",
+            attempts=1,
+            last_attempt_at=datetime.datetime.utcnow(),
+        )
+        db.add(dispatch)
+        try:
+            ok, err, b_html = send_kitchen_snapshot_to_printer(
+                pr,
+                snapshot,
+                font_family=r_font,
+                font_size=r_size,
+            )
+            if ok:
+                succeeded += 1
+                dispatch.status = "printed" if not b_html else "submitted"
+                dispatch.error_message = None
+                if b_html:
+                    browser_htmls.append(b_html)
+            else:
+                failed += 1
+                dispatch.status = "failed"
+                dispatch.error_message = err or "خطای نامشخص چاپگر"
+                errors.append(f"{pr.name}: {dispatch.error_message}")
+        except Exception as exc:
+            failed += 1
+            dispatch.status = "failed"
+            dispatch.error_message = f"خطا در چاپ روی «{pr.name}»: {type(exc).__name__}"
+            errors.append(dispatch.error_message)
+
+    if failed == 0:
+        ticket.status = "printed"
+    elif succeeded > 0:
+        ticket.status = "partial_failed"
+    else:
+        ticket.status = "failed"
+        ticket.error_message = " | ".join(errors)[:450]
+
+    db.commit()
+    return {
+        "ticket_id": ticket.id,
+        "ticket_number": ticket.ticket_number,
+        "printers_attempted": attempted,
+        "printers_succeeded": succeeded,
+        "printers_failed": failed,
+        "has_browser_printer": len(browser_htmls) > 0,
+        "browser_htmls": browser_htmls,
+        "errors": errors,
+        "message": (
+            f"فیش {'انتقال میز' if ev == 'transfer' else 'لغو سفارش'} به {succeeded} چاپگر آشپزخانه ارسال شد."
+            if failed == 0
+            else f"عملیات انجام شد، اما ارسال فیش به {failed} چاپگر ناموفق بود: {'؛ '.join(errors)}"
+        ),
+    }

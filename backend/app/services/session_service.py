@@ -1,6 +1,6 @@
 from app.models.game_service import GameServiceItem, SessionGameService
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple, Dict, Any, List
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -1206,6 +1206,8 @@ def complete_session_checkout(
     session_id: int,
     staff_user_id: Optional[int] = None,
     payment_method: str = "card",
+    payment_allocations: Optional[List[Any]] = None,
+    staff_employee_id: Optional[int] = None,
     custom_discount_amount: float = 0.0,
     discount_target: Optional[str] = "invoice",
     discount_type: Optional[str] = "fixed",
@@ -1225,6 +1227,8 @@ def complete_session_checkout(
     if checkout_data is not None:
         if hasattr(checkout_data, "payment_method"):
             payment_method = checkout_data.payment_method
+            payment_allocations = getattr(checkout_data, "payment_allocations", payment_allocations)
+            staff_employee_id = getattr(checkout_data, "staff_employee_id", staff_employee_id)
             custom_discount_amount = getattr(checkout_data, "custom_discount_amount", custom_discount_amount)
             discount_target = getattr(checkout_data, "discount_target", discount_target)
             discount_type = getattr(checkout_data, "discount_type", discount_type)
@@ -1254,7 +1258,6 @@ def complete_session_checkout(
         raise HTTPException(status_code=404, detail="نشست بازی یافت نشد")
     if session.status != "active":
         raise HTTPException(status_code=400, detail="این نشست بازی قبلاً تسویه یا لغو شده است")
-    payment_method = validate_payment_method(db, payment_method)
 
     # Ensure session.table_id is synced with the actual table holding current_session_id (in case of table transfer)
     holder_table = db.query(CafeTable).filter(CafeTable.current_session_id == session.id).first()
@@ -1420,6 +1423,20 @@ def complete_session_checkout(
     inv_tax_label = tax_label if apply_tax else None
     inv_tax_amount = round(taxable_base * (inv_tax_rate / 100.0)) if apply_tax else 0.0
     final_amount = max(0.0, taxable_base + inv_tax_amount)
+
+    from app.services.payment_allocation_service import (
+        resolve_and_validate_payment_allocations,
+        record_invoice_payments_and_staff_account,
+    )
+    summary_pm_code, validated_allocations, staff_emp = resolve_and_validate_payment_allocations(
+        db,
+        final_amount=final_amount,
+        payment_method=payment_method,
+        payment_allocations=payment_allocations,
+        staff_employee_id=staff_employee_id,
+        actor_user_id=staff_user_id,
+    )
+    payment_method = summary_pm_code
 
     award_rate = get_points_award_rate(db)
     points_earned = int(taxable_base * award_rate / 100) if all_club_members else 0
@@ -1588,15 +1605,19 @@ def complete_session_checkout(
         ))
     db.flush()
 
-    # Add payment
-    db.add(Payment(
-        invoice_id=inv.id,
-        amount=final_amount,
-        payment_method=payment_method,
-        status="success",
-        staff_user_id=staff_user_id,
-        created_at=now
-    ))
+    # Add payment allocation(s) and staff account ledger posting atomically
+    from app.models.user import User as _ActorUser
+    actor_obj = db.query(_ActorUser).filter(_ActorUser.id == staff_user_id).first() if staff_user_id else None
+    record_invoice_payments_and_staff_account(
+        db,
+        invoice=inv,
+        allocations=validated_allocations,
+        staff_employee=staff_emp,
+        actor_user_id=staff_user_id,
+        actor_username=actor_obj.username if actor_obj else "system",
+        source="table_settlement",
+        now=now,
+    )
 
     # Recalculate customer points, attendance-based membership, and stats for ALL club customers in this boardgame settlement
     settled_cids = set(points_distribution.keys())

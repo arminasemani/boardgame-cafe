@@ -155,8 +155,8 @@ export const api = {
       return request<any[]>(`/tables${qs ? `?${qs}` : ''}`);
     },
     getVisual: () => request<any[]>('/tables/visual'),
-    printProvisionalDefault: (tableId: number) =>
-      request<any>(`/tables/${tableId}/provisional-invoice/print-default`, { method: 'POST' }),
+    printProvisionalDefault: (tableId: number, printerId?: number) =>
+      request<any>(`/tables/${tableId}/provisional-invoice/print-default${printerId ? `?printer_id=${printerId}` : ''}`, { method: 'POST' }),
     openProvisionalInvoicePrint: async (tableId: number) => {
       const token = getToken();
       const base = getBaseUrl();
@@ -219,12 +219,12 @@ export const api = {
       request<any>(`/tables/${tableId}/stop-game`, { method: 'POST' }),
     resumeGame: (tableId: number, data?: { boardgame_id?: number; notes?: string }) =>
       request<any>(`/tables/${tableId}/resume-game`, { method: 'POST', body: data ? JSON.stringify(data) : undefined }),
-    cancel: (tableId: number) =>
-      request<any>(`/tables/${tableId}/cancel`, { method: 'POST' }),
-    transfer: (tableId: number, targetTableId: number, notes?: string) =>
+    cancel: (tableId: number, notifyKitchen: boolean = false) =>
+      request<any>(`/tables/${tableId}/cancel?notify_kitchen=${notifyKitchen}`, { method: 'POST' }),
+    transfer: (tableId: number, targetTableId: number, notes?: string, notifyKitchen: boolean = false) =>
       request<any>(`/tables/${tableId}/transfer`, {
         method: 'POST',
-        body: JSON.stringify({ target_table_id: targetTableId, notes }),
+        body: JSON.stringify({ target_table_id: targetTableId, notes, notify_kitchen: notifyKitchen }),
       }),
     getPlayers: (tableId: number) => request<any[]>(`/tables/${tableId}/players`),
     setNonBoardgameCustomer: (tableId: number, customerId: number | null) => request<any>(`/tables/${tableId}/non-boardgame-customer`, { method: 'PUT', body: JSON.stringify({ customer_id: customerId }) }),
@@ -301,7 +301,7 @@ export const api = {
       request<any>(`/sessions/${sessionId}/segments/${segmentId}/stop`, { method: 'POST' }),
     getSegments: (sessionId: number) => request<any[]>(`/sessions/${sessionId}/segments`),
     getCheckoutPreview: (sessionId: number) => request<any>(`/sessions/${sessionId}/checkout-preview`),
-    checkout: (sessionId: number, data: { payment_method: string; custom_discount_amount?: number; discount_target?: string; discount_type?: string; discount_value?: number; customer_id?: number; customer_ids?: number[]; notes?: string; selected_participant_ids?: number[]; selected_order_item_ids?: number[]; selected_order_item_quantities?: Record<number, number>; expected_item_versions?: Record<number, number>; selected_game_service_ids?: number[]; is_early_settlement?: boolean; tax_enabled?: boolean }) =>
+    checkout: (sessionId: number, data: { payment_method: string; payment_allocations?: Array<{ payment_method: string; amount: number; reference_code?: string }>; staff_employee_id?: number; custom_discount_amount?: number; discount_target?: string; discount_type?: string; discount_value?: number; customer_id?: number; customer_ids?: number[]; notes?: string; selected_participant_ids?: number[]; selected_order_item_ids?: number[]; selected_order_item_quantities?: Record<number, number>; expected_item_versions?: Record<number, number>; selected_game_service_ids?: number[]; is_early_settlement?: boolean; tax_enabled?: boolean }) =>
       request<any>(`/sessions/${sessionId}/checkout`, { method: 'POST', body: JSON.stringify(data) }),
     cancel: (sessionId: number) => request<any>(`/sessions/${sessionId}/cancel`, { method: 'POST' }),
     delete: (sessionId: number) => request<any>(`/sessions/${sessionId}`, { method: 'DELETE' }),
@@ -553,9 +553,18 @@ export const api = {
       request<any>(`/orders/${orderId}/items/${itemId}`, { method: 'PUT', body: JSON.stringify(data) }),
     addItem: (orderId: number, data: { product_id: number; quantity: number; participant_id?: number; is_shared?: boolean }) =>
       request<any>(`/orders/${orderId}/items`, { method: 'POST', body: JSON.stringify(data) }),
-    deleteItem: (orderId: number, itemId: number) =>
-      request<any>(`/orders/${orderId}/items/${itemId}`, { method: 'DELETE' }),
+    deleteItem: (orderId: number, itemId: number, notifyKitchen: boolean = false) =>
+      request<any>(`/orders/${orderId}/items/${itemId}?notify_kitchen=${notifyKitchen}`, { method: 'DELETE' }),
     pay: (orderId: number) => request<any>(`/orders/${orderId}/pay`, { method: 'POST' }),
+  },
+
+  staffAccounts: {
+    list: (includeInactive: boolean = true) =>
+      request<any[]>(`/staff-accounts?include_inactive=${includeInactive}`),
+    getTransactions: (employeeId: number) =>
+      request<any[]>(`/staff-accounts/${employeeId}/transactions`),
+    adjust: (employeeId: number, data: { new_balance?: number; difference?: number; reason: string }) =>
+      request<any>(`/staff-accounts/${employeeId}/adjust`, { method: 'POST', body: JSON.stringify(data) }),
   },
 
   employees: {

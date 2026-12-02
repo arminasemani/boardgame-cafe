@@ -58,6 +58,7 @@ class InvoicePaymentOut(BaseModel):
     payment_method: str
     status: str
     reference_code: Optional[str] = None
+    notes: Optional[str] = None
     created_at: datetime
 
     class Config:
@@ -117,6 +118,7 @@ class InvoiceOut(BaseModel):
     boardgame_name: Optional[str] = None
     is_non_boardgame: bool = False
     items: List[InvoiceItemOut] = []
+    payments: List[InvoicePaymentOut] = []
     players: List[Any] = []
 
     class Config:

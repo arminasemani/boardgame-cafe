@@ -108,6 +108,11 @@ def build_kitchen_receipt_snapshot(
     recipient_name: str = "پرسنل",
     items: List[Dict[str, Any]],
     is_correction: bool = False,
+    event_type: str = "normal",
+    source_table_label: Optional[str] = None,
+    target_table_label: Optional[str] = None,
+    reference_number: Optional[str] = None,
+    reason_note: Optional[str] = None,
     created_at: Optional[datetime.datetime] = None,
     printer_names: Optional[List[str]] = None,
     printer_ids: Optional[List[int]] = None,
@@ -146,11 +151,26 @@ def build_kitchen_receipt_snapshot(
             "status_fa": status_fa,
         })
 
+    ev = (event_type or ("correction" if is_correction else "normal")).strip().lower()
+    banner_text = None
+    if ev == "cancel":
+        banner_text = "**لغو سفارش**"
+    elif ev == "transfer":
+        banner_text = "**انتقال میز**"
+    elif is_correction or ev == "correction":
+        banner_text = "**اصلاحی**"
+
     return {
         "short_receipt_number": short_num,
         "short_receipt_number_fa": to_persian_digits(short_num),
         "ticket_number": ticket_number,
-        "is_correction": bool(is_correction),
+        "is_correction": bool(is_correction or ev in ("cancel", "transfer", "correction")),
+        "event_type": ev,
+        "banner_text": banner_text,
+        "source_table_label": str(source_table_label).strip() if source_table_label else None,
+        "target_table_label": str(target_table_label).strip() if target_table_label else None,
+        "reference_number": str(reference_number).strip() if reference_number else None,
+        "reason_note": sanitize_item_note(reason_note),
         "recipient_name": (recipient_name or "پرسنل").strip(),
         "table_label": table_clean or "سفارش کافه",
         "table_number_display": table_num_display or "—",
@@ -223,7 +243,19 @@ def render_kitchen_receipt_html(
     date_fa = html.escape(str(snapshot.get("jalali_date_fa") or ""))
     time_fa = html.escape(str(snapshot.get("time_fa") or ""))
 
-    corr_banner = '<div class="correction-banner">**اصلاحی**</div>' if is_corr else ""
+    banner_label = snapshot.get("banner_text") or ("**اصلاحی**" if is_corr else "")
+    corr_banner = f'<div class="correction-banner">{html.escape(str(banner_label))}</div>' if banner_label else ""
+    transfer_info_html = ""
+    if snapshot.get("source_table_label") and snapshot.get("target_table_label"):
+        transfer_info_html = (
+            f'<div style="font-weight:800;margin-bottom:6px;padding:4px 6px;border:1px dashed #000;">'
+            f'انتقال از {html.escape(str(snapshot["source_table_label"]))} ← به {html.escape(str(snapshot["target_table_label"]))}'
+            f'</div>'
+        )
+    if snapshot.get("reference_number"):
+        transfer_info_html += f'<div style="font-size:0.85em;margin-bottom:4px;">مرجع سفارش/فیش: <span dir="ltr">{html.escape(to_persian_digits(snapshot["reference_number"]))}</span></div>'
+    if snapshot.get("reason_note"):
+        transfer_info_html += f'<div style="font-size:0.85em;margin-bottom:6px;">توضیحات: {html.escape(str(snapshot["reason_note"]))}</div>' 
 
     rows_html = ""
     for idx, it in enumerate(snapshot.get("items") or [], start=1):
@@ -345,6 +377,7 @@ def render_kitchen_receipt_html(
   <div class="receipt">
     {corr_banner}
     <div class="receipt-num">شماره: {short_num_fa}</div>
+    {transfer_info_html}
     <div class="meta-grid">
       <div class="meta-right">
         <div>سفارش گیرنده: {recipient}</div>
@@ -466,10 +499,19 @@ def render_kitchen_receipt_to_image(
             "height": row_h,
         })
 
-    is_corr = bool(snapshot.get("is_correction"))
+    banner_label = snapshot.get("banner_text") or ("**اصلاحی**" if snapshot.get("is_correction") else "")
+    has_transfer_line = bool(snapshot.get("source_table_label") and snapshot.get("target_table_label"))
+    has_ref_line = bool(snapshot.get("reference_number"))
+    has_reason_line = bool(snapshot.get("reason_note"))
     header_h = 16
-    if is_corr:
+    if banner_label:
         header_h += base_px + 20
+    if has_transfer_line:
+        header_h += base_px + 14
+    if has_ref_line:
+        header_h += base_px + 12
+    if has_reason_line:
+        header_h += base_px + 12
     header_h += base_px + 12  # شماره: ۱۴۷
     header_h += (base_px + 12) * 2 + 12  # recipient/date + table/time
     th_h = base_px + 20
@@ -479,9 +521,18 @@ def render_kitchen_receipt_to_image(
     draw = ImageDraw.Draw(img)
 
     y = 12
-    if is_corr:
-        _draw_text_aligned(draw, "**اصلاحی**", f_corr, x0, x_right, y, align="center", fill=0)
+    if banner_label:
+        _draw_text_aligned(draw, str(banner_label), f_corr, x0, x_right, y, align="center", fill=0)
         y += base_px + 18
+    if has_transfer_line:
+        _draw_text_aligned(draw, f"از {snapshot['source_table_label']} به {snapshot['target_table_label']}", f_meta, x0, x_right, y, align="center", fill=0)
+        y += base_px + 12
+    if has_ref_line:
+        _draw_text_aligned(draw, f"مرجع: {to_persian_digits(snapshot['reference_number'])}", f_note, x0, x_right, y, align="right", fill=0)
+        y += base_px + 10
+    if has_reason_line:
+        _draw_text_aligned(draw, f"توضیح: {snapshot['reason_note']}", f_note, x0, x_right, y, align="right", fill=0)
+        y += base_px + 10
 
     short_num_fa = str(snapshot.get("short_receipt_number_fa") or to_persian_digits(snapshot.get("short_receipt_number", "1")))
     _draw_text_aligned(draw, f"شماره: {short_num_fa}", f_num, x0, x_right, y, align="right", fill=0)

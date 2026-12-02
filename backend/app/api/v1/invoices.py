@@ -1796,12 +1796,9 @@ def print_invoice_html(
         (PaymentMethod.code == invoice.payment_method) |
         (func.lower(PaymentMethod.code) == (invoice.payment_method or "").lower())
     ).first()
-    pm_display = pm_obj.name if pm_obj else (
-        "کارت‌خوان" if invoice.payment_method == "card" else
-        "وجه نقد" if invoice.payment_method == "cash" else
-        "امتیاز باشگاه" if invoice.payment_method == "points" else
-        (invoice.payment_method or "کارت‌خوان")
-    )
+    from app.services.payment_allocation_service import resolve_payment_method_label, format_payment_breakdown_fa
+    pm_allocs = format_payment_breakdown_fa(db, invoice)
+    pm_display = pm_obj.name if pm_obj else resolve_payment_method_label(db, invoice.payment_method)
 
     table_str = (
         f"{invoice.table.name} (میز {invoice.table.table_number})"
@@ -1833,6 +1830,7 @@ def print_invoice_html(
         "customer_phone": invoice.customer.phone if (invoice.customer and invoice.customer.phone) else "",
         "date_fa": format_datetime_shamsi(invoice.checkout_time or invoice.created_at),
         "payment_method_display": pm_display,
+        "payment_allocations": pm_allocs,
         "is_voided": str(invoice.status or "").upper() in ("VOIDED", "CANCELLED"),
         "void_reason": getattr(invoice, "void_reason", None),
         "normal_cafe_mode": __import__("app.services.cafe_mode_service", fromlist=["is_normal_cafe_mode"]).is_normal_cafe_mode(db),

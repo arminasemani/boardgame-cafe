@@ -421,6 +421,7 @@ export interface Invoice {
   discount_amount: number;
   final_amount: number;
   points_earned: number;
+  payments?: Array<{ id: number; amount: number; payment_method: string; status: string; reference_code?: string; notes?: string; created_at: string }>;
   is_voided: boolean;
   voided_by_id?: number;
   voided_at?: string;
@@ -640,4 +641,40 @@ export interface LicenseAuditLogItem {
   details?: string | null;
   created_at?: string | null;
   created_at_jalali?: string | null;
+}
+
+export interface PaymentAllocationInput {
+  payment_method: string;
+  amount: number;
+  reference_code?: string;
+}
+
+export interface StaffAccountSummary {
+  employee_id: number;
+  name: string;
+  phone: string;
+  role: string;
+  is_active: boolean;
+  account_balance: number;
+  transactions_count: number;
+  last_transaction_at?: string | null;
+}
+
+export interface StaffAccountTransaction {
+  id: number;
+  employee_id: number;
+  employee_name?: string;
+  invoice_id?: number | null;
+  invoice_number?: string | null;
+  amount: number;
+  old_balance: number;
+  new_balance: number;
+  difference: number;
+  balance_after: number;
+  transaction_type: string;
+  source: string;
+  reason?: string | null;
+  actor_user_id?: number | null;
+  actor_username: string;
+  created_at: string;
 }

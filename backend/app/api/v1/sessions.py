@@ -258,6 +258,8 @@ def checkout_session(
         session_id=session_id,
         staff_user_id=current_user.id,
         payment_method=checkout_in.payment_method,
+        payment_allocations=getattr(checkout_in, "payment_allocations", None),
+        staff_employee_id=getattr(checkout_in, "staff_employee_id", None),
         custom_discount_amount=checkout_in.custom_discount_amount,
         discount_target=getattr(checkout_in, "discount_target", "invoice"),
         discount_type=getattr(checkout_in, "discount_type", "fixed"),

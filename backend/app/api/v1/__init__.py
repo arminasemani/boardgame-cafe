@@ -4,7 +4,7 @@ from app.api.v1 import (
     reservations, customers, products, orders, employees,
     reports, audit, checkouts, settings, invoices, backup,
     inventory, game_services, printers, kitchen_tickets,
-    table_groups, payment_methods, license
+    table_groups, payment_methods, license, staff_accounts
 )
 
 api_router = APIRouter()
@@ -33,3 +33,4 @@ api_router.include_router(game_services.router, prefix="/game-services", tags=["
 api_router.include_router(printers.router, prefix="/printers", tags=["Kitchen Printers"])
 api_router.include_router(kitchen_tickets.router, prefix="/kitchen-tickets", tags=["Kitchen Tickets"])
 api_router.include_router(payment_methods.router, prefix="/payment-methods", tags=["Payment Methods"])
+api_router.include_router(staff_accounts.router, prefix="/staff-accounts", tags=["Staff Accounts"])

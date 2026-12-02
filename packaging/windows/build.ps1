@@ -26,10 +26,13 @@ try {
   # Build on 64-bit Windows with the same Python major/minor you support.
   & $Python -m pip install --upgrade pip pyinstaller
   & $Python -m pip install -r requirements.txt
+  # Ensure pywin32 DLLs (pywintypes / win32print) are registered & verifiable on Windows build host
+  & $Python -c "import win32print; print('win32print OK:', win32print.GetDefaultPrinter() if hasattr(win32print, 'GetDefaultPrinter') else 'ready')"
   & $Python -m PyInstaller --noconfirm --clean --onefile --name backend `
     --paths . --collect-submodules app --collect-submodules uvicorn `
     --collect-all passlib --collect-all bcrypt --collect-all qrcode `
-    --collect-all openpyxl --collect-all PIL `
+    --collect-all openpyxl --collect-all PIL --collect-all pywin32 `
+    --hidden-import win32print --hidden-import win32api --hidden-import pywintypes `
     --hidden-import uvicorn.logging --hidden-import uvicorn.loops `
     --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols `
     --hidden-import uvicorn.protocols.http.h11_impl `

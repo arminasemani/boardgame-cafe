@@ -17,6 +17,7 @@ class Employee(Base):
     deleted_at = Column(DateTime, nullable=True)
     deleted_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     hire_date = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+    account_balance = Column(Float, default=0.0, nullable=False)
     notes = Column(String(500), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 
@@ -24,6 +25,7 @@ class Employee(Base):
     user = relationship("User", foreign_keys=[user_id], back_populates="employee")
     deleted_by = relationship("User", foreign_keys=[deleted_by_id])
     shifts = relationship("EmployeeShift", back_populates="employee", cascade="all, delete-orphan")
+    staff_transactions = relationship("StaffAccountTransaction", back_populates="employee", cascade="all, delete-orphan")
     boardgame_links = relationship(
         "BoardgamePersonnel",
         back_populates="employee",

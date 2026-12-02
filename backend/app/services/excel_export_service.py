@@ -26,7 +26,14 @@ def _extract_invoice_and_items_data(invoices: List[Any]):
         bg_fee = float(getattr(inv, "game_service_fee", 0.0) or 0.0)
         coffee_fee = float(getattr(inv, "orders_fee", 0.0) or 0.0)
         discount = float(getattr(inv, "discount_amount", 0.0) or 0.0)
-        pay_method = getattr(inv, "payment_method", "card") or "card"
+        from app.services.payment_allocation_service import format_payment_breakdown_fa, resolve_payment_method_label
+        pm_rows = format_payment_breakdown_fa(None, inv)
+        if len(pm_rows) > 1:
+            pay_method = " + ".join(f"{r['label']} ({int(round(r['amount'])):,})" for r in pm_rows)
+        elif pm_rows:
+            pay_method = pm_rows[0]["label"]
+        else:
+            pay_method = resolve_payment_method_label(None, getattr(inv, "payment_method", "card"))
         
         invoices_rows.append({
             "number": num,
