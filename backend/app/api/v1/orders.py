@@ -245,6 +245,7 @@ def add_item_to_order(
 def delete_order_item(
     order_id: int,
     item_id: int,
+    notify_kitchen: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
@@ -260,10 +261,20 @@ def delete_order_item(
     if getattr(item, "is_paid", False):
         raise HTTPException(status_code=400, detail="امکان حذف آیتم تسویه‌شده وجود ندارد")
 
+    cancelled_snapshot = {
+        "product_id": item.product_id,
+        "title": item.title,
+        "quantity": int(item.quantity or 1),
+        "notes": getattr(item, "notes", None),
+    }
+    tbl_obj = db.query(CafeTable).filter(CafeTable.id == order.table_id).first() if order.table_id else None
+    table_lbl = tbl_obj.display_name if tbl_obj else f"سفارش #{order.id}"
+
     db.delete(item)
     db.flush()
 
-    order.total_price = sum(it.total_price for it in order.items)
+    remaining_items = db.query(OrderItem).filter(OrderItem.order_id == order.id).all()
+    order.total_price = round(sum(float(it.total_price or 0.0) for it in remaining_items), 2)
     db.commit()
     db.refresh(order)
 
@@ -276,6 +287,23 @@ def delete_order_item(
         details=f"حذف آیتم {item_id} از سفارش {order_id}",
         user_id=current_user.id
     )
+    if notify_kitchen:
+        try:
+            from app.services.kitchen_printer_service import dispatch_cancel_or_transfer_kitchen_receipt
+            dispatch_cancel_or_transfer_kitchen_receipt(
+                db,
+                event_type="cancel",
+                table_label=table_lbl,
+                items=[cancelled_snapshot],
+                actor_name=current_user.full_name or current_user.username,
+                actor_id=current_user.id,
+                table_id=order.table_id,
+                order_id=order.id,
+                reference_number=f"ORD-{order.id}",
+                reason_note="حذف قلم از سفارش میز",
+            )
+        except Exception:
+            pass
     return order
 
 @router.post("/{order_id}/pay", response_model=OrderOut)

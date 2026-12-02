@@ -435,6 +435,7 @@ def resume_table_game(
 @router.post("/{table_id}/cancel")
 def cancel_table_session(
     table_id: int,
+    notify_kitchen: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff_or_above)
 ):
@@ -486,7 +487,19 @@ def cancel_table_session(
         for o in sess_orders:
             if o not in orders_to_del:
                 orders_to_del.append(o)
+    cancel_items_snapshot = []
+    cancel_order_id = None
     for o in orders_to_del:
+        if cancel_order_id is None:
+            cancel_order_id = o.id
+        for it in (o.items or []):
+            if not getattr(it, "is_paid", False) and int(it.quantity or 0) > 0:
+                cancel_items_snapshot.append({
+                    "product_id": it.product_id,
+                    "title": (it.product.persian_name if getattr(it, "product", None) and it.product else getattr(it, "title", None)) or f"آیتم #{it.product_id}",
+                    "quantity": int(it.quantity or 1),
+                    "notes": getattr(it, "notes", None),
+                })
         db.delete(o)
 
     visits = db.query(CustomerVisit).filter(
@@ -507,7 +520,31 @@ def cancel_table_session(
         details=f"لغو و حذف کامل نشست و آزادسازی میز شماره {table.table_number}",
         user_id=current_user.id
     )
-    return {"message": f"میز شماره {table.table_number} با موفقیت لغو و آزاد شد"}
+    kitchen_dispatch = None
+    if notify_kitchen and cancel_items_snapshot:
+        try:
+            from app.services.kitchen_printer_service import dispatch_cancel_or_transfer_kitchen_receipt
+            kitchen_dispatch = dispatch_cancel_or_transfer_kitchen_receipt(
+                db,
+                event_type="cancel",
+                table_label=table.display_name,
+                items=cancel_items_snapshot,
+                actor_name=current_user.full_name or current_user.username,
+                actor_id=current_user.id,
+                table_id=table.id,
+                order_id=None,
+                reference_number=f"ORD-{cancel_order_id}" if cancel_order_id else f"TBL-{table.table_number}",
+                reason_note="لغو کامل میز و سفارشات باز",
+            )
+        except Exception:
+            kitchen_dispatch = {
+                "printers_attempted": 0,
+                "printers_succeeded": 0,
+                "printers_failed": 1,
+                "errors": ["خطا در ارسال فیش لغو سفارش به چاپگر آشپزخانه"],
+                "message": "لغو میز انجام شد، اما ارسال فیش به آشپزخانه ناموفق بود.",
+            }
+    return {"message": f"میز شماره {table.table_number} با موفقیت لغو و آزاد شد", "kitchen_dispatch": kitchen_dispatch}
 
 @router.post("", response_model=TableOut)
 def create_table(
@@ -745,6 +782,20 @@ def transfer_table(
     for v in visits:
         v.table_id = target_table.id
 
+    transfer_items_snapshot = []
+    first_order_id = None
+    for o in orders:
+        if first_order_id is None:
+            first_order_id = o.id
+        for it in (o.items or []):
+            if not getattr(it, "is_paid", False) and int(it.quantity or 0) > 0:
+                transfer_items_snapshot.append({
+                    "product_id": it.product_id,
+                    "title": (it.product.persian_name if getattr(it, "product", None) and it.product else getattr(it, "title", None)) or f"آیتم #{it.product_id}",
+                    "quantity": int(it.quantity or 1),
+                    "notes": getattr(it, "notes", None),
+                })
+
     db.commit()
     if sess_id_result:
         db.refresh(session)
@@ -761,6 +812,33 @@ def transfer_table(
         user_id=current_user.id
     )
 
+    kitchen_dispatch = None
+    if getattr(req, "notify_kitchen", False):
+        try:
+            from app.services.kitchen_printer_service import dispatch_cancel_or_transfer_kitchen_receipt
+            kitchen_dispatch = dispatch_cancel_or_transfer_kitchen_receipt(
+                db,
+                event_type="transfer",
+                table_label=target_table.display_name,
+                items=transfer_items_snapshot,
+                actor_name=current_user.full_name or current_user.username,
+                actor_id=current_user.id,
+                table_id=target_table.id,
+                order_id=first_order_id,
+                source_table_label=source_table.display_name,
+                target_table_label=target_table.display_name,
+                reference_number=f"ORD-{first_order_id}" if first_order_id else f"TBL-{source_table.table_number}",
+                reason_note=req.notes,
+            )
+        except Exception:
+            kitchen_dispatch = {
+                "printers_attempted": 0,
+                "printers_succeeded": 0,
+                "printers_failed": 1,
+                "errors": ["خطا در ارسال فیش انتقال میز به چاپگر آشپزخانه"],
+                "message": "انتقال میز انجام شد، اما ارسال فیش به آشپزخانه ناموفق بود.",
+            }
+
     return {
         "message": f"میز {'غیر بردگیم ' if (is_non_bg and not is_normal_cafe_mode(db)) else ''}شماره {source_table.table_number} با موفقیت به میز شماره {target_table.table_number} منتقل شد",
         "session_id": sess_id_result,
@@ -768,7 +846,8 @@ def transfer_table(
         "target_table_number": target_table.table_number,
         "source_table_id": source_table.id,
         "target_table_id": target_table.id,
-        "status": target_table.status
+        "status": target_table.status,
+        "kitchen_dispatch": kitchen_dispatch,
     }
 
 
@@ -1025,7 +1104,7 @@ def checkout_table_logic(
     if not settled_entries:
         raise HTTPException(status_code=400, detail="هیچ آیتم سفارشی برای تسویه انتخاب نشده است")
 
-    clean_pm = validate_payment_method(db, payload.payment_method or "card")
+    clean_pm = (payload.payment_method or "card").strip()
     from app.services.discount_service import calculate_settlement_discount
     try:
         disc_calc = calculate_settlement_discount(
@@ -1051,6 +1130,19 @@ def checkout_table_logic(
     inv_tax_label = cfg_tax_label if apply_tax else None
     inv_tax_amount = round(taxable_base * (inv_tax_rate / 100.0)) if apply_tax else 0.0
     final_amount = max(0.0, taxable_base + inv_tax_amount)
+
+    from app.services.payment_allocation_service import (
+        resolve_and_validate_payment_allocations,
+        record_invoice_payments_and_staff_account,
+    )
+    clean_pm, validated_allocations, staff_emp = resolve_and_validate_payment_allocations(
+        db,
+        final_amount=final_amount,
+        payment_method=payload.payment_method or "card",
+        payment_allocations=getattr(payload, "payment_allocations", None),
+        staff_employee_id=getattr(payload, "staff_employee_id", None),
+        actor_user_id=current_user_id,
+    )
 
     now = datetime.utcnow()
     timestamp_str = now.strftime("%Y%m%d%H%M%S%f")[:18]
@@ -1117,16 +1209,19 @@ def checkout_table_logic(
         db.add(inv_item)
     db.flush()
 
-    if final_amount > 0:
-        payment = Payment(
-            invoice_id=invoice.id,
-            amount=final_amount,
-            payment_method=clean_pm,
-            status="success",
-            staff_user_id=current_user_id,
-            created_at=now
+    from app.models.user import User as _ActorUser
+    actor_obj = db.query(_ActorUser).filter(_ActorUser.id == current_user_id).first() if current_user_id else None
+    if final_amount > 0 or staff_emp is not None:
+        record_invoice_payments_and_staff_account(
+            db,
+            invoice=invoice,
+            allocations=validated_allocations,
+            staff_employee=staff_emp,
+            actor_user_id=current_user_id,
+            actor_username=actor_obj.username if actor_obj else "system",
+            source="non_boardgame_settlement",
+            now=now,
         )
-        db.add(payment)
 
     if cust_obj and pts > 0:
         from app.services.customer_service import award_customer_points
@@ -1350,10 +1445,11 @@ def print_provisional_table_invoice_html(
 @router.post("/{table_id}/provisional-invoice/print-default")
 def print_provisional_table_invoice_default_printer(
     table_id: int,
+    printer_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_salon_or_above),
 ):
-    """ارسال پیش‌فاکتور موقت (قبل از تسویه) به چاپگر پیش‌فرض فاکتور بدون بستن یا تغییر میز."""
+    """ارسال پیش‌فاکتور موقت (قبل از تسویه) به چاپگر انتخاب‌شده یا پیش‌فرض فاکتور بدون بستن یا تغییر میز."""
     from app.services.kitchen_printer_service import dispatch_provisional_invoice_to_default_printer
     preview = _build_provisional_preview_for_table(db, table_id)
-    return dispatch_provisional_invoice_to_default_printer(db, preview)
+    return dispatch_provisional_invoice_to_default_printer(db, preview, printer_id=printer_id)

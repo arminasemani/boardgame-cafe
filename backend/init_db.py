@@ -31,11 +31,15 @@ def ensure_schema_columns():
                 conn.execute(text("ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS pos_port VARCHAR(100)"))
                 conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS is_invoice_selected BOOLEAN NOT NULL DEFAULT FALSE"))
                 conn.execute(text("ALTER TABLE order_items ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1"))
+                conn.execute(text("ALTER TABLE employees ADD COLUMN IF NOT EXISTS account_balance FLOAT NOT NULL DEFAULT 0"))
+                conn.execute(text("ALTER TABLE payments ADD COLUMN IF NOT EXISTS notes VARCHAR(255)"))
             elif engine.dialect.name == "sqlite":
                 for stmt in [
                     "ALTER TABLE payment_methods ADD COLUMN pos_port VARCHAR(100)",
                     "ALTER TABLE kitchen_printers ADD COLUMN is_invoice_selected BOOLEAN NOT NULL DEFAULT 0",
                     "ALTER TABLE order_items ADD COLUMN version INTEGER NOT NULL DEFAULT 1",
+                    "ALTER TABLE employees ADD COLUMN account_balance FLOAT NOT NULL DEFAULT 0",
+                    "ALTER TABLE payments ADD COLUMN notes VARCHAR(255)",
                 ]:
                     try:
                         conn.execute(text(stmt))

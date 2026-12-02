@@ -195,7 +195,15 @@ def render_unified_invoice_html(
 
     subtotal = float(data.get("subtotal") or 0.0)
     final_amt = float(data.get("final_amount") or 0.0)
-    pm_row = f'<div><strong>روش پرداخت:</strong> {pm_disp}</div>' if (pm_disp and not is_provisional) else ""
+    pm_allocs = data.get("payment_allocations") or []
+    if not is_provisional and len(pm_allocs) > 1:
+        alloc_parts = " | ".join(
+            f"{html.escape(str(a.get('label') or a.get('payment_method') or ''))}: {_fmt_price(a.get('amount'))} تومان"
+            for a in pm_allocs
+        )
+        pm_row = f'<div><strong>روش پرداخت ({_fa(len(pm_allocs))} روش):</strong> {alloc_parts}</div>'
+    else:
+        pm_row = f'<div><strong>روش پرداخت:</strong> {pm_disp}</div>' if (pm_disp and not is_provisional) else ""
     inv_num_row = f'<div><strong>شماره فاکتور:</strong> <span dir="ltr">{inv_num}</span></div>' if not is_provisional else ""
     print_btn = (
         '<div class="actions"><button class="btn" onclick="window.print()">🖨️ چاپ فاکتور</button></div>'

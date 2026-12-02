@@ -26,7 +26,14 @@ export default function DashboardPage() {
   const [clubCustomers, setClubCustomers] = useState<any[]>([]);
   const [savingNbgCustTableId, setSavingNbgCustTableId] = useState<number | null>(null);
   const [tableGroups, setTableGroups] = useState<TableGroup[]>([]);
-  const [activeGroupTab, setActiveGroupTab] = useState<number | 'ALL' | 'UNASSIGNED'>('ALL');
+  const [activeGroupTab, setActiveGroupTab] = useState<number | 'ALL' | 'ACTIVE' | 'UNASSIGNED'>('ALL');
+  const [tableSearch, setTableSearch] = useState('');
+  const [preInvoicePrinterModal, setPreInvoicePrinterModal] = useState<{
+    isOpen: boolean;
+    table: TableVisual | null;
+    printers: any[];
+    printing: boolean;
+  }>({ isOpen: false, table: null, printers: [], printing: false });
   const [cafeName, setCafeName] = useState<string>("کافه بردگیم");
   const [loading, setLoading] = useState(true);
 
@@ -36,19 +43,46 @@ export default function DashboardPage() {
   const [checkoutSessionId, setCheckoutSessionId] = useState<number | null>(null);
   const [checkoutTable, setCheckoutTable] = useState<TableVisual | null>(null);
 
-  async function handlePrintProvisionalInvoice(table: TableVisual) {
+  async function executeProvisionalPrint(table: TableVisual, printerId?: number) {
     try {
-      const res = await api.tables.printProvisionalDefault(table.id);
+      const res = await api.tables.printProvisionalDefault(table.id, printerId);
       if (res?.browser_print) {
         await api.tables.openProvisionalInvoicePrint(table.id);
         if (res?.error) {
           showToast(res.message || 'خطا در چاپگر سخت‌افزاری؛ پیش‌فاکتور در مرورگر باز شد', 'info');
         }
+      } else if (res?.success === false) {
+        showToast(res?.message || 'خطا در چاپ پیش‌فاکتور روی چاپگر انتخاب‌شده', 'error');
       } else {
         showToast(res?.message || `پیش‌فاکتور میز ${toPersianDigits(table.table_number)} چاپ شد`, 'success');
       }
     } catch (err: any) {
       showToast(err?.message || 'خطا در چاپ پیش‌فاکتور میز', 'error');
+    }
+  }
+
+  async function handlePrintProvisionalInvoice(table: TableVisual) {
+    try {
+      const allPrinters = await api.printers.list(true);
+      const thermalInvoicePrinters = (allPrinters || []).filter(
+        (p: any) => p.is_active && p.is_invoice_selected && p.connection_type !== 'browser'
+      );
+      if (thermalInvoicePrinters.length > 1) {
+        setPreInvoicePrinterModal({
+          isOpen: true,
+          table,
+          printers: thermalInvoicePrinters,
+          printing: false,
+        });
+        return;
+      }
+      if (thermalInvoicePrinters.length === 1) {
+        await executeProvisionalPrint(table, thermalInvoicePrinters[0].id);
+        return;
+      }
+      await executeProvisionalPrint(table);
+    } catch {
+      await executeProvisionalPrint(table);
     }
   }
 
@@ -74,11 +108,13 @@ export default function DashboardPage() {
   const [transferSourceTable, setTransferSourceTable] = useState<TableVisual | null>(null);
   const [transferTargetId, setTransferTargetId] = useState<number | ''>('');
   const [transferNotes, setTransferNotes] = useState('');
+  const [transferNotifyKitchen, setTransferNotifyKitchen] = useState(false);
   const [submittingTransfer, setSubmittingTransfer] = useState(false);
 
   function openTransferModal(table: TableVisual) {
     setTransferSourceTable(table);
     setTransferNotes("");
+    setTransferNotifyKitchen(false);
     const available = tables.filter((t) => t.status === "Available" && t.id !== table.id);
     if (available.length > 0) {
       setTransferTargetId(available[0].id);
@@ -96,8 +132,18 @@ export default function DashboardPage() {
 
     setSubmittingTransfer(true);
     try {
-      const res = await api.tables.transfer(transferSourceTable.id, Number(transferTargetId), transferNotes.trim() || undefined);
+      const res = await api.tables.transfer(
+        transferSourceTable.id,
+        Number(transferTargetId),
+        transferNotes.trim() || undefined,
+        transferNotifyKitchen
+      );
       showToast(res.message || "نشست با موفقیت به میز مقصد منتقل شد", "success");
+      if (res?.kitchen_dispatch && res.kitchen_dispatch.printers_failed > 0) {
+        showToast(res.kitchen_dispatch.message || "ارسال فیش انتقال به برخی چاپگرها ناموفق بود", "error");
+      } else if (res?.kitchen_dispatch && res.kitchen_dispatch.printers_succeeded > 0) {
+        showToast(res.kitchen_dispatch.message, "info");
+      }
       setTransferSourceTable(null);
       await loadData();
     } catch (err: any) {
@@ -156,13 +202,21 @@ export default function DashboardPage() {
       : `آیا از آزادسازی میز شماره ${toPersianDigits(table.table_number)} و حذف سفارشات تسویه‌نشده آن اطمینان دارید؟`;
     if (!confirm(confirmMsg)) return;
 
+    const hasOrders = Number(table.unpaid_orders_count || 0) > 0;
+    const notifyKitchen = hasOrders ? confirm('آیا مایل به ارسال فیش لغو سفارش به چاپگرهای آشپزخانه هستید؟') : false;
     try {
-      if (table.current_session_id) {
-        await api.sessions.cancel(table.current_session_id);
+      let res: any;
+      if (table.current_session_id && !notifyKitchen) {
+        res = await api.sessions.cancel(table.current_session_id);
       } else {
-        await api.tables.cancel(table.id);
+        res = await api.tables.cancel(table.id, notifyKitchen);
       }
       showToast(`میز شماره ${table.table_number} با موفقیت لغو و آزاد شد`, 'success');
+      if (res?.kitchen_dispatch && res.kitchen_dispatch.printers_failed > 0) {
+        showToast(res.kitchen_dispatch.message || 'ارسال فیش لغو به چاپگر آشپزخانه ناموفق بود', 'error');
+      } else if (res?.kitchen_dispatch && res.kitchen_dispatch.printers_succeeded > 0) {
+        showToast(res.kitchen_dispatch.message, 'info');
+      }
       await loadData();
     } catch (err: any) {
       showToast(err.message || 'خطا در لغو میز', 'error');
@@ -428,6 +482,18 @@ export default function DashboardPage() {
               همه میزها ({toPersianDigits(tables.length)})
             </button>
 
+            <button
+              type="button"
+              onClick={() => setActiveGroupTab('ACTIVE')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                activeGroupTab === 'ACTIVE'
+                  ? 'bg-rose-700 text-white shadow-xs'
+                  : 'bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200'
+              }`}
+            >
+              میزهای مشغول ({toPersianDigits(tables.filter((t) => t.status === 'Occupied' || t.status === 'Non-boardgame' || t.status === 'غیر بردگیم').length)})
+            </button>
+
             {tableGroups.map((grp) => {
               const countInGroup = tables.filter((t) => t.group_id === grp.id).length;
               return (
@@ -461,8 +527,17 @@ export default function DashboardPage() {
             )}
           </div>
 
-          <div className="text-[11px] text-slate-400 font-medium">
-            تعداد کل میزها: {toPersianDigits(tables.length)}
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={tableSearch}
+              onChange={(e) => setTableSearch(e.target.value)}
+              placeholder="جستجوی میز، مشتری یا بازی..."
+              className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs w-48 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+            />
+            <div className="text-[11px] text-slate-400 font-medium whitespace-nowrap">
+              تعداد کل میزها: {toPersianDigits(tables.length)}
+            </div>
           </div>
         </div>
 
@@ -472,9 +547,23 @@ export default function DashboardPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {tables
               .filter((t) => {
-                if (activeGroupTab === 'ALL') return true;
-                if (activeGroupTab === 'UNASSIGNED') return !t.group_id;
-                return t.group_id === activeGroupTab;
+                const isBusy = t.status === 'Occupied' || t.status === 'Non-boardgame' || t.status === 'غیر بردگیم';
+                if (activeGroupTab === 'ACTIVE' && !isBusy) return false;
+                if (activeGroupTab === 'UNASSIGNED' && t.group_id) return false;
+                if (typeof activeGroupTab === 'number' && t.group_id !== activeGroupTab) return false;
+                const q = tableSearch.trim().toLowerCase();
+                if (q) {
+                  const hay = [
+                    String(t.table_number),
+                    t.name || '',
+                    t.current_customer_name || '',
+                    t.current_boardgame_name || '',
+                  ]
+                    .join(' ')
+                    .toLowerCase();
+                  if (!hay.includes(q)) return false;
+                }
+                return true;
               })
               .map((t) => {
               const isOccupied = t.status === 'Occupied';
@@ -976,6 +1065,65 @@ export default function DashboardPage() {
       )}
 
       {/* Transfer Table Modal Component */}
+      {/* Pre-Invoice Thermal Printer Selection Dialog */}
+      {preInvoicePrinterModal.isOpen && preInvoicePrinterModal.table && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-200 space-y-4 text-xs">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <h3 className="font-black text-sm text-slate-900">
+                انتخاب چاپگر برای چاپ پیش‌فاکتور
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPreInvoicePrinterModal({ isOpen: false, table: null, printers: [], printing: false })}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-slate-600">
+              چند چاپگر حرارتی فاکتور فعال است. چاپگر مورد نظر برای چاپ پیش‌فاکتور میز{' '}
+              <strong>{toPersianDigits(preInvoicePrinterModal.table.table_number)}</strong> را انتخاب کنید:
+            </p>
+            <div className="space-y-2">
+              {preInvoicePrinterModal.printers.map((pr: any) => (
+                <button
+                  key={pr.id}
+                  type="button"
+                  disabled={preInvoicePrinterModal.printing}
+                  onClick={async () => {
+                    const tbl = preInvoicePrinterModal.table!;
+                    setPreInvoicePrinterModal((prev) => ({ ...prev, printing: true }));
+                    await executeProvisionalPrint(tbl, pr.id);
+                    setPreInvoicePrinterModal({ isOpen: false, table: null, printers: [], printing: false });
+                  }}
+                  className="w-full p-3 rounded-xl border border-slate-200 hover:border-amber-400 hover:bg-amber-50/60 flex items-center justify-between transition-all text-right"
+                >
+                  <div>
+                    <div className="font-bold text-slate-900">{pr.name}</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      نوع اتصال: {pr.connection_type === 'os' ? `سیستم‌عامل (${pr.os_printer_name || ''})` : pr.connection_type === 'usb' ? 'USB' : `شبکه (${pr.ip_address || ''})`}
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                    آماده چاپ
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setPreInvoicePrinterModal({ isOpen: false, table: null, printers: [], printing: false })}
+                className="px-4 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold"
+              >
+                انصراف
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {transferSourceTable && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-100 text-xs space-y-4">
@@ -1040,6 +1188,16 @@ export default function DashboardPage() {
                       ))}
                   </select>
                 </div>
+
+                <label className="flex items-center gap-2 p-2.5 bg-amber-50/70 border border-amber-200 rounded-xl cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={transferNotifyKitchen}
+                    onChange={(e) => setTransferNotifyKitchen(e.target.checked)}
+                    className="w-4 h-4 rounded text-amber-800"
+                  />
+                  <span className="font-bold text-amber-950">اطلاع‌رسانی به آشپزخانه (ارسال فیش انتقال میز به چاپگرها)</span>
+                </label>
 
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">

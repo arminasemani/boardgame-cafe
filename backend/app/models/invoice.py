@@ -227,6 +227,7 @@ class Payment(Base):
     payment_method = Column(String(50), default="card", nullable=False)
     status = Column(String(30), default="success", nullable=False)
     reference_code = Column(String(100), nullable=True)
+    notes = Column(String(255), nullable=True)
     staff_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 

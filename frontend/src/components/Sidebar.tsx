@@ -56,6 +56,7 @@ export default function Sidebar() {
 
   const adminNav = [
     { href: '/employees', label: 'پرسنل و شیفت‌ها', icon: '👔' },
+    { href: '/staff-accounts', label: 'حساب پرسنلی', icon: '💳' },
     { href: '/reports', label: 'گزارش‌های تحلیلی', icon: '📈' },
     { href: '/backup', label: 'پشتیبان‌گیری و بازیابی', icon: '💾' },
     ...(isSuper ? [{ href: '/settings', label: 'تنظیمات باشگاه و سیستم', icon: '⚙️' }] : []),

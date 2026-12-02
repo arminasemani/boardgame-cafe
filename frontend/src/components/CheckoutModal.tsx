@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { CheckoutPreview, Customer, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
-import { getStoredUser, canRemoveTableItems } from '@/lib/auth';
+import { getStoredUser, canRemoveTableItems, canAccessManagement } from '@/lib/auth';
 import { useNormalCafeMode } from '@/lib/cafeMode';
 import { toPersianDigits, formatPrice, formatDateTime, toJalaliDisplay } from '@/lib/utils';
 import { groupDisplayInvoiceItems, clampSettlementQuantity } from '@/lib/orderGrouping';
@@ -26,14 +26,23 @@ export default function CheckoutModal({
   onClose,
   onSuccess,
 }: CheckoutModalProps) {
-  const canRemoveItems = canRemoveTableItems(getStoredUser()?.role);
+  const currentUser = getStoredUser();
+  const canRemoveItems = canRemoveTableItems(currentUser?.role);
+  const canUseStaffAccount = canAccessManagement(currentUser?.role);
   const normalCafeMode = useNormalCafeMode();
   const effectiveSessionId = sessionId && sessionId > 0 ? sessionId : (table?.current_session_id || 0);
   const effectiveTableId = table?.id || tableId || 0;
   const [preview, setPreview] = useState<CheckoutPreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(true);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
+  const [paymentMethods, setPaymentMethods] = useState<any[]>([]);
+  const [paymentMode, setPaymentMode] = useState<'single' | 'multi' | 'staff_account'>('single');
+  const [paymentAllocations, setPaymentAllocations] = useState<Array<{ payment_method: string; amount: string }>>([
+    { payment_method: 'card', amount: '' },
+    { payment_method: 'cash', amount: '' },
+  ]);
+  const [staffEmployees, setStaffEmployees] = useState<any[]>([]);
+  const [staffEmployeeId, setStaffEmployeeId] = useState<number | ''>('');
   const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [customDiscount, setCustomDiscount] = useState<number>(0);
   const [discountTarget, setDiscountTarget] = useState<'boardgame' | 'cafe' | 'invoice'>('invoice');
@@ -67,6 +76,12 @@ export default function CheckoutModal({
       setPaymentMethods(activeList);
       if (activeList.length > 0) {
         setPaymentMethod((prev) => prev || activeList[0].code);
+        setPaymentAllocations((prev) =>
+          prev.map((row, idx) => ({
+            ...row,
+            payment_method: row.payment_method || activeList[Math.min(idx, activeList.length - 1)].code,
+          }))
+        );
       }
     }).catch(() => {
       const fallbackList = [
@@ -122,6 +137,9 @@ export default function CheckoutModal({
     if (isOpen && (effectiveSessionId > 0 || effectiveTableId > 0)) {
       loadPreview();
       loadExistingCustomers();
+      if (canUseStaffAccount) {
+        api.employees.list({ is_active: true }).then((emps) => setStaffEmployees(emps || [])).catch(() => {});
+      }
     }
   }, [isOpen, effectiveSessionId, effectiveTableId]);
 
@@ -363,13 +381,59 @@ export default function CheckoutModal({
       showToast(normalCafeMode ? 'لطفاً حداقل تعداد ۱ قلم از سفارش کافه را برای تسویه انتخاب کنید' : 'لطفاً حداقل یک ورودی بازیکن، سفارش کافه یا خدمت بازی را برای تسویه انتخاب کنید', 'error');
       return;
     }
+
+    let checkoutPm = paymentMethod;
+    let checkoutAllocations: Array<{ payment_method: string; amount: number }> | undefined = undefined;
+    let checkoutStaffId: number | undefined = undefined;
+
+    if (paymentMode === 'staff_account') {
+      if (!canUseStaffAccount) {
+        showToast('فقط مدیرکل و مدیرکافه مجاز به ثبت تسویه در حساب پرسنلی هستند', 'error');
+        return;
+      }
+      if (!staffEmployeeId) {
+        showToast('لطفاً پرسنل مورد نظر را برای ثبت در حساب پرسنلی انتخاب کنید', 'error');
+        return;
+      }
+      checkoutPm = 'staff_account';
+      checkoutStaffId = Number(staffEmployeeId);
+    } else if (paymentMode === 'multi') {
+      if (paymentAllocations.length < 2) {
+        showToast('در حالت پرداخت ترکیبی حداقل دو روش پرداخت وارد کنید', 'error');
+        return;
+      }
+      const parsedAllocs: Array<{ payment_method: string; amount: number }> = [];
+      let sumAlloc = 0;
+      for (let i = 0; i < paymentAllocations.length; i++) {
+        const row = paymentAllocations[i];
+        const amt = Number(row.amount);
+        if (!Number.isFinite(amt) || amt <= 0 || !Number.isInteger(amt)) {
+          showToast(`مبلغ ردیف پرداخت ${toPersianDigits(i + 1)} باید عدد صحیح بزرگتر از صفر باشد`, 'error');
+          return;
+        }
+        parsedAllocs.push({ payment_method: row.payment_method, amount: amt });
+        sumAlloc += amt;
+      }
+      if (Math.abs(sumAlloc - finalPayable) > 0.01) {
+        showToast(
+          `مجموع مبالغ پرداخت ترکیبی (${formatPrice(sumAlloc)}) باید دقیقاً برابر با مبلغ قابل پرداخت (${formatPrice(finalPayable)}) باشد`,
+          'error'
+        );
+        return;
+      }
+      checkoutAllocations = parsedAllocs;
+      checkoutPm = 'multi';
+    }
+
     setSubmitting(true);
     try {
       const customerIds = preview?.customers?.map((c) => c.id) || [];
       let res: any;
       if (effectiveSessionId > 0) {
         res = await api.sessions.checkout(effectiveSessionId, {
-          payment_method: paymentMethod,
+          payment_method: checkoutPm,
+          payment_allocations: checkoutAllocations,
+          staff_employee_id: checkoutStaffId,
           custom_discount_amount: calculatedCustomDiscount,
           discount_target: effectiveSessionId > 0 ? discountTarget : 'cafe',
           discount_type: discountType,
@@ -385,7 +449,9 @@ export default function CheckoutModal({
         });
       } else if (effectiveTableId > 0) {
         res = await api.tables.checkout(effectiveTableId, {
-          payment_method: paymentMethod,
+          payment_method: checkoutPm,
+          payment_allocations: checkoutAllocations,
+          staff_employee_id: checkoutStaffId,
           custom_discount_amount: calculatedCustomDiscount,
           discount_target: effectiveSessionId > 0 ? discountTarget : 'cafe',
           discount_type: discountType,
@@ -450,6 +516,8 @@ export default function CheckoutModal({
           notes: res?.notes || notes || undefined,
           is_early_settlement: !isFullSettlement,
           is_non_boardgame: preview?.is_non_boardgame,
+          payment_allocations: checkoutAllocations,
+          staff_employee_name: staffEmployees.find((e) => e.id === Number(staffEmployeeId))?.name,
           trigger_browser_print: shouldBrowserPrint,
         });
       } else {
@@ -482,7 +550,18 @@ export default function CheckoutModal({
     const discountAmount = settledResult.discount_amount || 0;
     const settledMethodCode = settledResult?.payment_method || paymentMethod;
     const matchedMethod = paymentMethods.find((m) => m.code === settledMethodCode);
-    const paymentMethodLabel = matchedMethod ? matchedMethod.name : (settledMethodCode === 'card' ? 'کارت‌خوان بانکی' : (settledMethodCode === 'cash' ? 'وجه نقد' : settledMethodCode));
+    const paymentMethodLabel =
+      settledMethodCode === 'staff_account'
+        ? `حساب پرسنلی${settledResult?.staff_employee_name ? ` (${settledResult.staff_employee_name})` : ''}`
+        : settledMethodCode === 'multi'
+        ? 'پرداخت ترکیبی'
+        : matchedMethod
+        ? matchedMethod.name
+        : settledMethodCode === 'card'
+        ? 'کارت‌خوان بانکی'
+        : settledMethodCode === 'cash'
+        ? 'وجه نقد'
+        : settledMethodCode;
 
     let rowNumber = 1;
 
@@ -660,6 +739,20 @@ export default function CheckoutModal({
                 <span className="font-mono text-base font-black text-emerald-700 print:text-black">{formatPrice(settledResult.final_amount)}</span>
               </div>
 
+              {settledResult?.payment_allocations && settledResult.payment_allocations.length > 1 && (
+                <div className="text-[10px] text-slate-700 print:text-black pt-1 space-y-0.5 border-t border-dashed border-slate-200 print:border-black">
+                  <div className="font-bold">تفکیک پرداخت:</div>
+                  {settledResult.payment_allocations.map((pa: any, idx: number) => {
+                    const mObj = paymentMethods.find((m) => m.code === pa.payment_method);
+                    return (
+                      <div key={idx} className="flex justify-between">
+                        <span>{mObj?.name || pa.payment_method}:</span>
+                        <span className="font-mono font-bold">{formatPrice(pa.amount)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               <div className="flex justify-between items-center text-[11px] text-slate-600 print:text-black pt-1">
                 <span>روش پرداخت: <strong>{paymentMethodLabel}</strong></span>
                 {settledResult.points_earned > 0 && (
@@ -1605,10 +1698,139 @@ export default function CheckoutModal({
               )}
             </div>
 
-            {/* Payment Method */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-2">روش پرداخت:</label>
-              {paymentMethods.length === 0 ? (
+            {/* Payment Method (Single / Multi-Method / Staff Account) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="block text-xs font-bold text-slate-700">روش پرداخت:</label>
+                <div className="flex bg-slate-100 p-0.5 rounded-xl gap-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMode('single')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+                      paymentMode === 'single' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    تک‌روش
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentMode('multi');
+                      if (paymentAllocations.length < 2 && paymentMethods.length > 0) {
+                        setPaymentAllocations([
+                          { payment_method: paymentMethods[0].code, amount: String(Math.round(finalPayable)) },
+                          { payment_method: paymentMethods[Math.min(1, paymentMethods.length - 1)].code, amount: '0' },
+                        ]);
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+                      paymentMode === 'multi' ? 'bg-white text-amber-900 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    پرداخت ترکیبی
+                  </button>
+                  {canUseStaffAccount && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMode('staff_account')}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+                        paymentMode === 'staff_account' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      افزودن به حساب پرسنلی
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {paymentMode === 'staff_account' && canUseStaffAccount ? (
+                <div className="p-3 bg-slate-50 border border-slate-300 rounded-xl space-y-2 text-xs">
+                  <div className="font-bold text-slate-800">
+                    ثبت کل مبلغ قابل پرداخت ({formatPrice(finalPayable)}) در حساب پرسنلی:
+                  </div>
+                  <select
+                    value={staffEmployeeId}
+                    onChange={(e) => setStaffEmployeeId(e.target.value ? Number(e.target.value) : '')}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
+                  >
+                    <option value="">انتخاب پرسنل...</option>
+                    {staffEmployees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} (مانده فعلی: {formatPrice(emp.account_balance || 0)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : paymentMode === 'multi' ? (
+                <div className="p-3 bg-amber-50/50 border border-amber-200 rounded-xl space-y-2 text-xs">
+                  {paymentAllocations.map((row, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <select
+                        value={row.payment_method}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPaymentAllocations((prev) => prev.map((r, i) => (i === idx ? { ...r, payment_method: val } : r)));
+                        }}
+                        className="flex-1 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold"
+                      >
+                        {paymentMethods.map((m) => (
+                          <option key={m.id} value={m.code}>{m.name}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        step={1}
+                        placeholder="مبلغ (تومان)"
+                        value={row.amount}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPaymentAllocations((prev) => prev.map((r, i) => (i === idx ? { ...r, amount: val } : r)));
+                        }}
+                        className="w-36 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono text-xs text-left"
+                        dir="ltr"
+                      />
+                      {paymentAllocations.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setPaymentAllocations((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
+                          title="حذف ردیف"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {(() => {
+                    const allocSum = paymentAllocations.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+                    const diff = Math.round(finalPayable - allocSum);
+                    return (
+                      <div className="flex items-center justify-between pt-1.5 border-t border-amber-200/70 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPaymentAllocations((prev) => [
+                              ...prev,
+                              { payment_method: paymentMethods[0]?.code || 'card', amount: diff > 0 ? String(diff) : '' },
+                            ])
+                          }
+                          className="px-2.5 py-1 bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 rounded-lg font-bold"
+                        >
+                          + افزودن روش پرداخت
+                        </button>
+                        <div className={`font-bold font-mono ${diff === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                          {diff === 0
+                            ? '✓ جمع مبالغ با فاکتور برابر است'
+                            : diff > 0
+                            ? `کسری: ${formatPrice(diff)}`
+                            : `مازاد: ${formatPrice(Math.abs(diff))}`}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              ) : paymentMethods.length === 0 ? (
                 <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-bold text-center">
                   ⚠️ هیچ روش پرداختی در سامانه فعال نیست. لطفاً ابتدا در بخش تنظیمات توسط مدیر ارشد حداقل یک روش پرداخت تعریف فرمایید.
                 </div>

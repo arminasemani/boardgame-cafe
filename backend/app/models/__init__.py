@@ -21,6 +21,7 @@ from app.models.game_service import GameServiceItem, SessionGameService
 from app.models.printer import KitchenPrinter, KitchenTicket, KitchenTicketDispatch
 from app.models.payment_method import PaymentMethod
 from app.models.license import LicenseState, LicenseAuditLog
+from app.models.staff_account import StaffAccountTransaction
 
 __all__ = [
     "Base",
@@ -71,4 +72,5 @@ __all__ = [
     "PaymentMethod",
     "LicenseState",
     "LicenseAuditLog",
+    "StaffAccountTransaction",
 ]

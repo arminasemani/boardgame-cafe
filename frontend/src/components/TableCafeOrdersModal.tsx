@@ -163,10 +163,14 @@ export default function TableCafeOrdersModal({
 
   async function handleDeleteItem(orderId: number, itemId: number) {
     if (!confirm('آیا از حذف این قلم سفارش اطمینان دارید؟')) return;
+    const notifyKitchen = confirm('آیا مایل به ارسال فیش لغو این قلم به چاپگرهای آشپزخانه هستید؟');
     try {
-      await api.orders.deleteItem(orderId, itemId);
+      await api.orders.deleteItem(orderId, itemId, notifyKitchen);
       setHasMadeEdits(true);
-      showToast('آیتم با موفقیت حذف شد', 'success');
+      showToast(
+        notifyKitchen ? 'آیتم حذف شد و درخواست ارسال فیش لغو به آشپزخانه ثبت گردید' : 'آیتم با موفقیت حذف شد',
+        'success'
+      );
       await loadData();
       onSuccess();
     } catch (err: any) {

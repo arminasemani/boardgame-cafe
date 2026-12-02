@@ -120,6 +120,7 @@ class TableVisualOut(TableOut):
 class TableTransferRequest(BaseModel):
     target_table_id: int
     notes: Optional[str] = None
+    notify_kitchen: bool = False
 
 class TableHourlyRateUpdate(BaseModel):
     custom_hourly_rate: Optional[float] = Field(None, ge=0)

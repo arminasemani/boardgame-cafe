@@ -161,8 +161,16 @@ class SessionOut(BaseModel):
         from_attributes = True
         orm_mode = True
 
+class PaymentAllocationInput(BaseModel):
+    payment_method: str
+    amount: float = Field(..., gt=0)
+    reference_code: Optional[str] = None
+
+
 class CheckoutCreate(BaseModel):
     payment_method: str = "card"
+    payment_allocations: Optional[List[PaymentAllocationInput]] = None
+    staff_employee_id: Optional[int] = None
     custom_discount_amount: float = Field(default=0.0, ge=0)
     discount_target: Optional[str] = "invoice"
     discount_type: Optional[str] = "fixed"
