@@ -16,6 +16,7 @@ powershell.exe -NoProfile -Command "exit [int](-not (Test-NetConnection -Compute
 if errorlevel 1 (
   set "PORT=3000"
   set "HOSTNAME=0.0.0.0"
+  set "BACKEND_INTERNAL_URL=http://127.0.0.1:8000"
   start "Boardgame Cafe" /b "%APP_DIR%frontend\node.exe" "%APP_DIR%frontend\server.js" > "%LOG_DIR%\frontend.log" 2>&1
 )
 

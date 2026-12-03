@@ -506,12 +506,23 @@ class TestPosBasicHtml(unittest.TestCase):
         self.assertTrue(is_path_license_exempt("/pos/auth/login", "POST"))
         self.assertFalse(is_path_license_exempt("/pos/api/state", "GET"))
 
-        next_cfg = Path(ROOT_DIR, "frontend", "next.config.js").read_text(encoding="utf-8")
-        self.assertIn('source: "/pos"', next_cfg)
-        self.assertIn('source: "/pos/:path*"', next_cfg)
+        # Next.js App Router /pos Route Handlers (works in both Docker and Windows standalone .exe)
+        pos_route = Path(ROOT_DIR, "frontend", "src", "app", "pos", "route.ts")
+        pos_catch = Path(ROOT_DIR, "frontend", "src", "app", "pos", "[...path]", "route.ts")
+        pos_proxy = Path(ROOT_DIR, "frontend", "src", "app", "pos", "_proxy.ts")
+        self.assertTrue(pos_route.is_file())
+        self.assertTrue(pos_catch.is_file())
+        self.assertTrue(pos_proxy.is_file())
+        proxy_txt = pos_proxy.read_text(encoding="utf-8")
+        self.assertIn("BACKEND_INTERNAL_URL", proxy_txt)
+        self.assertIn("set-cookie", proxy_txt)
 
         cmd_txt = Path(ROOT_DIR, "packaging", "windows", "launcher", "Start Boardgame Cafe.cmd").read_text(encoding="utf-8")
         self.assertIn('set "HOSTNAME=0.0.0.0"', cmd_txt)
+        self.assertIn('set "BACKEND_INTERNAL_URL=http://127.0.0.1:8000"', cmd_txt)
+
+        ps_txt = Path(ROOT_DIR, "packaging", "windows", "build.ps1").read_text(encoding="utf-8")
+        self.assertIn("'.next'", ps_txt)
 
         iss_txt = Path(ROOT_DIR, "packaging", "windows", "installer.iss").read_text(encoding="utf-8")
         self.assertIn("localport=3000", iss_txt)
