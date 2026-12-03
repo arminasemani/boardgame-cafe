@@ -43,6 +43,8 @@ try {
 Push-Location $Frontend
 try {
   npm ci
+  # Clean prior .next output so new routes (/pos) and rewrites are always freshly compiled.
+  Remove-Item -Recurse -Force (Join-Path $Frontend '.next') -ErrorAction SilentlyContinue
   # Rewrites are compiled by Next, so point the production build at the local API.
   $env:BACKEND_INTERNAL_URL = 'http://127.0.0.1:8000'
   npm run build
