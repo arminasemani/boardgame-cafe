@@ -26,7 +26,7 @@ from app.services.session_service import (
     to_utc_naive
 )
 from app.models.game_service import SessionGameService
-from app.services.billing_service import calculate_participant_cost, get_game_service_hourly_price, get_billing_interval_minutes, get_billing_grace_period_minutes, get_tax_settings, get_points_award_rate, recalculate_customer_stats, get_max_billable_hours
+from app.services.billing_service import calculate_participant_cost, get_game_service_hourly_price, get_billing_interval_minutes, get_billing_grace_period_minutes, get_tax_settings, get_points_award_rate, recalculate_customer_stats, get_max_billable_hours, get_currency_mode
 from app.services.audit_service import log_action
 
 def to_utc_naive(dt: Optional[datetime]) -> Optional[datetime]:
@@ -1438,6 +1438,7 @@ def print_provisional_table_invoice_html(
         font_family=tpl_cfg["invoice_font_family"],
         font_size=tpl_cfg["invoice_font_size"],
         paper_width="80mm",
+        currency_mode=get_currency_mode(db),
     )
     return HTMLResponse(content=html_doc)
 

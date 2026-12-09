@@ -12,6 +12,7 @@ final invoices, pre-invoices, and Settings previews.
 import html
 from typing import Any, Dict, List, Optional
 
+from app.core.currency import currency_label, normalize_currency_mode, to_display
 from app.services.discount_service import DISCOUNT_TARGET_LABELS_FA
 from app.services.print_template_service import get_css_font_stack
 
@@ -79,11 +80,19 @@ def render_unified_invoice_html(
     font_family: str = "Vazirmatn",
     font_size: int = 10,
     paper_width: str = "80mm",
+    currency_mode: str = "toman",
 ) -> str:
     """
     Single source-of-truth HTML renderer for final invoices, pre-settlement
     provisional invoices, and Settings invoice preview.
     """
+    currency_mode = normalize_currency_mode(currency_mode)
+    currency_lbl = currency_label(currency_mode)
+
+    def fp(amount: Any) -> str:
+        """Formats a base (Toman) amount in the active display currency."""
+        return _fmt_price(to_display(amount, currency_mode))
+
     css_font = get_css_font_stack(font_family)
     pt = max(8, min(16, int(font_size or 10)))
     is_58 = "58" in str(paper_width)
@@ -121,8 +130,8 @@ def render_unified_invoice_html(
           <td class="col-idx">{_fa(row_idx)}</td>
           <td class="col-title"><strong>ورودی بردگیم</strong></td>
           <td class="col-qty">{_fa(p_count)} نفر</td>
-          <td class="col-num">{_fmt_price(unit_avg)}</td>
-          <td class="col-num col-total">{_fmt_price(game_fee)}</td>
+          <td class="col-num">{fp(unit_avg)}</td>
+          <td class="col-num col-total">{fp(game_fee)}</td>
         </tr>"""
         if 1 <= len(players) <= 6:
             sub_rows = ""
@@ -134,7 +143,7 @@ def render_unified_invoice_html(
                 sub_rows += (
                     f"<tr><td>{pname} ({pmem})</td>"
                     f"<td style='text-align:center;white-space:nowrap;'>{_fa(dur)} {dunit}</td>"
-                    f"<td style='text-align:left;font-weight:700;white-space:nowrap;'>{_fmt_price(pl.get('finalAmount', 0))}</td></tr>"
+                    f"<td style='text-align:left;font-weight:700;white-space:nowrap;'>{fp(pl.get('finalAmount', 0))}</td></tr>"
                 )
             rows_html += f"""
         <tr class="players-subrow">
@@ -159,8 +168,8 @@ def render_unified_invoice_html(
           <td class="col-idx">{_fa(row_idx)}</td>
           <td class="col-title">{title}{note_html}</td>
           <td class="col-qty">{_fa(qty_disp)} عدد</td>
-          <td class="col-num">{_fmt_price(unit_p)}</td>
-          <td class="col-num col-total">{_fmt_price(tot)}</td>
+          <td class="col-num">{fp(unit_p)}</td>
+          <td class="col-num col-total">{fp(tot)}</td>
         </tr>"""
 
     if not rows_html:
@@ -173,7 +182,7 @@ def render_unified_invoice_html(
     tot_disc = float(data.get("discount_amount") or 0.0)
     if mem_disc > 0 or cust_disc > 0:
         if mem_disc > 0:
-            disc_html += f'<div class="summary-row disc-row"><span>تخفیف سطح عضویت باشگاه:</span><span class="num">- {_fmt_price(mem_disc)} تومان</span></div>'
+            disc_html += f'<div class="summary-row disc-row"><span>تخفیف سطح عضویت باشگاه:</span><span class="num">- {fp(mem_disc)} {currency_lbl}</span></div>'
         if cust_disc > 0:
             t_lbl = DISCOUNT_TARGET_LABELS_FA.get(str(data.get("discount_target") or "invoice"), "کل فاکتور")
             d_type = str(data.get("discount_type") or "fixed")
@@ -183,22 +192,22 @@ def render_unified_invoice_html(
                 clbl = f"تخفیف {v_str}٪ روی {t_lbl}:"
             else:
                 clbl = f"تخفیف مبلغ ثابت روی {t_lbl}:"
-            disc_html += f'<div class="summary-row disc-row"><span>{clbl}</span><span class="num">- {_fmt_price(cust_disc)} تومان</span></div>'
+            disc_html += f'<div class="summary-row disc-row"><span>{clbl}</span><span class="num">- {fp(cust_disc)} {currency_lbl}</span></div>'
     elif tot_disc > 0:
-        disc_html = f'<div class="summary-row disc-row"><span>تخفیف (باشگاه مشتریان / ویژه):</span><span class="num">- {_fmt_price(tot_disc)} تومان</span></div>'
+        disc_html = f'<div class="summary-row disc-row"><span>تخفیف (باشگاه مشتریان / ویژه):</span><span class="num">- {fp(tot_disc)} {currency_lbl}</span></div>'
 
     tax_html = ""
     if data.get("tax_enabled") and float(data.get("tax_amount") or 0.0) > 0:
         tlbl = html.escape(str(data.get("tax_label") or "مالیات ارزش افزوده"))
         trate = _fa(data.get("tax_rate") or 0)
-        tax_html = f'<div class="summary-row"><span>{tlbl} ({trate}٪):</span><span class="num">{_fmt_price(data.get("tax_amount"))} تومان</span></div>'
+        tax_html = f'<div class="summary-row"><span>{tlbl} ({trate}٪):</span><span class="num">{fp(data.get("tax_amount"))} {currency_lbl}</span></div>'
 
     subtotal = float(data.get("subtotal") or 0.0)
     final_amt = float(data.get("final_amount") or 0.0)
     pm_allocs = data.get("payment_allocations") or []
     if not is_provisional and len(pm_allocs) > 1:
         alloc_parts = " | ".join(
-            f"{html.escape(str(a.get('label') or a.get('payment_method') or ''))}: {_fmt_price(a.get('amount'))} تومان"
+            f"{html.escape(str(a.get('label') or a.get('payment_method') or ''))}: {fp(a.get('amount'))} {currency_lbl}"
             for a in pm_allocs
         )
         pm_row = f'<div><strong>روش پرداخت ({_fa(len(pm_allocs))} روش):</strong> {alloc_parts}</div>'
@@ -301,10 +310,10 @@ def render_unified_invoice_html(
       <tbody>{rows_html}</tbody>
     </table>
     <div class="summary">
-      <div class="summary-row"><span>جمع کل:</span><span class="num">{_fmt_price(subtotal)} تومان</span></div>
+      <div class="summary-row"><span>جمع کل:</span><span class="num">{fp(subtotal)} {currency_lbl}</span></div>
       {disc_html}
       {tax_html}
-      <div class="summary-row grand"><span>{"مبلغ قابل پرداخت (پیش‌فاکتور):" if is_provisional else "مبلغ قابل پرداخت:"}</span><span class="num">{_fmt_price(final_amt)} تومان</span></div>
+      <div class="summary-row grand"><span>{"مبلغ قابل پرداخت (پیش‌فاکتور):" if is_provisional else "مبلغ قابل پرداخت:"}</span><span class="num">{fp(final_amt)} {currency_lbl}</span></div>
     </div>
     <div class="footer-note">
       {"این برگ پیش‌فاکتور موقت قبل از تسویه است و میز همچنان باز می‌باشد." if is_provisional else "از حضور شما سپاسگزاریم — به امید دیدار مجدد"}

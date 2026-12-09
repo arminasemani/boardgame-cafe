@@ -30,6 +30,8 @@ except ImportError:
     def format_datetime_shamsi(dt: Optional[datetime.datetime]) -> str:
         return dt.strftime("%Y/%m/%d %H:%M") if dt else ""
 
+from app.core.currency import currency_label, normalize_currency_mode, to_display
+
 
 # ============================================================================
 # PURE-PYTHON PERSIAN / ARABIC CONTEXTUAL SHAPING & BIDI VISUAL ORDERING
@@ -1130,7 +1132,13 @@ def dispatch_ticket_to_printers(
     }
 
 
-def format_invoice_receipt_text(inv: Any, cafe_name: str = "کافه بردگیم") -> str:
+def format_invoice_receipt_text(inv: Any, cafe_name: str = "کافه بردگیم", currency_mode: str = "toman") -> str:
+    mode = normalize_currency_mode(currency_mode)
+    cur_lbl = currency_label(mode)
+
+    def money(x: Any) -> str:
+        return f"{int(round(to_display(x, mode))):,}"
+
     now_str = format_datetime_shamsi(getattr(inv, "created_at", None) or datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
     lines = [
         "========================================",
@@ -1146,24 +1154,24 @@ def format_invoice_receipt_text(inv: Any, cafe_name: str = "کافه بردگی�
     for item in grouped_inv_items:
         q_raw = float(item.get("quantity") or 1)
         qty_val = int(q_raw) if q_raw.is_integer() else q_raw
-        price_val = f"{int(round(float(item.get('total_price') or 0))):,}".translate(_ASCII_TO_PERSIAN_DIGITS)
+        price_val = money(item.get("total_price")).translate(_ASCII_TO_PERSIAN_DIGITS)
         note_suffix = f" [{item['notes']}]" if item.get("notes") else ""
-        lines.append(f"{item['title']}{note_suffix} — {str(qty_val).translate(_ASCII_TO_PERSIAN_DIGITS)} عدد: {price_val} تومان")
+        lines.append(f"{item['title']}{note_suffix} — {str(qty_val).translate(_ASCII_TO_PERSIAN_DIGITS)} عدد: {price_val} {cur_lbl}")
     from app.services.payment_allocation_service import format_payment_breakdown_fa
     pm_rows = format_payment_breakdown_fa(None, inv)
     pm_lines = []
     if len(pm_rows) > 1 or (pm_rows and pm_rows[0]["payment_method"] == "staff_account"):
         pm_lines.append("جزئیات پرداخت:")
         for pr in pm_rows:
-            amt_fa = f"{int(round(float(pr['amount'] or 0))):,}".translate(_ASCII_TO_PERSIAN_DIGITS)
-            pm_lines.append(f"  - {pr['label']}: {amt_fa} تومان")
+            amt_fa = money(pr.get("amount")).translate(_ASCII_TO_PERSIAN_DIGITS)
+            pm_lines.append(f"  - {pr['label']}: {amt_fa} {cur_lbl}")
     elif pm_rows:
         pm_lines.append(f"روش پرداخت: {pm_rows[0]['label']}")
     lines.extend([
         "----------------------------------------",
-        f"جمع کل: {f'{int(round(float(inv.subtotal or 0))):,}'.translate(_ASCII_TO_PERSIAN_DIGITS)} تومان",
-        f"تخفیف: {f'{int(round(float(inv.discount_amount or 0))):,}'.translate(_ASCII_TO_PERSIAN_DIGITS)} تومان",
-        f"مبلغ قابل پرداخت: {f'{int(round(float(inv.final_amount or 0))):,}'.translate(_ASCII_TO_PERSIAN_DIGITS)} تومان",
+        f"جمع کل: {money(inv.subtotal).translate(_ASCII_TO_PERSIAN_DIGITS)} {cur_lbl}",
+        f"تخفیف: {money(inv.discount_amount).translate(_ASCII_TO_PERSIAN_DIGITS)} {cur_lbl}",
+        f"مبلغ قابل پرداخت: {money(inv.final_amount).translate(_ASCII_TO_PERSIAN_DIGITS)} {cur_lbl}",
         *pm_lines,
         "========================================",
         f"از همراهی شما سپاسگزاریم • {cafe_name}",
@@ -1262,7 +1270,10 @@ def dispatch_invoice_to_default_printer(db: Any, invoice: Any) -> Dict[str, Any]
 
     cafe_name_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
     cafe_name = cafe_name_row.value if cafe_name_row and cafe_name_row.value else "کافه بردگیم"
-    receipt_text = format_invoice_receipt_text(invoice, cafe_name=cafe_name)
+    from app.services.billing_service import get_currency_mode
+    receipt_text = format_invoice_receipt_text(
+        invoice, cafe_name=cafe_name, currency_mode=get_currency_mode(db)
+    )
     p_width = getattr(printer, "paper_width", "80mm") or "80mm"
 
     inv_font_family, inv_font_size = None, None
@@ -1355,8 +1366,14 @@ def dispatch_pos_or_invoice_fallback(db: Any, invoice: Any, payment_method_code:
     return dispatch_invoice_to_default_printer(db, invoice)
 
 
-def format_provisional_invoice_receipt_text(preview: Dict[str, Any], cafe_name: str = "کافه بردگیم", normal_cafe_mode: bool = False) -> str:
+def format_provisional_invoice_receipt_text(preview: Dict[str, Any], cafe_name: str = "کافه بردگیم", normal_cafe_mode: bool = False, currency_mode: str = "toman") -> str:
     """Formats a pre-settlement provisional invoice (پیش‌فاکتور) for thermal printing."""
+    mode = normalize_currency_mode(currency_mode)
+    cur_lbl = currency_label(mode)
+
+    def money(x: Any) -> str:
+        return f"{int(round(to_display(x, mode))):,}"
+
     now_str = format_datetime_shamsi(datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
     table_label = preview.get("table_name") or f"میز {preview.get('table_number', '')}"
     lines = [
@@ -1370,11 +1387,11 @@ def format_provisional_invoice_receipt_text(preview: Dict[str, Any], cafe_name: 
     ]
     game_fee = float(preview.get("game_fee") or 0.0)
     if game_fee > 0 and not normal_cafe_mode:
-        lines.append(f"ورودی بردگیم: {int(round(game_fee)):,} تومان")
+        lines.append(f"ورودی بردگیم: {money(game_fee)} {cur_lbl}")
     for gs in (preview.get("game_services_items") or []):
         title = gs.get("title") or gs.get("name") or "خدمت بازی"
         amt = float(gs.get("total_price") or 0.0)
-        lines.append(f"{title}: {int(round(amt)):,} تومان")
+        lines.append(f"{title}: {money(amt)} {cur_lbl}")
     from app.services.order_grouping_service import group_invoice_items_for_display
     raw_prov_orders = [
         {
@@ -1394,19 +1411,19 @@ def format_provisional_invoice_receipt_text(preview: Dict[str, Any], cafe_name: 
         qty = int(q_raw) if q_raw.is_integer() else q_raw
         amt = float(git.get("total_price") or 0.0)
         note_suffix = f" [{git['notes']}]" if git.get("notes") else ""
-        lines.append(f"{git['title']}{note_suffix} — {qty} عدد: {int(round(amt)):,} تومان")
+        lines.append(f"{git['title']}{note_suffix} — {qty} عدد: {money(amt)} {cur_lbl}")
 
     lines.append("----------------------------------------")
     subtotal = float(preview.get("subtotal") or 0.0)
     disc = float(preview.get("discount_amount") or 0.0)
     tax_amt = float(preview.get("tax_amount") or 0.0)
     final_amt = float(preview.get("final_amount") or 0.0)
-    lines.append(f"جمع کل: {int(round(subtotal)):,} تومان")
+    lines.append(f"جمع کل: {money(subtotal)} {cur_lbl}")
     if disc > 0:
-        lines.append(f"تخفیف: - {int(round(disc)):,} تومان")
+        lines.append(f"تخفیف: - {money(disc)} {cur_lbl}")
     if tax_amt > 0:
-        lines.append(f"مالیات: {int(round(tax_amt)):,} تومان")
-    lines.append(f"مبلغ قابل پرداخت: {int(round(final_amt)):,} تومان")
+        lines.append(f"مالیات: {money(tax_amt)} {cur_lbl}")
+    lines.append(f"مبلغ قابل پرداخت: {money(final_amt)} {cur_lbl}")
     lines.append("========================================")
     lines.append("این برگ پیش‌فاکتور موقت است و تسویه نشده است.")
     return "\n".join(lines).translate(_ASCII_TO_PERSIAN_DIGITS) + "\n"
@@ -1458,7 +1475,10 @@ def dispatch_provisional_invoice_to_default_printer(db: Any, preview: Dict[str, 
 
     cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
     cafe_name = cafe_row.value if cafe_row and cafe_row.value else "کافه بردگیم"
-    receipt_text = format_provisional_invoice_receipt_text(preview, cafe_name=cafe_name)
+    from app.services.billing_service import get_currency_mode
+    receipt_text = format_provisional_invoice_receipt_text(
+        preview, cafe_name=cafe_name, currency_mode=get_currency_mode(db)
+    )
     p_width = getattr(printer, "paper_width", "80mm") or "80mm"
 
     inv_font_family, inv_font_size = None, None

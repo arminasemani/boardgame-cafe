@@ -29,7 +29,8 @@ from app.services.billing_service import (
     get_billing_grace_period_minutes,
     get_tax_settings,
     get_points_award_rate,
-    get_max_billable_hours
+    get_max_billable_hours,
+    get_currency_mode
 )
 from app.services.session_service import to_utc_naive
 from app.services.audit_service import log_action
@@ -1857,6 +1858,7 @@ def print_invoice_html(
         font_family=tpl_cfg["invoice_font_family"],
         font_size=tpl_cfg["invoice_font_size"],
         paper_width="80mm",
+        currency_mode=get_currency_mode(db),
     )
     return HTMLResponse(content=html_doc)
 

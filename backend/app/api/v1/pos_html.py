@@ -39,6 +39,7 @@ from app.schemas.session import CheckoutCreate, SessionCreate
 from app.schemas.table import NonBoardgameCustomerRequest, TableTransferRequest
 from app.services.audit_service import log_action
 from app.services.cafe_mode_service import is_normal_cafe_mode
+from app.services.billing_service import get_currency_mode
 
 router = APIRouter()
 
@@ -356,6 +357,7 @@ def pos_get_state(db: Session = Depends(get_db), current_user: User = Depends(_r
     return {
         "cafe_name": cafe_name,
         "normal_cafe_mode": normal_mode,
+        "currency_mode": get_currency_mode(db),
         "user": {
             "id": current_user.id,
             "username": current_user.username,
@@ -1172,6 +1174,7 @@ _POS_HTML = r"""<!DOCTYPE html>
   <script type="text/javascript">
   (function () {
     var state = null;
+    var currencyMode = 'toman';
     var activeTab = 'UNPAID';
     var selectedTableId = null;
     var tableDetail = null;
@@ -1204,10 +1207,14 @@ _POS_HTML = r"""<!DOCTYPE html>
       return s.replace(/[0-9]/g, function (d) { return fa[parseInt(d, 10)]; });
     }
 
+    function currencyLabel() { return currencyMode === 'rial' ? 'ریال' : 'تومان'; }
+    function toDisplayMoney(num) { var n = Number(num || 0); return currencyMode === 'rial' ? n * 10 : n; }
+    function toBaseMoney(num) { var n = Number(num || 0); return currencyMode === 'rial' ? n / 10 : n; }
+
     function fmtPrice(num) {
-      var n = Math.round(Number(num || 0));
+      var n = Math.round(toDisplayMoney(num));
       var parts = String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-      return toFaDigits(parts) + ' تومان';
+      return toFaDigits(parts) + ' ' + currencyLabel();
     }
 
     function esc(s) {
@@ -1392,6 +1399,7 @@ _POS_HTML = r"""<!DOCTYPE html>
           return;
         }
         state = data;
+        currencyMode = (data && data.currency_mode === 'rial') ? 'rial' : 'toman';
         el('topTitle').innerHTML = esc(data.cafe_name || 'POS سبک');
         el('loginView').style.display = 'none';
         el('topActions').style.display = 'block';
@@ -1742,7 +1750,7 @@ _POS_HTML = r"""<!DOCTYPE html>
         h += '<option value="' + esc(pm.code) + '"' + pmSel + '>' + esc(pm.name) + '</option>';
       }
       h += '</select></div>';
-      h += '<div class="field"><label>تخفیف دستی (تومان):</label><input id="settleDisc" type="number" class="input" value="' + esc(pendingSettleDisc || '0') + '" min="0" oninput="onFormInput()" /></div>';
+      h += '<div class="field"><label>تخفیف دستی (' + currencyLabel() + '):</label><input id="settleDisc" type="number" class="input" value="' + esc(pendingSettleDisc || '0') + '" min="0" oninput="onFormInput()" /></div>';
       h += '<button type="button" class="btn btn-green" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posSettle(' + d.table_id + ')">تسویه کامل و ثبت فاکتور</button>';
       h += '</div>';
 
@@ -2056,7 +2064,7 @@ _POS_HTML = r"""<!DOCTYPE html>
       }
       captureFormInputs();
       var pm = el('settlePm').value;
-      var disc = Number(el('settleDisc').value || 0);
+      var disc = toBaseMoney(Number(el('settleDisc').value || 0));
       busyFlag = true;
       renderTableDetail();
       apiCall('POST', '/pos/api/tables/' + tableId + '/settle', {
