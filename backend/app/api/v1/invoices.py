@@ -248,7 +248,7 @@ def export_invoices_excel(
         )
 
     invoices = query.order_by(desc(Invoice.created_at)).all()
-    excel_bytes = build_invoices_excel(invoices, export_type=export_type)
+    excel_bytes = build_invoices_excel(invoices, export_type=export_type, currency_mode=get_currency_mode(db))
 
     filename = f"invoices_report_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.xlsx"
     return StreamingResponse(

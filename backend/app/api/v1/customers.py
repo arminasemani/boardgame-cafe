@@ -23,6 +23,7 @@ from app.services.customer_service import (
     is_subscription_membership_level,
     remove_customer_paid_level,
 )
+from app.services.billing_service import get_currency_mode
 from app.services.audit_service import log_action
 
 router = APIRouter()
@@ -379,7 +380,7 @@ def export_customers_excel(
             "benefits": l.benefits,
         })
 
-    xlsx_bytes = build_customers_excel(cust_rows, lvl_rows)
+    xlsx_bytes = build_customers_excel(cust_rows, lvl_rows, currency_mode=get_currency_mode(db))
     filename = f"club_customers_{datetime.utcnow().strftime('%Y%m%d_%H%M')}.xlsx"
     return StreamingResponse(
         io.BytesIO(xlsx_bytes),
