@@ -4,6 +4,11 @@ name: Build Windows Installer
 # so no local Windows machine or VM is required.
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional: also publish a Release with this tag (e.g. v1.4.1)'
+        required: false
+        type: string
   push:
     branches: [ main, 2.0.0 ]
     tags: [ 'v*' ]
@@ -78,9 +83,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish a GitHub Release (tag builds only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      # Attaches the freshly built Setup.exe straight from the runner to a
+      # Release. No artifact download step is needed: the file already exists
+      # in packaging/windows/output on this machine.
+      - name: Publish a GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
           files: packaging/windows/output/*.exe
           generate_release_notes: true
