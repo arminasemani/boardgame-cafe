@@ -491,6 +491,7 @@ def preview_print_template_endpoint(
             font_size=int(use_size),
             paper_width=paper_width,
             normal_cafe_mode=is_normal_cafe_mode(db),
+            currency_mode=get_currency_mode(db),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

@@ -208,6 +208,7 @@ def render_print_preview_html(
     font_size: int,
     paper_width: str = "80mm",
     normal_cafe_mode: bool = False,
+    currency_mode: str = "toman",
 ) -> str:
     """
     Delegates directly to the real production renderers (receipt_renderer & invoice_renderer)
@@ -239,4 +240,5 @@ def render_print_preview_html(
         font_family=validate_font_family(font_family),
         font_size=pt,
         paper_width=paper_width,
+        currency_mode=currency_mode,
     )
