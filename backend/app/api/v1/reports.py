@@ -10,6 +10,7 @@ from app.services.excel_export_service import (
     build_popular_cafe_items_excel,
     build_tables_report_excel
 )
+from app.services.billing_service import get_currency_mode
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, or_
 
@@ -752,7 +753,7 @@ def export_tables_report_excel(
                     "final_amount": round(float(inv.final_amount or 0.0), 2),
                 })
         detailed_table_sessions.sort(key=lambda x: (x["table_number"], -x["invoice_id"]))
-        excel_bytes = build_tables_report_excel(sessions_per_table, detailed_table_sessions, normal_cafe_mode=True)
+        excel_bytes = build_tables_report_excel(sessions_per_table, detailed_table_sessions, normal_cafe_mode=True, currency_mode=get_currency_mode(db))
         filename = f"cafe_tables_report_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.xlsx"
         return StreamingResponse(
             io.BytesIO(excel_bytes),
@@ -810,7 +811,7 @@ def export_tables_report_excel(
 
     detailed_table_sessions.sort(key=lambda x: (x["table_number"], -x["session_id"]))
 
-    excel_bytes = build_tables_report_excel(sessions_per_table, detailed_table_sessions)
+    excel_bytes = build_tables_report_excel(sessions_per_table, detailed_table_sessions, currency_mode=get_currency_mode(db))
     filename = f"tables_report_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.xlsx"
     return StreamingResponse(
         io.BytesIO(excel_bytes),
@@ -1144,7 +1145,7 @@ def export_popular_cafe_reports_excel(
     items_list = data["top_selling_items"]
     categories_list = data["top_categories"]
 
-    excel_bytes = build_popular_cafe_items_excel(items_list, categories_list)
+    excel_bytes = build_popular_cafe_items_excel(items_list, categories_list, currency_mode=get_currency_mode(db))
     filename = f"popular_cafe_items_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.xlsx"
     return StreamingResponse(
         io.BytesIO(excel_bytes),

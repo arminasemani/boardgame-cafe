@@ -3,7 +3,11 @@ import datetime
 from typing import List, Any, Dict
 import xml.sax.saxutils
 
-def _extract_invoice_and_items_data(invoices: List[Any]):
+from app.core.currency import currency_label, normalize_currency_mode, to_display
+
+
+def _extract_invoice_and_items_data(invoices: List[Any], currency_mode: str = "toman"):
+    mode = normalize_currency_mode(currency_mode)
     invoices_rows = []
     items_rows = []
 
@@ -23,13 +27,13 @@ def _extract_invoice_and_items_data(invoices: List[Any]):
         else:
             table_str = "—"
 
-        bg_fee = float(getattr(inv, "game_service_fee", 0.0) or 0.0)
-        coffee_fee = float(getattr(inv, "orders_fee", 0.0) or 0.0)
-        discount = float(getattr(inv, "discount_amount", 0.0) or 0.0)
+        bg_fee = to_display(float(getattr(inv, "game_service_fee", 0.0) or 0.0), mode)
+        coffee_fee = to_display(float(getattr(inv, "orders_fee", 0.0) or 0.0), mode)
+        discount = to_display(float(getattr(inv, "discount_amount", 0.0) or 0.0), mode)
         from app.services.payment_allocation_service import format_payment_breakdown_fa, resolve_payment_method_label
         pm_rows = format_payment_breakdown_fa(None, inv)
         if len(pm_rows) > 1:
-            pay_method = " + ".join(f"{r['label']} ({int(round(r['amount'])):,})" for r in pm_rows)
+            pay_method = " + ".join(f"{r['label']} ({int(round(to_display(r['amount'], mode))):,})" for r in pm_rows)
         elif pm_rows:
             pay_method = pm_rows[0]["label"]
         else:
@@ -56,7 +60,7 @@ def _extract_invoice_and_items_data(invoices: List[Any]):
                 cat = "Cafe" if it.get("item_type") == "product" else "Boardgame"
                 q = float(it.get("quantity", 1.0) or 1.0)
                 qty_val = int(q) if q.is_integer() else round(q, 1)
-                u_price = float(it.get("unit_price", 0.0) or 0.0)
+                u_price = to_display(float(it.get("unit_price", 0.0) or 0.0), mode)
                 item_label = it.get("title", "آیتم")
                 if it.get("notes") and cat == "Cafe":
                     item_label = f"{item_label} ({it['notes']})"
@@ -339,8 +343,8 @@ def _build_pure_python(invoices_rows, items_rows, export_type="all") -> bytes:
     return buf.getvalue()
 
 
-def build_invoices_excel(invoices: List[Any], export_type: str = "all") -> bytes:
-    inv_rows, itm_rows = _extract_invoice_and_items_data(invoices)
+def build_invoices_excel(invoices: List[Any], export_type: str = "all", currency_mode: str = "toman") -> bytes:
+    inv_rows, itm_rows = _extract_invoice_and_items_data(invoices, currency_mode=currency_mode)
     try:
         return _build_with_openpyxl(inv_rows, itm_rows, export_type=export_type)
     except ImportError:
@@ -439,7 +443,9 @@ def build_boardgames_report_excel(game_stats: List[Dict[str, Any]], completed_se
     return buf.getvalue()
 
 
-def build_popular_cafe_items_excel(items_list: List[Dict[str, Any]], categories_list: List[Dict[str, Any]]) -> bytes:
+def build_popular_cafe_items_excel(items_list: List[Dict[str, Any]], categories_list: List[Dict[str, Any]], currency_mode: str = "toman") -> bytes:
+    mode = normalize_currency_mode(currency_mode)
+    cur_lbl = currency_label(mode)
     import openpyxl
     from openpyxl.worksheet.table import Table, TableStyleInfo
     from openpyxl.utils import get_column_letter
@@ -452,8 +458,8 @@ def build_popular_cafe_items_excel(items_list: List[Dict[str, Any]], categories_
     ws1.views.sheetView[0].rightToLeft = False
 
     headers1 = [
-        "رتبه", "نام آیتم کافه", "دسته‌بندی منو", "قیمت واحد (تومان)",
-        "تعداد سفارش / فروش", "مجموع درآمد (تومان)", "سهم از کل فروش (درصد)", "وضعیت موجودی"
+        "رتبه", "نام آیتم کافه", "دسته‌بندی منو", f"قیمت واحد ({cur_lbl})",
+        "تعداد سفارش / فروش", f"مجموع درآمد ({cur_lbl})", "سهم از کل فروش (درصد)", "وضعیت موجودی"
     ]
     ws1.append(headers1)
 
@@ -466,9 +472,9 @@ def build_popular_cafe_items_excel(items_list: List[Dict[str, Any]], categories_
                 idx,
                 it.get("title", "—"),
                 it.get("category", "عمومی"),
-                float(it.get("price", 0.0)),
+                to_display(float(it.get("price", 0.0)), mode),
                 qty_val,
-                float(it.get("revenue", 0.0)),
+                to_display(float(it.get("revenue", 0.0)), mode),
                 float(it.get("percentage_of_cafe_sales", 0.0)),
                 avail_str
             ])
@@ -496,7 +502,7 @@ def build_popular_cafe_items_excel(items_list: List[Dict[str, Any]], categories_
     ws2.views.sheetView[0].rightToLeft = False
 
     headers2 = [
-        "رتبه", "دسته‌بندی منو", "تعداد کل سفارشات", "مجموع درآمد (تومان)", "سهم از کل فروش (درصد)"
+        "رتبه", "دسته‌بندی منو", "تعداد کل سفارشات", f"مجموع درآمد ({cur_lbl})", "سهم از کل فروش (درصد)"
     ]
     ws2.append(headers2)
 
@@ -508,7 +514,7 @@ def build_popular_cafe_items_excel(items_list: List[Dict[str, Any]], categories_
                 idx,
                 c.get("category", "عمومی"),
                 c_qty_val,
-                float(c.get("revenue", 0.0)),
+                to_display(float(c.get("revenue", 0.0)), mode),
                 float(c.get("percentage", 0.0))
             ])
     else:
@@ -538,7 +544,10 @@ def build_tables_report_excel(
     tables_stats: List[Dict[str, Any]],
     detailed_sessions: List[Dict[str, Any]],
     normal_cafe_mode: bool = False,
+    currency_mode: str = "toman",
 ) -> bytes:
+    mode = normalize_currency_mode(currency_mode)
+    cur_lbl = currency_label(mode)
     import openpyxl
     from openpyxl.worksheet.table import Table, TableStyleInfo
     from openpyxl.utils import get_column_letter
@@ -551,7 +560,7 @@ def build_tables_report_excel(
         ws1.views.sheetView[0].rightToLeft = True
         headers1 = [
             "شماره میز", "ظرفیت (نفر)", "وضعیت فعلی میز",
-            "تعداد سرویس / فاکتور", "مجموع فروش کافه (تومان)", "میانگین هر فاکتور (تومان)"
+            "تعداد سرویس / فاکتور", f"مجموع فروش کافه ({cur_lbl})", f"میانگین هر فاکتور ({cur_lbl})"
         ]
         ws1.append(headers1)
         cafe_status_map = {
@@ -571,8 +580,8 @@ def build_tables_report_excel(
                     int(t.get("capacity", 4)),
                     st,
                     int(t.get("sessions_count", 0)),
-                    float(t.get("total_revenue", 0.0)),
-                    float(t.get("avg_revenue", 0.0)),
+                    to_display(float(t.get("total_revenue", 0.0)), mode),
+                    to_display(float(t.get("avg_revenue", 0.0)), mode),
                 ])
         else:
             ws1.append(["میز —", 0, "—", 0, 0.0, 0.0])
@@ -591,7 +600,7 @@ def build_tables_report_excel(
 
         ws2 = wb.create_sheet(title="ریز فاکتورهای میزها")
         ws2.views.sheetView[0].rightToLeft = True
-        ws2.append(["شماره میز", "شماره فاکتور", "نام مشتری", "تاریخ و ساعت", "فروش کافه (تومان)", "مبلغ نهایی (تومان)"])
+        ws2.append(["شماره میز", "شماره فاکتور", "نام مشتری", "تاریخ و ساعت", f"فروش کافه ({cur_lbl})", f"مبلغ نهایی ({cur_lbl})"])
         if detailed_sessions:
             for s in detailed_sessions:
                 ws2.append([
@@ -599,8 +608,8 @@ def build_tables_report_excel(
                     s.get("invoice_id", "—"),
                     s.get("customer_name", "مهمان کافه"),
                     s.get("created_at", "—"),
-                    float(s.get("cafe_revenue", 0.0)),
-                    float(s.get("final_amount", 0.0)),
+                    to_display(float(s.get("cafe_revenue", 0.0)), mode),
+                    to_display(float(s.get("final_amount", 0.0)), mode),
                 ])
         else:
             ws2.append(["میز —", "—", "هیچ فاکتوری ثبت نشده است", "—", 0.0, 0.0])
@@ -877,12 +886,15 @@ def build_employee_shifts_excel(
 def build_customers_excel(
     customers: List[Dict[str, Any]],
     levels: List[Dict[str, Any]],
+    currency_mode: str = "toman",
 ) -> bytes:
     """
     Builds a 2-sheet RTL Persian .xlsx workbook:
       Sheet 1: لیست مشتریان باشگاه
       Sheet 2: سطوح عضویت باشگاه
     """
+    mode = normalize_currency_mode(currency_mode)
+    cur_lbl = currency_label(mode)
     import io
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -921,7 +933,7 @@ def build_customers_excel(
         "امتیاز",
         "تعداد حضور",
         "ساعت بازی",
-        "مجموع خرید (تومان)",
+        f"مجموع خرید ({cur_lbl})",
         "تاریخ عضویت (شمسی)",
         "توضیحات",
     ]
@@ -956,7 +968,7 @@ def build_customers_excel(
             int(cust.get("points") or 0),
             int(cust.get("total_visits") or 0),
             round(float(cust.get("total_game_hours") or 0.0), 1),
-            int(round(float(cust.get("total_spending") or 0.0))),
+            int(round(to_display(float(cust.get("total_spending") or 0.0), mode))),
             format_date_shamsi(reg_dt) if reg_dt else "—",
             cust.get("notes") or "—",
         ]
@@ -1013,7 +1025,7 @@ def build_customers_excel(
         ws2.row_dimensions[r].height = 21
         tt = lvl.get("tier_type") or "points"
         if tt == "purchase":
-            cond = f"{int(round(float(lvl.get('min_spend') or 0))):,} تومان"
+            cond = f"{int(round(to_display(float(lvl.get('min_spend') or 0), mode))):,} {cur_lbl}"
         elif tt == "attendance":
             per = "هفته" if lvl.get("visit_period") == "week" else "ماه"
             cond = f"حداقل {int(lvl.get('min_visits') or 0)} حضور در {per}"

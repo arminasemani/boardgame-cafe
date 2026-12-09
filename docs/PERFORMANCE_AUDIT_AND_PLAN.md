@@ -1,0 +1,604 @@
+# Performance Audit & Improvement Plan
+
+**Status:** Proposed — no code changes made yet  
+**Audit date:** 2026-12-10  
+**Scope:** FastAPI backend, Next.js frontend, startup/local-dev flow, database access, packaging  
+**Goal:** Make the application start faster, respond faster, and stay smooth under normal café usage (multiple tablets/phones polling while staff use the dashboard).
+
+> Line numbers in this document are from the audit date and may drift as the code changes. Treat them as pointers, not permanent anchors.
+
+---
+
+## 1. Executive summary
+
+The application is functionally complete, but the hot paths do far more work than they need to:
+
+1. **Every non-exempt API request writes to the database and to a clock-mirror file** as part of licence enforcement.
+2. **`GET /tables/visual` performs writes, commits, and N+1 queries on every poll** (one reservation query per café table, plus lazy relationship loads).
+3. **`GET /reports/dashboard` recalculates and self-heals data on every poll**, including per-invoice commits.
+4. **The frontend requests `/settings` 5–9+ times per page** because multiple components mount the same `useNormalCafeMode()` hook independently.
+5. **The database is missing indexes on several frequently filtered columns.**
+6. **JSON responses are uncompressed**, and the UI blocks first paint on an external Google Fonts import.
+7. **Startup repeats schema work** (`create_all` + ~36 `ALTER TABLE` statements at import, plus `alembic upgrade` and `init_db.py` on every container start).
+
+Fixing items 1–4 should produce the largest perceived improvement with relatively contained changes. Items 5–9 are follow-up hardening and quality-of-life work.
+
+---
+
+## 2. Baseline measurements
+
+Measured against the local PostgreSQL database used by the project (not SQLite).
+
+**Dataset at the time of measurement:**
+
+| Entity | Count |
+|---|---:|
+| Café tables | 89 |
+| Active game sessions | 0 |
+| Session participants | 542 |
+| Invoices | 379 |
+| Orders | 353 |
+| Order items | 1,114 |
+| Reservations | 1 |
+
+**Handler timings (application logic only; excludes HTTP/JSON encoding and middleware):**
+
+| Endpoint / operation | SQL queries | Median time | Notes |
+|---|---:|---:|---|
+| `GET /api/v1/tables/visual` | **111** | **~400 ms** | 89 reservation SELECTs (one per table) plus relationship loads. |
+| `GET /api/v1/reports/dashboard` | **49** | **130–370 ms** | Includes data "healing" and commits. |
+| `GET /api/v1/settings` | **20** | **~74 ms** | Called 5–9+ times per page by the client. |
+| Backend import (`import app.main`) | — | **~5–6.6 s** | Before uvicorn accepts traffic. |
+| `alembic upgrade head` (already at head) | — | **~3.6 s** | Run on every container start. |
+| `python init_db.py` (existing DB) | — | **~2.3 s** | Run on every container start. |
+| `GET /tables/visual` response size | — | **69 KB → 3 KB gzip** | Empty table grid; grows with active sessions/orders. |
+
+**Important:** these numbers were captured with **zero active sessions**. The N+1 behaviour means latency and query counts grow substantially with real concurrent table activity.
+
+### How the numbers were produced
+
+Query counts were captured with SQLAlchemy's `before_cursor_execute` event; latency was measured around direct handler calls. See [Appendix A](#appendix-a-reproducing-the-baseline) for the script.
+
+---
+
+## 3. Work items
+
+### P0 — Highest impact, do first
+
+#### P0-1. Cache licence evaluation and stop per-request writes
+
+- [ ] Implement licence status caching and throttled watermark updates.
+
+**Problem**
+
+[`LicenseEnforcementMiddleware`](../backend/app/services/license_service.py#L705-L748) runs on every non-exempt API request. It:
+
+- opens a second database session (`SessionLocal()`),
+- loads the `LicenseState` row,
+- verifies the Ed25519 signature,
+- advances `last_seen_utc` with `db.commit()`,
+- writes the clock-mirror file.
+
+Because wall-clock time advances continuously, the write branch at [`license_service.py#L477-L482`](../backend/app/services/license_service.py#L477-L482) runs on virtually every request. A normal read therefore performs a database write and a file write/fsync. This adds latency, creates lock contention, grows the WAL, and on SQLite can cause `database is locked`.
+
+**Proposed change**
+
+1. Cache the evaluated licence result in-process for 30–60 seconds (keyed by the licence token hash and relevant settings).
+2. Advance the `last_seen_utc` watermark at most once per 60 seconds, not on every request.
+3. Do not write the mirror file on GET requests if the watermark has not materially changed.
+4. Combine middleware checks into a single ASGI middleware and a single DB session per request, rather than `BaseHTTPMiddleware` + separate session in each middleware.
+5. Keep the safe-fail behaviour for genuine licence errors; only change the caching/write strategy.
+
+**Acceptance criteria**
+
+- A read-only API request performs **zero writes** when the cached licence is fresh and the watermark interval has not elapsed.
+- Licence expiry, invalid signature, product mismatch, installation mismatch, and clock-tamper behaviour still work.
+- Under 20 concurrent read requests, no `database is locked` errors on SQLite and no licence-related write spikes on Postgres.
+- Benchmark: licence check overhead below ~0.5 ms per request after cache warm-up.
+
+**Files**
+
+- [`backend/app/services/license_service.py`](../backend/app/services/license_service.py)
+- [`backend/app/main.py`](../backend/app/main.py) (middleware registration order)
+
+---
+
+#### P0-2. Make `/tables/visual` read-only and bulk-loaded
+
+- [ ] Remove cleanup writes from the GET handler.
+- [ ] Replace per-table queries with bulk queries.
+- [ ] Load settings once per request.
+- [ ] Add a lightweight summary endpoint for dashboard polling.
+
+**Problem**
+
+[`get_visual_tables`](../backend/app/api/v1/tables.py#L53) is polled every 20 seconds by the dashboard, yet it is not a read-only endpoint:
+
+- It deletes cancelled/leftover orders and unconditionally commits before returning data ([`tables.py#L58-L82`](../backend/app/api/v1/tables.py#L58-L82)).
+- It runs one reservation query per café table ([`tables.py#L102`](../backend/app/api/v1/tables.py#L102)); with 89 tables that is 89 SELECTs.
+- It lazy-loads `session.segments`, `session.participants`, `session.customer`, `order.items`, `item.product`, and more for each table/session.
+- It calls `get_billing_grace_period_minutes(db)` inside the participant loop ([`tables.py#L233`](../backend/app/api/v1/tables.py#L233)); each billing helper queries several `app_settings` keys one by one ([`billing_service.py`](../backend/app/services/billing_service.py#L12-L20), [`billing_service.py#L96-L157`](../backend/app/services/billing_service.py#L96-L157)).
+- It also calls `is_normal_cafe_mode(db)` inside the table loop for non-boardgame tables.
+
+**Proposed change**
+
+1. Move cancelled-order cleanup out of the GET path. Options:
+   - perform it when cancelling/closing a table or session,
+   - run it in a periodic maintenance job,
+   - expose it as an explicit admin maintenance endpoint.
+2. Bulk-load data in a small fixed number of queries:
+   - all tables ordered by number,
+   - active sessions for those tables,
+   - participants and segments for those sessions,
+   - unpaid orders and order items for those sessions,
+   - upcoming reservations for the relevant tables,
+   - all required settings in one `IN` query.
+3. Compute participant billing in memory with values loaded once.
+4. Add `GET /tables/summary` for dashboard polling: table id/number/status, active session duration, player count, unpaid order count/total, and reservation alert data. Leave the full billing breakdown for the table detail view.
+5. If needed, short-TTL cache the computed visual payload (1–2 seconds) so simultaneous clients do not each recompute it.
+
+**Acceptance criteria**
+
+- Query count for 89 tables with no active sessions drops from **111 to < 10**.
+- Query count with 30 active sessions grows roughly with the number of bulk queries, not linearly with tables/participants.
+- Handler latency target: **< 50 ms** for 89 tables, excluding HTTP encoding.
+- `GET` no longer changes database state; verify by comparing row counts before and after repeated calls.
+- The full table UI still shows participants, billing, game segments, reservations, and unpaid orders correctly.
+
+**Files**
+
+- [`backend/app/api/v1/tables.py`](../backend/app/api/v1/tables.py)
+- [`backend/app/services/billing_service.py`](../backend/app/services/billing_service.py)
+- [`backend/app/schemas/table.py`](../backend/app/schemas/table.py)
+- [`frontend/src/app/page.tsx`](../frontend/src/app/page.tsx) (switch dashboard to summary endpoint)
+- [`frontend/src/app/tables/page.tsx`](../frontend/src/app/tables/page.tsx)
+- [`frontend/src/app/orders/page.tsx`](../frontend/src/app/orders/page.tsx)
+- [`frontend/src/lib/api.ts`](../frontend/src/lib/api.ts)
+
+---
+
+#### P0-3. Make the dashboard aggregate-based and side-effect free
+
+- [ ] Replace ORM loops with SQL aggregates where possible.
+- [ ] Remove per-invoice commits from the request path.
+- [ ] Move self-healing to startup/maintenance.
+- [ ] Add a short result cache.
+
+**Problem**
+
+[`get_dashboard_stats`](../backend/app/api/v1/reports.py#L34) loads today's paid invoices as ORM objects, traverses relationships, mutates session/participant status, and commits per invoice when game-service totals need adjusting ([`reports.py#L169-L181`](../backend/app/api/v1/reports.py#L169-L181)). It is polled every 20 seconds and currently issues **49 queries** even with little data.
+
+**Proposed change**
+
+1. Compute revenue, visit counts, and sales totals with SQL `SUM`/`COUNT`/`GROUP BY` queries.
+2. Eager-load only the relationships needed for response fields; avoid walking every invoice item in Python.
+3. Remove "healing" writes from the GET path. Move them to:
+   - a one-time startup reconciliation, or
+   - a scheduled maintenance job.
+4. Cache the response for 5–10 seconds, or reuse the same aggregate service as the reports page.
+5. Ensure `is_normal_cafe_mode`, share-rate settings, and reservation counts are read once per request.
+
+**Acceptance criteria**
+
+- Query count for the dashboard drops from **49 to < 15**.
+- Handler latency target: **< 30 ms** with current data.
+- Repeated dashboard calls do not modify data.
+- Dashboard numbers match the reports/invoices pages for the same day.
+
+**Files**
+
+- [`backend/app/api/v1/reports.py`](../backend/app/api/v1/reports.py)
+- [`backend/app/services/billing_service.py`](../backend/app/services/billing_service.py)
+- [`frontend/src/app/page.tsx`](../frontend/src/app/page.tsx)
+
+---
+
+#### P0-4. Fetch `/settings` once per page, not once per component
+
+- [ ] Add a root settings/cafe-mode/currency provider.
+- [ ] Remove duplicate `api.settings.get()` calls from individual components.
+- [ ] Add a backend settings cache and single-query loader.
+
+**Problem**
+
+[`useNormalCafeMode()`](../frontend/src/lib/cafeMode.ts#L44-L73) calls `api.settings.get()` on every hook mount. The hook is used in 14 files, including:
+
+- [`Header.tsx`](../frontend/src/components/Header.tsx)
+- [`Sidebar.tsx`](../frontend/src/components/Sidebar.tsx)
+- [`MobileBottomNav.tsx`](../frontend/src/components/MobileBottomNav.tsx)
+- [`AppGuard.tsx`](../frontend/src/components/AppGuard.tsx)
+- each page component
+
+The Header and the page also request settings directly. A normal page therefore makes at least 5–7 identical `/settings` requests on mount; pages with mounted modals make more. Each request currently costs ~20 SQL queries and ~74 ms.
+
+The same duplication exists for currency bootstrapping in [`CurrencyProvider.tsx`](../frontend/src/components/CurrencyProvider.tsx).
+
+**Proposed change**
+
+1. Backend:
+   - Load all settings needed by the UI in one `AppSetting.key.in_([...])` query.
+   - Cache the assembled settings dict for 30 seconds.
+   - Invalidate the cache when settings are updated.
+2. Frontend:
+   - Create one `SettingsProvider` (or extend `CurrencyProvider`) in [`layout.tsx`](../frontend/src/app/layout.tsx).
+   - Expose `settings`, `normalCafeMode`, and `currencyMode` via context.
+   - Change `useNormalCafeMode()` to read from context instead of fetching.
+   - Remove direct `api.settings.get()` calls from Header and page components; use the context value.
+3. Optionally adopt SWR/React Query so repeated requests are deduplicated and cached automatically.
+
+**Acceptance criteria**
+
+- A page mount triggers **one** `/settings` request, not 5+.
+- Navigating between pages does not refetch settings unless the cache is stale or settings changed.
+- `normal_cafe_mode` still updates immediately after the settings page toggles it (broadcast + cache invalidation).
+- Backend `GET /settings` drops from 20 queries to ≤ 3 queries (excluding cache hits).
+
+**Files**
+
+- [`frontend/src/lib/cafeMode.ts`](../frontend/src/lib/cafeMode.ts)
+- [`frontend/src/components/CurrencyProvider.tsx`](../frontend/src/components/CurrencyProvider.tsx)
+- [`frontend/src/components/Header.tsx`](../frontend/src/components/Header.tsx)
+- [`frontend/src/components/AppGuard.tsx`](../frontend/src/components/AppGuard.tsx)
+- [`frontend/src/app/layout.tsx`](../frontend/src/app/layout.tsx)
+- [`frontend/src/app/page.tsx`](../frontend/src/app/page.tsx)
+- [`backend/app/api/v1/settings.py`](../backend/app/api/v1/settings.py)
+- [`backend/app/services/billing_service.py`](../backend/app/services/billing_service.py)
+
+---
+
+### P1 — Important follow-up
+
+#### P1-1. Add database indexes and tune connection settings
+
+- [ ] Add an Alembic migration for missing indexes.
+- [ ] Enable SQLite WAL and busy timeout.
+- [ ] Remove unnecessary SQLite pool ping/recycle.
+- [ ] Make the SQLite fallback an explicit opt-in.
+
+**Missing indexes observed**
+
+- `orders(session_id)` and `orders(table_id)` — not indexed, despite frequent filtering.
+- `game_sessions(status)` — frequently filtered for `active`.
+- `cafe_tables(status)` — filtered for `Available`/`Occupied`/`Non-boardgame`.
+- `reservations(status)` — filtered for `Pending`/`Confirmed`.
+- A composite index for the invoices report query, e.g. `invoices(created_at, is_deleted, is_voided, payment_status)`.
+
+**Connection configuration**
+
+[`database.py`](../backend/app/core/database.py#L19-L40):
+
+- `pool_pre_ping=True` and `pool_recycle=300` are applied to SQLite too; unnecessary for a local file DB.
+- No SQLite `journal_mode=WAL` or `busy_timeout`, which increases lock errors under concurrent writes.
+- The Postgres connection failure silently falls back to a fresh SQLite database. This can hide configuration errors and make the app appear to "lose" data. Make the fallback an explicit `ALLOW_SQLITE_FALLBACK` setting.
+
+**Acceptance criteria**
+
+- `EXPLAIN` on the main report/table queries uses indexes rather than sequential scans.
+- Concurrent write test on SQLite completes without `database is locked`.
+- Starting with an unavailable Postgres and no explicit fallback fails with a clear error instead of switching databases silently.
+
+**Files**
+
+- [`backend/app/models/order.py`](../backend/app/models/order.py)
+- [`backend/app/models/session.py`](../backend/app/models/session.py)
+- [`backend/app/models/table.py`](../backend/app/models/table.py)
+- [`backend/app/models/reservation.py`](../backend/app/models/reservation.py)
+- [`backend/alembic/versions/`](../backend/alembic/versions/)
+- [`backend/app/core/database.py`](../backend/app/core/database.py)
+
+---
+
+#### P1-2. Enable gzip response compression
+
+- [ ] Add `GZipMiddleware` to the FastAPI app.
+
+**Evidence**
+
+`GET /tables/visual` returns ~69 KB of JSON for 89 empty tables; gzip reduces it to ~3 KB. With active sessions, orders, and participants the payload is larger.
+
+**Proposed change**
+
+Add `fastapi.middleware.gzip.GZipMiddleware` with `minimum_size=1000` and a sensible compression level. Ensure the Next.js proxy forwards `Accept-Encoding` and does not decompress/recompress unnecessarily.
+
+**Acceptance criteria**
+
+- `curl -H 'Accept-Encoding: gzip'` shows `Content-Encoding: gzip` and a substantially smaller transfer size for large JSON responses.
+- No double-compression or broken responses through the Next.js rewrite.
+
+**Files**
+
+- [`backend/app/main.py`](../backend/app/main.py)
+
+---
+
+#### P1-3. Improve frontend delivery and rendering
+
+- [ ] Self-host Vazirmatn and remove the external font import.
+- [ ] Dynamically import the QR scanner and heavy modals.
+- [ ] Split the largest page files into components.
+- [ ] Add request caching/deduplication.
+- [ ] Pause polling when the tab is hidden.
+- [ ] Consider virtualization for large table lists.
+
+**Details**
+
+1. [`globals.css`](../frontend/src/app/globals.css#L1) imports Vazirmatn from `fonts.googleapis.com`. This is render-blocking and often unavailable on café networks or from Iran. Use `next/font/local` with the font files served by the app, and preload the main weights.
+2. [`qrDecoder.ts`](../frontend/src/lib/qrDecoder.ts) is a large pure-TypeScript decoder. It is reachable through `QrScannerModal`, which is statically imported by the dashboard, tables page, and several modals. Load the scanner (and decoder) with `next/dynamic` only when the user opens it.
+3. Dynamic-import modal components that are not needed for initial render:
+   - `CheckoutModal`
+   - `TableCafeOrdersModal`
+   - `TablePlayersModal`
+   - `ChangeGameModal`
+   - `QrScannerModal`
+4. Split monolithic pages into tab/modal subcomponents:
+   - [`invoices/page.tsx`](../frontend/src/app/invoices/page.tsx) — ~4,400 lines
+   - [`settings/page.tsx`](../frontend/src/app/settings/page.tsx) — ~2,100 lines
+   - [`CheckoutModal.tsx`](../frontend/src/components/CheckoutModal.tsx) — ~1,900 lines
+5. Adopt SWR/React Query for caching, deduplication, retry policy, and background refresh.
+6. Poll only when visible:
+   - use `document.visibilityState`,
+   - pause intervals on `visibilitychange`,
+   - consider increasing the dashboard interval from 20s to 30–60s or using SSE/WebSocket for live updates.
+7. For 89+ tables, consider virtualizing the grid or rendering per table group on demand.
+
+**Acceptance criteria**
+
+- No external network request to Google Fonts during startup.
+- Character rendering does not flash from Tahoma to Vazirmatn; no layout shift from font loading.
+- QR scanner code is absent from the initial page chunk (verify in the Next.js build output/network panel).
+- Modals' JS is loaded on first open.
+- Polling stops while the tab is hidden.
+- Initial JS bundle for the dashboard/tables route is measurably smaller.
+
+**Files**
+
+- [`frontend/src/app/globals.css`](../frontend/src/app/globals.css)
+- [`frontend/src/app/layout.tsx`](../frontend/src/app/layout.tsx)
+- [`frontend/src/lib/qrDecoder.ts`](../frontend/src/lib/qrDecoder.ts)
+- [`frontend/src/components/QrScannerModal.tsx`](../frontend/src/components/QrScannerModal.tsx)
+- [`frontend/src/app/page.tsx`](../frontend/src/app/page.tsx)
+- [`frontend/src/app/tables/page.tsx`](../frontend/src/app/tables/page.tsx)
+- [`frontend/src/app/invoices/page.tsx`](../frontend/src/app/invoices/page.tsx)
+- [`frontend/src/app/settings/page.tsx`](../frontend/src/app/settings/page.tsx)
+- [`frontend/next.config.js`](../frontend/next.config.js)
+
+---
+
+#### P1-4. Speed up startup and packaging
+
+- [ ] Remove duplicate schema creation/ALTER logic from app import.
+- [ ] Run migrations only when needed.
+- [ ] Avoid reinstalling dependencies on every local start.
+- [ ] Use `npm ci` and a multi-stage Docker build.
+- [ ] Switch PyInstaller from `--onefile` to `--onedir`.
+
+**Details**
+
+1. [`main.py`](../backend/app/main.py#L13-L103) runs `Base.metadata.create_all` plus ~36 `ALTER TABLE` statements at import. This duplicates Alembic and `init_db.py`, adds ~90 ms locally, and makes schema drift/order-dependent behaviour harder to reason about. Remove it; keep schema changes in Alembic only.
+2. [`backend/Dockerfile`](../backend/Dockerfile#L20) runs `alembic upgrade head && python init_db.py` on every container start. Even at head, Alembic takes ~3.6 s and `init_db.py` ~2.3 s. Options:
+   - run migrations as a separate init/update step,
+   - gate them behind a schema-version marker,
+   - at minimum avoid running them when nothing changed.
+3. [`local.sh`](../local.sh#L101-L105) runs `pip install -r requirements.txt` on every launch. Add a requirements hash/stamp check, or use `uv sync` for near-instant repeat installs.
+4. Backend Docker image installs `build-essential`, `libpq-dev`, `libffi-dev`, `libssl-dev`, and `pkg-config`; most dependencies ship wheels. Use a multi-stage or slimmer runtime image.
+5. Frontend Docker uses `npm install` and ships full `node_modules`. Use `npm ci`, build in a builder stage, and run the standalone output with `node server.js`.
+6. [`packaging/windows/build.ps1`](../packaging/windows/build.ps1#L31) builds PyInstaller with `--onefile`, which unpacks to a temp directory on every launch and triggers antivirus scans. `--onedir` starts substantially faster.
+
+**Acceptance criteria**
+
+- `import app.main` no longer executes DDL or `create_all`.
+- Starting an already-migrated environment does not spend seconds re-running migrations/seed checks.
+- Repeated `./local.sh` starts skip dependency installation when requirements are unchanged.
+- Windows installer launches in a few seconds rather than tens of seconds.
+- No functional regression in fresh-install and upgrade paths.
+
+**Files**
+
+- [`backend/app/main.py`](../backend/app/main.py)
+- [`backend/Dockerfile`](../backend/Dockerfile)
+- [`frontend/Dockerfile`](../frontend/Dockerfile)
+- [`local.sh`](../local.sh)
+- [`backend/init_db.py`](../backend/init_db.py)
+- [`backend/alembic.ini`](../backend/alembic.ini)
+- [`packaging/windows/build.ps1`](../packaging/windows/build.ps1)
+
+---
+
+### P2 — Cleanup and reproducibility
+
+#### P2-1. Fix repository hygiene
+
+- [ ] Add a proper `.gitignore`.
+- [ ] Remove tracked `node_modules`, `__pycache__`, `.DS_Store`, database files, and local licence files from Git.
+- [ ] Remove the unused root-level Next.js dependency tree, or convert the repo to a workspace.
+
+**Evidence**
+
+- `node_modules` is tracked: **10,404 files, ~329 MB**.
+- 111 `__pycache__` files are tracked; additional `.pyc` files are untracked.
+- `.DS_Store` files are tracked at multiple levels.
+- `backend/boardgame_cafe.db`, `cafe-001.lic`, and `kaafe-keyghobad.lic` are tracked.
+- The root `package.json` declares Next 16 / React 19 while the frontend uses Next 14 / React 18, and root `node_modules` is committed. This is confusing and risks running the wrong toolchain if commands are executed from the repo root.
+
+**Proposed change**
+
+- Add `.gitignore` entries for `node_modules/`, `.next/`, `__pycache__/`, `*.pyc`, `.DS_Store`, `*.db`, `*.lic`, build output, and local env files as appropriate.
+- Run `git rm -r --cached` for the offending paths (do not delete local copies).
+- Decide whether root `package.json` is needed. If not, remove it; if yes, use npm/pnpm workspaces so each app resolves its own toolchain.
+- Replace tracked database/licence fixtures with explicit seed/test fixtures or documented setup steps.
+
+**Acceptance criteria**
+
+- A fresh clone is small and does not include build artifacts or secrets.
+- `git status` is clean after a normal build/test run.
+- Running frontend commands always uses the frontend's Next version.
+
+---
+
+#### P2-2. Pin dependencies and remove unused drivers
+
+- [ ] Lock backend and frontend dependency versions.
+- [ ] Remove duplicate Postgres drivers if only one is used.
+
+**Details**
+
+[`requirements.txt`](../backend/requirements.txt) uses open-ended `>=` ranges for FastAPI, Pydantic, SQLAlchemy, etc. The audit environment resolved to FastAPI 0.162 + Pydantic 2.12 + SQLAlchemy 2.1.6, which produced Pydantic v1 compatibility warnings. Reproducible installs matter for startup performance and build stability.
+
+Also, both `psycopg2-binary` and `psycopg[binary]` are listed, but the app constructs `postgresql+psycopg2` URLs. Keeping both increases install size and image build time.
+
+**Proposed change**
+
+- Generate a locked requirements file (uv/pip-tools) and install from it.
+- Keep only the Postgres driver actually used.
+- Pin Node/Next versions and commit the lockfile.
+- Add a backend import smoke test to CI so import-time regressions are caught.
+
+**Acceptance criteria**
+
+- Fresh backend install is reproducible.
+- No Pydantic v1/v2 deprecation warnings at startup.
+- CI install time and image size are reduced.
+
+**Files**
+
+- [`backend/requirements.txt`](../backend/requirements.txt)
+- [`backend/app/core/database.py`](../backend/app/core/database.py)
+- [`frontend/package.json`](../frontend/package.json)
+- [`.github/workflows/build-windows-installer.yml`](../.github/workflows/build-windows-installer.yml)
+
+---
+
+## 4. Suggested implementation order
+
+| Phase | Work | Why first |
+|---|---|---|
+| 1 | P0-1 licence cache/no-write | Removes a write from every request; low risk, high leverage. |
+| 2 | P0-2 `/tables/visual` rewrite + summary endpoint | Biggest per-poll latency and the dominant N+1 source. |
+| 3 | P0-3 dashboard aggregation | Second-biggest polled endpoint; removes request-path writes. |
+| 4 | P0-4 settings provider + backend cache | Cuts duplicated page-load traffic by 5–9×. |
+| 5 | P1-1 indexes + SQLite tuning | Prevents regressions as data grows. |
+| 6 | P1-2 gzip, P1-3 frontend delivery | Large perceived improvement on slow/mobile networks. |
+| 7 | P1-4 startup/packaging | Improves first-run and Windows installer experience. |
+| 8 | P2 cleanup/pinning | Long-term maintainability and CI speed. |
+
+**Recommended first PR scope:** P0-1 + P0-4 backend cache + P0-2 summary endpoint. This is contained enough to review and gives immediate wins on every page.
+
+---
+
+## 5. Verification plan
+
+### 5.1 Query-count regression checks
+
+Add tests that assert query counts for the hottest endpoints using the SQLAlchemy event listener in Appendix A:
+
+- `/tables/visual`: currently 111 queries; target **< 10** with 89 tables and no sessions.
+- `/reports/dashboard`: currently 49 queries; target **< 15**.
+- `/settings`: currently 20 queries; target **≤ 3** (uncached) and **0** (cached).
+
+Keep these as coarse thresholds, not exact counts, to avoid brittle tests.
+
+### 5.2 Latency targets
+
+On the current dataset, measured at the handler level:
+
+| Endpoint | Current | Target |
+|---|---:|---:|
+| `/tables/visual` | ~400 ms | < 50 ms |
+| `/tables/summary` | n/a | < 15 ms |
+| `/reports/dashboard` | 130–370 ms | < 30 ms |
+| `/settings` (uncached) | ~74 ms | < 20 ms |
+
+Also measure end-to-end through the Next.js proxy, because that adds latency and may affect compression/caching.
+
+### 5.3 Concurrency and locking
+
+- Hit the dashboard and table endpoints from 10–20 concurrent clients for 60 seconds.
+- Verify no errors, no `database is locked` on SQLite, and stable Postgres connections.
+- Confirm no unexpected writes occur during read-only polling (compare `pg_stat` write counters or enable SQL logging briefly).
+
+### 5.4 Correctness checks
+
+- Repeated `GET /tables/visual` calls do not change row counts or order/payment statuses.
+- Dashboard totals still match invoices/reports for the same day.
+- Licence tests still pass:
+  - valid licence,
+  - missing licence,
+  - expired licence,
+  - invalid signature,
+  - wrong product/installation,
+  - clock rollback detection.
+- Normal Café Mode still blocks the intended routes and API paths.
+- Settings changes still propagate to all open pages.
+
+### 5.5 Frontend checks
+
+- Build and inspect route chunks; confirm QR scanner and heavy modals are not in the initial dashboard/tables chunk.
+- Throttle network to Slow 3G in DevTools; measure first contentful paint and time to interactive before/after.
+- Verify no request to `fonts.googleapis.com`.
+- Verify polling stops when the tab is hidden and resumes on focus.
+
+---
+
+## 6. Risks and notes
+
+- **Licence caching must not weaken enforcement.** Cache only a successful evaluation, keep a short TTL, and continue to verify signature/expiry on refresh. Clock-tamper checks must still run even when cached, or be given a separate, cheap check.
+- **Removing the SQLite fallback can break local setups.** Introduce an explicit setting and document migration steps before changing the default.
+- **Self-healing writes may be relied upon by historical data.** Move them carefully, back up first, and add reconciliation logs/tests.
+- **The 89-table dataset is not huge.** The N+1 pattern is the problem, not raw data volume; fixes should scale to hundreds of tables and dozens of active sessions.
+- **Polling frequency has a direct cost.** Even after optimization, every connected tablet polls. Consider visibility-based polling and, later, server-sent events for live table status.
+- **Do not disable React Strict Mode to hide double effects.** It only affects development, and its double-invocation exposes exactly the duplicate-fetch bugs described in P0-4. Fix the data layer instead.
+- **Benchmark on the real deployment target.** A Windows café PC with the packaged installer and SQLite will behave differently from a Mac with local Postgres. Re-run the baseline there before and after changes.
+
+---
+
+## Appendix A: Reproducing the baseline
+
+Run from `backend/` with the project's Python environment:
+
+```python
+import time
+from sqlalchemy import event
+from app.core.database import SessionLocal, engine
+from app.api.v1.reports import get_dashboard_stats
+from app.api.v1.tables import get_visual_tables
+from app.models.user import User
+
+def measure(name, fn):
+    count = 0
+
+    def before(conn, cursor, statement, params, context, executemany):
+        nonlocal count
+        count += 1
+
+    event.listen(engine, "before_cursor_execute", before)
+    db = SessionLocal()
+    user = db.query(User).first()
+    started = time.perf_counter()
+    fn(db=db, current_user=user)
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    event.remove(engine, "before_cursor_execute", before)
+    db.close()
+    print(f"{name}: {count} queries, {elapsed_ms:.0f} ms")
+
+measure("dashboard", get_dashboard_stats)
+measure("tables/visual", get_visual_tables)
+```
+
+For endpoint-level timing (including middleware and serialization), use `httpx`/`TestClient` or `curl -w '%{time_total}'` against a running server.
+
+---
+
+## Appendix B: Quick checklist
+
+- [ ] P0-1 licence caching and throttled watermark writes
+- [ ] P0-2 `/tables/visual` read-only, bulk-loaded, summary endpoint
+- [ ] P0-3 dashboard aggregation and removal of request-path writes
+- [ ] P0-4 single settings provider and backend settings cache
+- [ ] P1-1 indexes, SQLite WAL/busy timeout, explicit fallback
+- [ ] P1-2 gzip middleware
+- [ ] P1-3 self-hosted font, dynamic imports, page splitting, request caching, visibility-aware polling
+- [ ] P1-4 startup/packaging cleanup (`--onedir`, migrations only when needed, `npm ci`)
+- [ ] P2-1 repository hygiene
+- [ ] P2-2 dependency pinning and driver cleanup
+- [ ] Add query-count/latency regression tests
+- [ ] Re-run baseline on the real deployment target

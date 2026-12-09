@@ -30,7 +30,7 @@ except ImportError:
     def format_datetime_shamsi(dt: Optional[datetime.datetime]) -> str:
         return dt.strftime("%Y/%m/%d %H:%M") if dt else ""
 
-from app.core.currency import currency_label, normalize_currency_mode, to_display
+from app.core.currency import currency_label, normalize_currency_mode, to_display, RIAL_PER_TOMAN
 
 
 # ============================================================================
@@ -1182,9 +1182,14 @@ def format_invoice_receipt_text(inv: Any, cafe_name: str = "کافه بردگی�
 
 def send_to_pos_tcp(pos_port: str, invoice_id: str, amount: float, timeout: int = 5) -> Tuple[bool, Optional[str]]:
     """
-    Sends invoice_id and final amount over TCP socket to POS terminal.
+    Sends invoice_id and final amount over TCP socket to the POS terminal.
+
+    NOTE: The stored `amount` is in Toman (DB base unit). POS terminals always
+    expect Rial, so the value is converted (1 Toman = 10 Rial) regardless of the
+    user's display-currency setting.
     """
     try:
+        rial_amount = int(round(float(amount or 0.0) * RIAL_PER_TOMAN))
         clean_target = pos_port.strip()
         if ":" in clean_target:
             host, port_str = clean_target.rsplit(":", 1)
@@ -1195,7 +1200,7 @@ def send_to_pos_tcp(pos_port: str, invoice_id: str, amount: float, timeout: int 
         payload = json.dumps({
             "command": "PAY",
             "invoice_id": str(invoice_id),
-            "amount": int(amount)
+            "amount": rial_amount
         }).encode("utf-8")
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
