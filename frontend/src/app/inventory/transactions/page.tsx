@@ -3,11 +3,12 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
-import { toPersianDigits, formatDateTime, toJalaliDisplay } from '@/lib/utils';
+import { toPersianDigits, formatDateTime, toJalaliDisplay, useCurrencyMode, formatNumber } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 
 export default function InventoryTransactionsPage() {
+  useCurrencyMode();
   const [transactions, setTransactions] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -56,9 +57,7 @@ export default function InventoryTransactionsPage() {
   }
 
   function formatPrice(val: any) {
-    if (!val) return '۰';
-    const num = typeof val === 'number' ? val : parseFloat(String(val)) || 0;
-    return toPersianDigits(Math.round(num).toLocaleString('fa-IR'));
+    return formatNumber(val);
   }
 
   function formatDate(iso: string) {

@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     # Business Defaults
     DEFAULT_HOURLY_RATE_PER_PERSON: float = 80000.0  # Tomans per hour per player
     POINTS_AWARD_RATE: float = 0.01  # 1% of total spend converted to points
+    # Currency display unit for the UI only. The database always stores Toman.
+    DEFAULT_CURRENCY_MODE: str = "toman"  # "toman" | "rial"
 
     # License Verification (Public Key ONLY — NEVER store private key in app)
     LICENSE_PRODUCT_ID: str = os.getenv("LICENSE_PRODUCT_ID", "boardgame-cafe-erp")

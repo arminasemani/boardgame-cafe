@@ -3,10 +3,11 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
-import { toPersianDigits } from '@/lib/utils';
+import { toPersianDigits, useCurrencyMode, currencyLabel, formatNumber } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 
 export default function InventoryDashboardPage() {
+  useCurrencyMode();
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -27,9 +28,7 @@ export default function InventoryDashboardPage() {
   }
 
   function formatPrice(val: number | string | undefined | null) {
-    if (val === undefined || val === null) return '۰';
-    const num = typeof val === 'number' ? val : parseFloat(String(val)) || 0;
-    return toPersianDigits(Math.round(num).toLocaleString('fa-IR'));
+    return formatNumber(val as any);
   }
 
   function formatDate(iso: string) {
@@ -134,7 +133,7 @@ export default function InventoryDashboardPage() {
             <span className="text-xl sm:text-2xl font-black text-emerald-800 dark:text-emerald-300">
               {formatPrice(stats?.total_inventory_valuation || 0)}
             </span>
-            <span className="text-xs text-slate-400 font-medium">تومان</span>
+            <span className="text-xs text-slate-400 font-medium">{currencyLabel()}</span>
           </div>
           <div className="mt-2 text-[11px] text-slate-400 dark:text-slate-500">
             بر مبنای میانگین موزون قیمت تمام‌شده (WAC)
@@ -204,7 +203,7 @@ export default function InventoryDashboardPage() {
                   <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-400 dark:text-slate-500 font-bold">
                     <th className="pb-2.5">شماره رسید</th>
                     <th className="pb-2.5">تأمین‌کننده</th>
-                    <th className="pb-2.5">مبلغ کل (تومان)</th>
+                    <th className="pb-2.5">مبلغ کل ({currencyLabel()})</th>
                     <th className="pb-2.5">تاریخ ثبت</th>
                   </tr>
                 </thead>

@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { TableVisual, GameServiceItem, SessionGameService } from '@/types';
 import { showToast } from '@/components/Toast';
-import { toPersianDigits, formatPrice, formatDateTime } from '@/lib/utils';
+import { toPersianDigits, formatPrice, formatDateTime, useCurrencyMode } from '@/lib/utils';
 
 interface TableGameServicesModalProps {
   table: TableVisual;
@@ -19,6 +19,7 @@ export default function TableGameServicesModal({
   onClose,
   onSuccess,
 }: TableGameServicesModalProps) {
+  useCurrencyMode();
   const [catalog, setCatalog] = useState<GameServiceItem[]>([]);
   const [tableServices, setTableServices] = useState<SessionGameService[]>([]);
   const [loading, setLoading] = useState(false);

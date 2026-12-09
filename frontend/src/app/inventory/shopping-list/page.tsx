@@ -2,10 +2,11 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { toPersianDigits } from '@/lib/utils';
+import { toPersianDigits, useCurrencyMode, currencyLabel, formatNumber, toDisplay, toBase } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 
 export default function ShoppingListPage() {
+  useCurrencyMode();
   const [entries, setEntries] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -99,7 +100,7 @@ export default function ShoppingListPage() {
         item_id: Number(selectedItemId),
         suggested_quantity: qNum,
         unit: unit.trim(),
-        estimated_cost: estimatedCost ? parseFloat(estimatedCost) : undefined,
+        estimated_cost: estimatedCost ? toBase(parseFloat(estimatedCost)) : undefined,
         notes: notes.trim() || undefined,
       });
       showToast('کالا به لیست خرید افزوده شد', 'success');
@@ -119,7 +120,7 @@ export default function ShoppingListPage() {
   function openEditModal(entry: any) {
     setEditingEntry(entry);
     setEditQty(String(entry.suggested_quantity));
-    setEditCost(entry.estimated_cost ? String(entry.estimated_cost) : '');
+    setEditCost(entry.estimated_cost ? String(toDisplay(entry.estimated_cost)) : '');
     setEditNotes(entry.notes || '');
   }
 
@@ -131,7 +132,7 @@ export default function ShoppingListPage() {
     try {
       await api.inventory.updateShoppingListEntry(editingEntry.id, {
         suggested_quantity: parseFloat(editQty) || editingEntry.suggested_quantity,
-        estimated_cost: editCost ? parseFloat(editCost) : null,
+        estimated_cost: editCost ? toBase(parseFloat(editCost)) : null,
         notes: editNotes.trim() || null,
       });
       showToast('مشخصات قلم خرید ویرایش شد', 'success');
@@ -146,8 +147,7 @@ export default function ShoppingListPage() {
 
   function formatPrice(val: any) {
     if (!val) return '—';
-    const num = typeof val === 'number' ? val : parseFloat(String(val)) || 0;
-    return toPersianDigits(Math.round(num).toLocaleString('fa-IR')) + ' تومان';
+    return formatNumber(val) + ' ' + currencyLabel();
   }
 
   function formatQty(qty: any, u: string) {
@@ -387,7 +387,7 @@ export default function ShoppingListPage() {
                     if (it) {
                       setUnit(it.unit);
                       if (it.average_unit_cost > 0 && suggestedQty) {
-                        setEstimatedCost(String(Math.round(parseFloat(suggestedQty) * parseFloat(it.average_unit_cost))));
+                        setEstimatedCost(String(Math.round(toDisplay(parseFloat(suggestedQty) * parseFloat(it.average_unit_cost)))));
                       }
                     }
                   }}
@@ -432,7 +432,7 @@ export default function ShoppingListPage() {
 
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  برآورد هزینه کل خرید (تومان - اختیاری)
+                  برآورد هزینه کل خرید ({currencyLabel()} - اختیاری)
                 </label>
                 <input
                   type="number"
@@ -508,7 +508,7 @@ export default function ShoppingListPage() {
 
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  برآورد هزینه کل (تومان)
+                  برآورد هزینه کل ({currencyLabel()})
                 </label>
                 <input
                   type="number"

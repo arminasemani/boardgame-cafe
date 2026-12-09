@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { getStoredUser, canRemoveTableItems, isSalonRole, isSuperAdmin } from '@/lib/auth';
 import { useNormalCafeMode } from '@/lib/cafeMode';
 import { DashboardStats, TableVisual, TableGroup } from '@/types';
-import { toPersianDigits, formatPrice, tableStatusLabels, getTableStatusConfig } from '@/lib/utils';
+import { toPersianDigits, formatPrice, tableStatusLabels, getTableStatusConfig, useCurrencyMode } from '@/lib/utils';
 import LiveTimer from '@/components/LiveTimer';
 import StartSessionModal from '@/components/StartSessionModal';
 import ResumeGameModal from '@/components/ResumeGameModal';
@@ -20,6 +20,7 @@ import { showToast } from '@/components/Toast';
 
 export default function DashboardPage() {
   const router = useRouter();
+  useCurrencyMode();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [tables, setTables] = useState<TableVisual[]>([]);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());

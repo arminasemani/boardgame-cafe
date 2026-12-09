@@ -3,12 +3,13 @@
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { Customer, CustomerDetailOut, MembershipLevel } from '@/types';
-import { toPersianDigits, formatPrice, formatDate, formatDateTime, membershipColors } from '@/lib/utils';
+import { toPersianDigits, formatPrice, formatDate, formatDateTime, membershipColors, useCurrencyMode } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import { useNormalCafeMode } from '@/lib/cafeMode';
 import { canAccessManagement, getStoredUser, isSalonRole } from '@/lib/auth';
 
 export default function CustomersPage() {
+  useCurrencyMode();
   const normalCafeMode = useNormalCafeMode();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [levels, setLevels] = useState<MembershipLevel[]>([]);

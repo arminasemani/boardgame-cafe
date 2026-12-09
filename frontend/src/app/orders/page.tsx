@@ -3,12 +3,13 @@
 import { useState, useEffect, useMemo } from 'react';
 import { api } from '@/lib/api';
 import { Product, Order, TableVisual, ProductCategory, SessionParticipant, KitchenPrinter } from '@/types';
-import { toPersianDigits, formatPrice, formatDateTime } from '@/lib/utils';
+import { toPersianDigits, formatPrice, formatDateTime, useCurrencyMode, currencyLabel, toDisplay, toBase } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import { useNormalCafeMode } from '@/lib/cafeMode';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 
 export default function OrdersPage() {
+  useCurrencyMode();
   const normalCafeMode = useNormalCafeMode();
   const [products, setProducts] = useState<Product[]>([]);
   const [printers, setPrinters] = useState<KitchenPrinter[]>([]);
@@ -767,14 +768,14 @@ export default function OrdersPage() {
               />
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">قیمت جدید (تومان):</label>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">قیمت جدید ({currencyLabel()}):</label>
               <input
                 type="number"
                 min="0"
                 step="any"
                 required
-                value={editProdPrice}
-                onChange={(e) => setEditProdPrice(Number(e.target.value))}
+                value={toDisplay(editProdPrice)}
+                onChange={(e) => setEditProdPrice(toBase(Number(e.target.value)))}
                 className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg font-mono text-left font-bold"
               />
             </div>
@@ -882,15 +883,15 @@ export default function OrdersPage() {
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">قیمت فروش (تومان):</label>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">قیمت فروش ({currencyLabel()}):</label>
               <input
                 type="number"
                 min="0"
                 step="any"
                 required
                 placeholder="مثلاً: 85000"
-                value={newProdPrice}
-                onChange={(e) => setNewProdPrice(e.target.value === '' ? '' : Number(e.target.value))}
+                value={newProdPrice === '' ? '' : toDisplay(newProdPrice)}
+                onChange={(e) => setNewProdPrice(e.target.value === '' ? '' : toBase(Number(e.target.value)))}
                 className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg font-mono text-left font-bold focus:bg-white"
               />
             </div>

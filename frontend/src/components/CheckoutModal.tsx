@@ -6,7 +6,7 @@ import { CheckoutPreview, Customer, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
 import { getStoredUser, canRemoveTableItems, canAccessManagement } from '@/lib/auth';
 import { useNormalCafeMode } from '@/lib/cafeMode';
-import { toPersianDigits, formatPrice, formatDateTime, toJalaliDisplay } from '@/lib/utils';
+import { toPersianDigits, formatPrice, formatNumber, formatDateTime, toJalaliDisplay, useCurrencyMode, currencyLabel, toDisplay, toBase } from '@/lib/utils';
 import { groupDisplayInvoiceItems, clampSettlementQuantity } from '@/lib/orderGrouping';
 
 interface CheckoutModalProps {
@@ -26,6 +26,7 @@ export default function CheckoutModal({
   onClose,
   onSuccess,
 }: CheckoutModalProps) {
+  useCurrencyMode();
   const currentUser = getStoredUser();
   const canRemoveItems = canRemoveTableItems(currentUser?.role);
   const canUseStaffAccount = canAccessManagement(currentUser?.role);
@@ -427,7 +428,7 @@ export default function CheckoutModal({
       let sumAlloc = 0;
       for (let i = 0; i < paymentAllocations.length; i++) {
         const row = paymentAllocations[i];
-        const amt = Number(row.amount);
+        const amt = toBase(Number(row.amount));
         if (!Number.isFinite(amt) || amt <= 0 || !Number.isInteger(amt)) {
           showToast(`مبلغ ردیف پرداخت ${toPersianDigits(i + 1)} باید عدد صحیح بزرگتر از صفر باشد`, 'error');
           return;
@@ -643,7 +644,7 @@ export default function CheckoutModal({
                     <th className="p-1 border-l border-slate-300 print:border-black">شرح کالا/خدمات</th>
                     <th className="p-1 border-l border-slate-300 print:border-black text-center">تعداد/مدت</th>
                     <th className="p-1 border-l border-slate-300 print:border-black text-left">فی</th>
-                    <th className="p-1 text-left">جمع (تومان)</th>
+                    <th className="p-1 text-left">جمع ({currencyLabel()})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 print:divide-black text-slate-800 print:text-black font-medium">
@@ -660,8 +661,8 @@ export default function CheckoutModal({
                           ورودی بازی ({p.name || 'بازیکن'})
                         </td>
                         <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{durationText}</td>
-                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{Math.round(hourlyRateVal || 0).toLocaleString('fa-IR')}</td>
-                        <td className="p-1 text-left font-mono font-bold">{Math.round(fee || 0).toLocaleString('fa-IR')}</td>
+                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{formatNumber(hourlyRateVal || 0)}</td>
+                        <td className="p-1 text-left font-mono font-bold">{formatNumber(fee || 0)}</td>
                       </tr>
                     );
                   })}
@@ -679,8 +680,8 @@ export default function CheckoutModal({
                             {gs.participant_name ? ` (${gs.participant_name})` : ''}
                           </td>
                           <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(qty)}</td>
-                          <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{Math.round(unitP || 0).toLocaleString('fa-IR')}</td>
-                          <td className="p-1 text-left font-mono font-bold">{Math.round(gs.total_price || 0).toLocaleString('fa-IR')}</td>
+                          <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{formatNumber(unitP || 0)}</td>
+                          <td className="p-1 text-left font-mono font-bold">{formatNumber(gs.total_price || 0)}</td>
                         </tr>
                       );
                     })
@@ -690,8 +691,8 @@ export default function CheckoutModal({
                       <tr key="special-services">
                         <td className="p-1 border-l border-slate-300 print:border-black">خدمات ویژه مافیا و رویدادها</td>
                         <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">۱</td>
-                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{Math.round(rawServicesFee || 0).toLocaleString('fa-IR')}</td>
-                        <td className="p-1 text-left font-mono font-bold">{Math.round(rawServicesFee || 0).toLocaleString('fa-IR')}</td>
+                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{formatNumber(rawServicesFee || 0)}</td>
+                        <td className="p-1 text-left font-mono font-bold">{formatNumber(rawServicesFee || 0)}</td>
                       </tr>
                     );
                   })() : null}
@@ -710,8 +711,8 @@ export default function CheckoutModal({
                           )}
                         </td>
                         <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono whitespace-nowrap">{toPersianDigits(qty)} عدد</td>
-                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono whitespace-nowrap overflow-hidden">{Math.round(unitPrice || 0).toLocaleString('fa-IR')}</td>
-                        <td className="p-1 text-left font-mono font-bold whitespace-nowrap">{Math.round(o.total_price || 0).toLocaleString('fa-IR')}</td>
+                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono whitespace-nowrap overflow-hidden">{formatNumber(unitPrice || 0)}</td>
+                        <td className="p-1 text-left font-mono font-bold whitespace-nowrap">{formatNumber(o.total_price || 0)}</td>
                       </tr>
                     );
                   })}
@@ -963,7 +964,7 @@ export default function CheckoutModal({
                   <span className="font-bold text-slate-800">{table?.name || (preview as any)?.table_name || `میز شماره ${toPersianDigits(preview.table_number || "")}`}</span>
                 </div>
                 <div className="text-[11px] text-purple-900 bg-purple-100/60 p-2 rounded-lg font-medium">
-                  در این حالت فروش سرویس بازی ۰ تومان محاسبه شده و فقط اقلام سفارش کافه تسویه می‌گردند.
+                  در این حالت فروش سرویس بازی ۰ {currencyLabel()} محاسبه شده و فقط اقلام سفارش کافه تسویه می‌گردند.
                 </div>
               </div>
             ) : (
@@ -1641,7 +1642,7 @@ export default function CheckoutModal({
                     }}
                     className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-bold"
                   >
-                    <option value="fixed">مبلغ ثابت (تومان)</option>
+                    <option value="fixed">مبلغ ثابت ({currencyLabel()})</option>
                     <option value="percent">درصدی (٪)</option>
                   </select>
                   <input
@@ -1649,11 +1650,11 @@ export default function CheckoutModal({
                     min={0}
                     max={discountType === 'percent' ? 100 : undefined}
                     step="any"
-                    placeholder={discountType === 'percent' ? 'درصد (۰ تا ۱۰۰)' : 'مبلغ (تومان)'}
-                    value={customDiscount || ''}
+                    placeholder={discountType === 'percent' ? 'درصد (۰ تا ۱۰۰)' : `مبلغ (${currencyLabel()})`}
+                    value={customDiscount ? (discountType === 'percent' ? customDiscount : toDisplay(customDiscount)) : ''}
                     onChange={(e) => {
                       const v = Math.max(0, Number(e.target.value) || 0);
-                      setCustomDiscount(discountType === 'percent' ? Math.min(100, v) : v);
+                      setCustomDiscount(discountType === 'percent' ? Math.min(100, v) : toBase(v));
                     }}
                     className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-left font-mono font-bold"
                   />
@@ -1739,7 +1740,7 @@ export default function CheckoutModal({
                       setPaymentMode('multi');
                       if (paymentAllocations.length < 2 && paymentMethods.length > 0) {
                         setPaymentAllocations([
-                          { payment_method: paymentMethods[0].code, amount: String(Math.round(finalPayable)) },
+                          { payment_method: paymentMethods[0].code, amount: String(Math.round(toDisplay(finalPayable))) },
                           { payment_method: paymentMethods[Math.min(1, paymentMethods.length - 1)].code, amount: '0' },
                         ]);
                       }
@@ -1821,7 +1822,7 @@ export default function CheckoutModal({
                         type="number"
                         min={1}
                         step={1}
-                        placeholder="مبلغ (تومان)"
+                        placeholder={`مبلغ (${currencyLabel()})`}
                         value={row.amount}
                         onChange={(e) => {
                           const val = e.target.value;
@@ -1843,7 +1844,7 @@ export default function CheckoutModal({
                     </div>
                   ))}
                   {(() => {
-                    const allocSum = paymentAllocations.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+                    const allocSum = paymentAllocations.reduce((s, r) => s + toBase(Number(r.amount) || 0), 0);
                     const diff = Math.round(finalPayable - allocSum);
                     return (
                       <div className="flex items-center justify-between pt-1.5 border-t border-amber-200/70 text-[11px]">
@@ -1852,7 +1853,7 @@ export default function CheckoutModal({
                           onClick={() =>
                             setPaymentAllocations((prev) => [
                               ...prev,
-                              { payment_method: paymentMethods[0]?.code || 'card', amount: diff > 0 ? String(diff) : '' },
+                              { payment_method: paymentMethods[0]?.code || 'card', amount: diff > 0 ? String(Math.round(toDisplay(diff))) : '' },
                             ])
                           }
                           className="px-2.5 py-1 bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 rounded-lg font-bold"

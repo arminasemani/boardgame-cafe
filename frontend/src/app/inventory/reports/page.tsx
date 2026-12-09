@@ -3,11 +3,12 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
-import { toPersianDigits, toJalaliDisplay } from '@/lib/utils';
+import { toPersianDigits, toJalaliDisplay, useCurrencyMode, currencyLabel, formatNumber } from '@/lib/utils';
 import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 import { showToast } from '@/components/Toast';
 
 export default function InventoryReportsPage() {
+  useCurrencyMode();
   const [activeTab, setActiveTab] = useState<'movement' | 'stock' | 'purchases' | 'consumption' | 'adjustments'>('movement');
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -152,9 +153,7 @@ export default function InventoryReportsPage() {
   }
 
   function formatPrice(val: any) {
-    if (!val) return '۰';
-    const num = typeof val === 'number' ? val : parseFloat(String(val)) || 0;
-    return toPersianDigits(Math.round(num).toLocaleString('fa-IR'));
+    return formatNumber(val);
   }
 
   function formatQty(qty: any, u: string) {
@@ -508,9 +507,9 @@ export default function InventoryReportsPage() {
                     <td className="py-3 px-4 font-bold text-slate-800 dark:text-slate-100">{it.name}</td>
                     <td className="py-3 px-4 text-slate-500">{it.category}</td>
                     <td className="py-3 px-4 font-black">{formatQty(it.current_quantity, it.unit)}</td>
-                    <td className="py-3 px-4 font-bold">{formatPrice(it.average_unit_cost)} تومان</td>
+                    <td className="py-3 px-4 font-bold">{formatPrice(it.average_unit_cost)} {currencyLabel()}</td>
                     <td className="py-3 px-4 font-black text-emerald-700 dark:text-emerald-400">
-                      {formatPrice(it.total_inventory_value)} تومان
+                      {formatPrice(it.total_inventory_value)} {currencyLabel()}
                     </td>
                     <td className="py-3 px-4 text-slate-400">{formatQty(it.critical_threshold, it.unit)}</td>
                     <td className="py-3 px-4 text-center">
@@ -537,7 +536,7 @@ export default function InventoryReportsPage() {
                     جمع کل ارزش موجودی انبار ({toPersianDigits(stockItems.length)} قلم کالا):
                   </td>
                   <td className="py-3 px-4 font-mono text-emerald-800 dark:text-emerald-300">
-                    {formatPrice(stockItems.reduce((acc, it) => acc + (Number(it.total_inventory_value) || 0), 0))} تومان
+                    {formatPrice(stockItems.reduce((acc, it) => acc + (Number(it.total_inventory_value) || 0), 0))} {currencyLabel()}
                   </td>
                   <td colSpan={2} className="py-3 px-4"></td>
                 </tr>
@@ -576,7 +575,7 @@ export default function InventoryReportsPage() {
                     <td className="py-3 px-4 font-bold">{r.supplier || '—'}</td>
                     <td className="py-3 px-4 font-mono text-slate-400">{r.invoice_number || '—'}</td>
                     <td className="py-3 px-4 font-black text-emerald-700 dark:text-emerald-400">
-                      {formatPrice(r.total_cost)} تومان
+                      {formatPrice(r.total_cost)} {currencyLabel()}
                     </td>
                     <td className="py-3 px-4 text-slate-400 text-[11px]">{r.created_by_name || 'مدیرکل'}</td>
                     <td className="py-3 px-4 text-slate-400 text-[11px] whitespace-nowrap">
@@ -591,7 +590,7 @@ export default function InventoryReportsPage() {
                     جمع کل فاکتورهای خرید ({toPersianDigits(purchaseReceipts.length)} فاکتور):
                   </td>
                   <td className="py-3 px-4 font-mono text-emerald-800 dark:text-emerald-300">
-                    {formatPrice(purchaseReceipts.reduce((acc, r) => acc + (Number(r.total_cost) || 0), 0))} تومان
+                    {formatPrice(purchaseReceipts.reduce((acc, r) => acc + (Number(r.total_cost) || 0), 0))} {currencyLabel()}
                   </td>
                   <td colSpan={2} className="py-3 px-4"></td>
                 </tr>
@@ -633,9 +632,9 @@ export default function InventoryReportsPage() {
                     </td>
                     <td className="py-3 px-4 font-bold text-amber-700 dark:text-amber-400">{c.product_name || '—'}</td>
                     <td className="py-3 px-4 text-blue-600 font-bold">فاکتور #{c.invoice_id}</td>
-                    <td className="py-3 px-4 text-slate-500">{formatPrice(c.unit_cost_snapshot)} تومان</td>
+                    <td className="py-3 px-4 text-slate-500">{formatPrice(c.unit_cost_snapshot)} {currencyLabel()}</td>
                     <td className="py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
-                      {formatPrice(c.total_value_snapshot)} تومان
+                      {formatPrice(c.total_value_snapshot)} {currencyLabel()}
                     </td>
                     <td className="py-3 px-4 text-slate-400 text-[11px] whitespace-nowrap">
                       {formatDate(c.created_at)}
@@ -649,7 +648,7 @@ export default function InventoryReportsPage() {
                     جمع کل ارزش ریالی مصارف دوره ({toPersianDigits(consumptionTxs.length)} تراکنش):
                   </td>
                   <td className="py-3 px-4 font-mono text-slate-900 dark:text-slate-100">
-                    {formatPrice(consumptionTxs.reduce((acc, c) => acc + (Number(c.total_value_snapshot) || 0), 0))} تومان
+                    {formatPrice(consumptionTxs.reduce((acc, c) => acc + (Number(c.total_value_snapshot) || 0), 0))} {currencyLabel()}
                   </td>
                   <td className="py-3 px-4"></td>
                 </tr>
