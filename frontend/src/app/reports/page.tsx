@@ -2,12 +2,13 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { toPersianDigits, formatPrice, formatDurationPersian, formatDateTime } from '@/lib/utils';
+import { toPersianDigits, formatPrice, formatDurationPersian, formatDateTime, useCurrencyMode, currencyLabel } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import { useNormalCafeMode } from '@/lib/cafeMode';
 import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 
 export default function ReportsPage() {
+  useCurrencyMode();
   const normalCafeMode = useNormalCafeMode();
   const [activeTab, setActiveTab] = useState<'financial' | 'cafe_items' | 'boardgames' | 'tables' | 'customers'>('financial');
 
@@ -621,7 +622,7 @@ export default function ReportsPage() {
                         <th className="py-3 px-4">دسته‌بندی منو</th>
                         <th className="py-3 px-4">قیمت واحد</th>
                         <th className="py-3 px-4 text-center">تعداد سفارش / فروش</th>
-                        <th className="py-3 px-4">مجموع درآمد (تومان)</th>
+                        <th className="py-3 px-4">مجموع درآمد ({currencyLabel()})</th>
                         <th className="py-3 px-4">سهم از کل فروش</th>
                         <th className="py-3 px-4 text-center">وضعیت</th>
                       </tr>

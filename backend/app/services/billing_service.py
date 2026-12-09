@@ -19,6 +19,20 @@ def get_game_service_hourly_price(db: Session) -> float:
                 pass
     return float(getattr(settings, "DEFAULT_HOURLY_RATE_PER_PERSON", 80000.0))
 
+
+def get_currency_mode(db: Session) -> str:
+    """
+    Returns the active UI currency unit for displaying/entering money values.
+    The database always stores Toman; this only controls how the front-end
+    formats (and parses) amounts. Returns "toman" or "rial".
+    """
+    row = db.query(AppSetting).filter(AppSetting.key == "currency_mode").first()
+    if row and row.value:
+        val = str(row.value).strip().lower()
+        if val in ("rial", "toman"):
+            return val
+    return str(getattr(settings, "DEFAULT_CURRENCY_MODE", "toman") or "toman").strip().lower()
+
 def get_member_hourly_rate(db: Session) -> float:
     row = db.query(AppSetting).filter(AppSetting.key == "member_hourly_rate").first()
     if row and row.value:

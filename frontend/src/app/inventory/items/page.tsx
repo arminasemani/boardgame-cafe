@@ -3,10 +3,11 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
-import { toPersianDigits } from '@/lib/utils';
+import { toPersianDigits, useCurrencyMode, currencyLabel, formatNumber, toBase } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 
 export default function InventoryItemsPage() {
+  useCurrencyMode();
   const [items, setItems] = useState<any[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -100,7 +101,7 @@ export default function InventoryItemsPage() {
         critical_threshold: parseFloat(createForm.critical_threshold) || 0,
         target_stock: createForm.target_stock ? parseFloat(createForm.target_stock) : undefined,
         initial_quantity: parseFloat(createForm.initial_quantity) || 0,
-        initial_unit_cost: parseFloat(createForm.initial_unit_cost) || 0,
+        initial_unit_cost: toBase(parseFloat(createForm.initial_unit_cost) || 0),
       });
       showToast('کالای جدید با موفقیت در انبار ثبت شد', 'success');
       setIsCreateOpen(false);
@@ -194,9 +195,7 @@ export default function InventoryItemsPage() {
   }
 
   function formatPrice(val: any) {
-    if (!val) return '۰';
-    const num = typeof val === 'number' ? val : parseFloat(String(val)) || 0;
-    return toPersianDigits(Math.round(num).toLocaleString('fa-IR'));
+    return formatNumber(val);
   }
 
   function formatQty(qty: any, unit: string) {
@@ -348,10 +347,10 @@ export default function InventoryItemsPage() {
                       </td>
                       <td className="py-3.5 px-4 font-bold text-slate-700 dark:text-slate-300">
                         {formatPrice(item.average_unit_cost)}{' '}
-                        <span className="text-[10px] text-slate-400 font-normal">تومان/{item.unit}</span>
+                        <span className="text-[10px] text-slate-400 font-normal">{currencyLabel()}/{item.unit}</span>
                       </td>
                       <td className="py-3.5 px-4 font-bold text-emerald-700 dark:text-emerald-400">
-                        {formatPrice(item.total_inventory_value)} تومان
+                        {formatPrice(item.total_inventory_value)} {currencyLabel()}
                       </td>
                       <td className="py-3.5 px-4 text-slate-500">
                         {formatQty(item.critical_threshold, item.unit)}
@@ -583,7 +582,7 @@ export default function InventoryItemsPage() {
                   </div>
                   <div>
                     <label className="block text-slate-600 dark:text-slate-400 mb-1">
-                      بهای واحد اولیه (تومان به ازای هر {createForm.unit})
+                      بهای واحد اولیه ({currencyLabel()} به ازای هر {createForm.unit})
                     </label>
                     <input
                       type="number"

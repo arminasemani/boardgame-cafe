@@ -2,11 +2,12 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { toPersianDigits } from '@/lib/utils';
+import { toPersianDigits, useCurrencyMode, currencyLabel, formatNumber, toBase } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 
 export default function StockReceiptsPage() {
+  useCurrencyMode();
   const [receipts, setReceipts] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -125,7 +126,7 @@ export default function StockReceiptsPage() {
     setLines(updated);
   }
 
-  const grandTotalCost = lines.reduce((sum, l) => sum + (parseFloat(l.total_cost) || 0), 0);
+  const grandTotalCost = lines.reduce((sum, l) => sum + toBase(parseFloat(l.total_cost) || 0), 0);
 
   async function handleCreateReceipt(e: React.FormEvent) {
     e.preventDefault();
@@ -159,7 +160,7 @@ export default function StockReceiptsPage() {
           quantity: parseFloat(l.quantity),
           purchase_unit: l.purchase_unit.trim(),
           unit_conversion_factor: l.unit_conversion_factor ? parseFloat(l.unit_conversion_factor) : 1,
-          total_cost: parseFloat(l.total_cost),
+          total_cost: toBase(parseFloat(l.total_cost)),
           notes: l.notes.trim() || undefined,
         })),
       });
@@ -189,9 +190,7 @@ export default function StockReceiptsPage() {
   }
 
   function formatPrice(val: any) {
-    if (!val) return '۰';
-    const num = typeof val === 'number' ? val : parseFloat(String(val)) || 0;
-    return toPersianDigits(Math.round(num).toLocaleString('fa-IR'));
+    return formatNumber(val);
   }
 
   function formatDate(iso: string) {
@@ -269,7 +268,7 @@ export default function StockReceiptsPage() {
                       </span>
                     </td>
                     <td className="py-3.5 px-4 font-black text-emerald-700 dark:text-emerald-400">
-                      {formatPrice(r.total_cost)} تومان
+                      {formatPrice(r.total_cost)} {currencyLabel()}
                     </td>
                     <td className="py-3.5 px-4 text-slate-400 text-[11px]">{r.created_by_name || 'مدیرکل'}</td>
                     <td className="py-3.5 px-4 text-slate-400 text-[11px] whitespace-nowrap">
@@ -340,7 +339,7 @@ export default function StockReceiptsPage() {
                     <th className="py-2.5 px-3 text-center">مقدار خریداری‌شده</th>
                     <th className="py-2.5 px-3 text-center">مقدار نرمال (پایه)</th>
                     <th className="py-2.5 px-3 text-left">بهای مؤثر واحد</th>
-                    <th className="py-2.5 px-3 text-left">مبلغ کل خرید (تومان)</th>
+                    <th className="py-2.5 px-3 text-left">مبلغ کل خرید ({currencyLabel()})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
@@ -369,7 +368,7 @@ export default function StockReceiptsPage() {
                       جمع کل فاکتور خرید ({toPersianDigits(selectedReceipt.lines?.length || 0)} قلم):
                     </td>
                     <td colSpan={2} className="py-3 px-3 text-left font-mono text-emerald-800 dark:text-emerald-400 text-sm">
-                      {formatPrice(selectedReceipt.total_cost)} تومان
+                      {formatPrice(selectedReceipt.total_cost)} {currencyLabel()}
                     </td>
                   </tr>
                 </tfoot>
@@ -492,7 +491,7 @@ export default function StockReceiptsPage() {
                   {lines.map((line, idx) => {
                     const selectedItem = items.find((it) => it.id === Number(line.item_id));
                     const qtyNum = parseFloat(line.quantity) || 0;
-                    const costNum = parseFloat(line.total_cost) || 0;
+                    const costNum = toBase(parseFloat(line.total_cost) || 0);
                     const unitCostCalc = qtyNum > 0 ? Math.round(costNum / qtyNum) : 0;
 
                     return (
@@ -572,7 +571,7 @@ export default function StockReceiptsPage() {
 
                           <div className="sm:col-span-4">
                             <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
-                              مبلغ کل پرداختی این قلم (تومان) *
+                              مبلغ کل پرداختی این قلم ({currencyLabel()}) *
                             </label>
                             <input
                               type="number"
@@ -590,19 +589,19 @@ export default function StockReceiptsPage() {
                         {qtyNum > 0 && costNum > 0 && (
                           <div className="flex flex-wrap items-center justify-between text-[11px] bg-slate-50 dark:bg-slate-900/60 p-2 rounded-lg text-slate-600 dark:text-slate-400">
                             <div>
-                              بهای واحد خرید: <strong className="text-slate-800 dark:text-slate-200">{formatPrice(unitCostCalc)}</strong> تومان/{line.purchase_unit}
+                              بهای واحد خرید: <strong className="text-slate-800 dark:text-slate-200">{formatPrice(unitCostCalc)}</strong> {currencyLabel()}/{line.purchase_unit}
                             </div>
                             {selectedItem && (
                               <div>
                                 واحد پایه انبار: <strong>{selectedItem.unit}</strong>{' '}
                                 {line.purchase_unit === 'kg' && selectedItem.unit === 'g' && (
                                   <span className="text-amber-600 font-bold">
-                                    (معادل {toPersianDigits(qtyNum * 1000)} گرم @ {formatPrice(unitCostCalc / 1000)} تومان/گرم)
+                                    (معادل {toPersianDigits(qtyNum * 1000)} گرم @ {formatPrice(unitCostCalc / 1000)} {currencyLabel()}/گرم)
                                   </span>
                                 )}
                                 {line.purchase_unit === 'l' && selectedItem.unit === 'ml' && (
                                   <span className="text-amber-600 font-bold">
-                                    (معادل {toPersianDigits(qtyNum * 1000)} میلی‌لیتر @ {formatPrice(unitCostCalc / 1000)} تومان/میلی‌لیتر)
+                                    (معادل {toPersianDigits(qtyNum * 1000)} میلی‌لیتر @ {formatPrice(unitCostCalc / 1000)} {currencyLabel()}/میلی‌لیتر)
                                   </span>
                                 )}
                               </div>
@@ -622,7 +621,7 @@ export default function StockReceiptsPage() {
                     مجموع کل فاکتور خرید:
                   </div>
                   <div className="text-xl font-black text-emerald-800 dark:text-emerald-200">
-                    {formatPrice(grandTotalCost)} تومان
+                    {formatPrice(grandTotalCost)} {currencyLabel()}
                   </div>
                 </div>
 

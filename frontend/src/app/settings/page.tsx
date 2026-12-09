@@ -4,7 +4,15 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
 import { MembershipLevel, PaymentMethod, KitchenPrinter } from '@/types';
-import { toPersianDigits, formatPrice } from '@/lib/utils';
+import {
+  toPersianDigits,
+  formatPrice,
+  useCurrencyMode,
+  setCurrencyMode as setGlobalCurrencyMode,
+  currencyLabel,
+  toDisplay,
+  toBase,
+} from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import LicenseSettingsSection from '@/components/LicenseSettingsSection';
 import PrintTemplateSettingsSection from '@/components/PrintTemplateSettingsSection';
@@ -38,6 +46,10 @@ export default function SettingsPage() {
   const [savingCafeName, setSavingCafeName] = useState(false);
   const [cafeShareRate, setCafeShareRate] = useState<number>(0.15);
   const [gameShareRate, setGameShareRate] = useState<number>(0.80);
+
+  // Currency display unit (واحد پول نمایشی)
+  const activeCurrencyMode = useCurrencyMode();
+  const [savingCurrency, setSavingCurrency] = useState(false);
 
   // Tier Modal State
   const [tierModalOpen, setTierModalOpen] = useState(false);
@@ -272,6 +284,26 @@ export default function SettingsPage() {
   }
 
   // --- Membership Tier Handlers ---
+  async function handleSaveCurrency(mode: 'toman' | 'rial') {
+    if (savingCurrency || mode === activeCurrencyMode) return;
+    setSavingCurrency(true);
+    const previous = activeCurrencyMode;
+    // Apply instantly for snappy UX, then persist to the backend.
+    setGlobalCurrencyMode(mode);
+    try {
+      await api.settings.update({ currency_mode: mode });
+      showToast(
+        mode === 'rial' ? 'واحد پول نمایش مبالغ به ریال تغییر یافت' : 'واحد پول نمایش مبالغ به تومان تغییر یافت',
+        'success'
+      );
+    } catch (err: any) {
+      setGlobalCurrencyMode(previous);
+      showToast(err.message || 'خطا در ذخیره واحد پول', 'error');
+    } finally {
+      setSavingCurrency(false);
+    }
+  }
+
   function openCreateTier() {
     setEditingTier(null);
     setTierForm({
@@ -735,15 +767,15 @@ export default function SettingsPage() {
 
         <form onSubmit={handleSaveRates} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs items-end">
           <div>
-            <label className="block font-bold text-slate-700 mb-1">نرخ ساعتی غیرعضو / عادی (تومان):</label>
+            <label className="block font-bold text-slate-700 mb-1">نرخ ساعتی غیرعضو / عادی ({currencyLabel()}):</label>
             <input
               type="number"
               step="any"
               min="0"
               required
-              value={nonMemberHourlyRate}
+              value={toDisplay(nonMemberHourlyRate)}
               onChange={(e) => {
-                const v = Number(e.target.value);
+                const v = toBase(Number(e.target.value));
                 setNonMemberHourlyRate(v);
                 setHourlyRate(v);
               }}
@@ -752,14 +784,14 @@ export default function SettingsPage() {
           </div>
 
           <div>
-            <label className="block font-bold text-emerald-800 mb-1">نرخ ساعتی عضو باشگاه (تومان):</label>
+            <label className="block font-bold text-emerald-800 mb-1">نرخ ساعتی عضو باشگاه ({currencyLabel()}):</label>
             <input
               type="number"
               step="any"
               min="0"
               required
-              value={memberHourlyRate}
-              onChange={(e) => setMemberHourlyRate(Number(e.target.value))}
+              value={toDisplay(memberHourlyRate)}
+              onChange={(e) => setMemberHourlyRate(toBase(Number(e.target.value)))}
               className="w-full px-3 py-2 bg-emerald-50/50 border border-emerald-200 rounded-xl font-mono text-sm font-bold text-emerald-950 text-left"
             />
           </div>
@@ -834,6 +866,52 @@ export default function SettingsPage() {
       )}
 
       <NormalCafeModeSettingsSection normalCafeMode={normalCafeMode} onModeChanged={(m) => { setNormalCafeMode(m); loadData(); }} />
+
+      {/* Currency Display Unit - واحد پول نمایشی */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <span className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-900 font-black text-lg flex items-center justify-center">
+              💱
+            </span>
+            <div>
+              <h3 className="font-extrabold text-base text-slate-900">واحد پول نمایش مبالغ</h3>
+              <p className="text-xs text-slate-400">
+                نمایش و ورود تمام مبالغ سامانه به تومان یا ریال (هر ۱ تومان = ۱۰ ریال). داده‌ها همواره به تومان ذخیره می‌شوند.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="inline-flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-1.5 w-fit">
+            <button
+              type="button"
+              onClick={() => handleSaveCurrency('toman')}
+              disabled={savingCurrency}
+              className={`py-2 px-6 rounded-lg font-bold text-sm transition-all disabled:opacity-60 ${
+                activeCurrencyMode === 'toman' ? 'bg-amber-800 text-white shadow-xs' : 'text-slate-600 hover:bg-white'
+              }`}
+            >
+              تومان
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSaveCurrency('rial')}
+              disabled={savingCurrency}
+              className={`py-2 px-6 rounded-lg font-bold text-sm transition-all disabled:opacity-60 ${
+                activeCurrencyMode === 'rial' ? 'bg-amber-800 text-white shadow-xs' : 'text-slate-600 hover:bg-white'
+              }`}
+            >
+              ریال
+            </button>
+          </div>
+          <div className="text-xs text-slate-500 leading-6">
+            نمونه: <span className="font-bold text-slate-700">{formatPrice(80000)}</span>{' '}
+            {activeCurrencyMode === 'rial' ? '(معادل ۸۰,۰۰۰ تومان)' : '(معادل ۸۰۰,۰۰۰ ریال)'}
+          </div>
+        </div>
+      </div>
 
       <LicenseSettingsSection />
 
@@ -1944,14 +2022,14 @@ export default function SettingsPage() {
                   </div>
                 ) : (
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">هزینه اشتراک / حداقل خرید (تومان):</label>
+                    <label className="block font-bold text-slate-700 mb-1">هزینه اشتراک / حداقل خرید ({currencyLabel()}):</label>
                     <input
                       type="number"
                       min="0"
                       step="any"
                       required
-                      value={tierForm.min_spend}
-                      onChange={(e) => setTierForm({ ...tierForm, min_spend: Number(e.target.value) })}
+                      value={toDisplay(tierForm.min_spend)}
+                      onChange={(e) => setTierForm({ ...tierForm, min_spend: toBase(Number(e.target.value)) })}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono text-left font-bold"
                     />
                   </div>

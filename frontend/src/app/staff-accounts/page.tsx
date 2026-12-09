@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { StaffAccountSummary, StaffAccountTransaction } from '@/types';
 import { getStoredUser, isSuperAdmin, canAccessManagement, getRoleLabel } from '@/lib/auth';
-import { toPersianDigits, formatPrice, toJalaliDisplay } from '@/lib/utils';
+import { toPersianDigits, formatPrice, toJalaliDisplay, useCurrencyMode, currencyLabel, toDisplay, toBase } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 
 export default function StaffAccountsPage() {
+  useCurrencyMode();
   const user = getStoredUser();
   const isSuper = isSuperAdmin(user?.role);
   const canView = canAccessManagement(user?.role);
@@ -64,18 +65,19 @@ export default function StaffAccountsPage() {
   function openAdjustModal(emp: StaffAccountSummary) {
     if (!isSuper) return;
     setAdjustEmp(emp);
-    setNewBalanceInput(String(Math.round(emp.account_balance || 0)));
+    setNewBalanceInput(String(Math.round(toDisplay(emp.account_balance || 0))));
     setAdjustReason('');
   }
 
   async function handleSubmitAdjust(e: React.FormEvent) {
     e.preventDefault();
     if (!adjustEmp || !isSuper) return;
-    const parsed = Number(newBalanceInput);
-    if (!Number.isFinite(parsed)) {
+    const parsedDisplay = Number(newBalanceInput);
+    if (!Number.isFinite(parsedDisplay)) {
       showToast('مبلغ مانده جدید نامعتبر است', 'error');
       return;
     }
+    const parsed = toBase(parsedDisplay);
     if (!adjustReason.trim() || adjustReason.trim().length < 2) {
       showToast('ثبت دلیل تغییر مانده حساب الزامی است', 'error');
       return;
@@ -174,7 +176,7 @@ export default function StaffAccountsPage() {
                   <th className="py-3 px-3">شماره تماس</th>
                   <th className="py-3 px-3">نقش</th>
                   <th className="py-3 px-3">وضعیت</th>
-                  <th className="py-3 px-3">مانده حساب (تومان)</th>
+                  <th className="py-3 px-3">مانده حساب ({currencyLabel()})</th>
                   <th className="py-3 px-3">تعداد تراکنش</th>
                   <th className="py-3 px-3 text-left">عملیات</th>
                 </tr>
@@ -342,7 +344,7 @@ export default function StaffAccountsPage() {
               <strong className="font-mono text-slate-900">{formatPrice(adjustEmp.account_balance)}</strong>
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">مانده جدید (تومان):</label>
+              <label className="block font-bold text-slate-700 mb-1">مانده جدید ({currencyLabel()}):</label>
               <input
                 type="number"
                 required

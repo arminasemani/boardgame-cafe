@@ -2,10 +2,11 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { toPersianDigits } from '@/lib/utils';
+import { toPersianDigits, useCurrencyMode, formatNumber } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 
 export default function StockAdjustmentsPage() {
+  useCurrencyMode();
   const [transactions, setTransactions] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -99,9 +100,7 @@ export default function StockAdjustmentsPage() {
   }
 
   function formatPrice(val: any) {
-    if (!val) return '۰';
-    const num = typeof val === 'number' ? val : parseFloat(String(val)) || 0;
-    return toPersianDigits(Math.round(num).toLocaleString('fa-IR'));
+    return formatNumber(val);
   }
 
   function formatDate(iso: string) {

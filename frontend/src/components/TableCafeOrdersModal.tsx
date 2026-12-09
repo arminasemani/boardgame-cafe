@@ -6,7 +6,7 @@ import { TableVisual, Order, Product, ProductCategory } from '@/types';
 import { showToast } from '@/components/Toast';
 import { useNormalCafeMode } from '@/lib/cafeMode';
 import { getStoredUser, canRemoveTableItems } from '@/lib/auth';
-import { toPersianDigits, formatPrice } from '@/lib/utils';
+import { toPersianDigits, formatPrice, useCurrencyMode } from '@/lib/utils';
 
 interface TableCafeOrdersModalProps {
   table: TableVisual;
@@ -21,6 +21,7 @@ export default function TableCafeOrdersModal({
   onClose,
   onSuccess,
 }: TableCafeOrdersModalProps) {
+  useCurrencyMode();
   const canRemoveItems = canRemoveTableItems(getStoredUser()?.role);
   const [orders, setOrders] = useState<Order[]>([]);
   const normalCafeMode = useNormalCafeMode();

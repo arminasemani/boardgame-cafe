@@ -18,7 +18,8 @@ from app.services.billing_service import (
     get_points_award_rate,
     get_boardgame_team_cafe_share_rate,
     get_boardgame_team_game_share_rate,
-    get_max_billable_hours
+    get_max_billable_hours,
+    get_currency_mode,
 )
 from app.services.audit_service import log_action
 from app.services.cafe_mode_service import (
@@ -91,7 +92,8 @@ def get_settings(
         tax_rate=tax_rate,
         tax_label=tax_label,
         default_invoice_printer_id=_get_default_invoice_printer_id(db),
-        normal_cafe_mode=is_normal_cafe_mode(db)
+        normal_cafe_mode=is_normal_cafe_mode(db),
+        currency_mode=get_currency_mode(db),
     )
 
 @router.put("", response_model=SettingsOut)
@@ -108,6 +110,30 @@ def update_settings(
             db,
             bool(payload.normal_cafe_mode),
             actor_username=current_user.username,
+            user_id=current_user.id,
+        )
+
+    # Handle Currency display unit (واحد پول نمایشی: تومان/ریال). DB values stay in Toman.
+    if "currency_mode" in fields_set_mode and payload.currency_mode is not None:
+        normalized_mode = str(payload.currency_mode).strip().lower()
+        if normalized_mode not in ("toman", "rial"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="واحد پول انتخاب‌شده نامعتبر است. مقادیر مجاز: تومان یا ریال.",
+            )
+        _set_setting_value(
+            db,
+            "currency_mode",
+            normalized_mode,
+            "واحد پول نمایشی رابط کاربری (تومان/ریال) — داده‌ها همیشه به تومان ذخیره می‌شوند",
+        )
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="currency_mode",
+            details=f"تغییر واحد پول نمایشی به «{'ریال' if normalized_mode == 'rial' else 'تومان'}»",
             user_id=current_user.id,
         )
 
@@ -383,7 +409,8 @@ def update_settings(
         tax_rate=tax_rate,
         tax_label=tax_label,
         default_invoice_printer_id=_get_default_invoice_printer_id(db),
-        normal_cafe_mode=is_normal_cafe_mode(db)
+        normal_cafe_mode=is_normal_cafe_mode(db),
+        currency_mode=get_currency_mode(db),
     )
 
 

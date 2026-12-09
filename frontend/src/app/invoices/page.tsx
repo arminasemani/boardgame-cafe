@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { Invoice, InvoicePlayerEntry, CafeTable, Boardgame, Product, PaymentMethod, Customer, GameServiceItem } from '@/types';
 import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
-import { toPersianDigits, formatPrice, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay, toJalaliDateString } from '@/lib/utils';
+import { toPersianDigits, formatPrice, formatNumber, formatDateTime, formatDateShamsi, formatTime, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay, toJalaliDateString, useCurrencyMode, currencyLabel, toDisplay, toBase } from '@/lib/utils';
 import { groupDisplayInvoiceItems } from '@/lib/orderGrouping';
 import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 import { showToast } from '@/components/Toast';
@@ -157,6 +157,7 @@ async function fetchAllInvoices(params: Record<string, any> = {}): Promise<Invoi
 }
 
 export default function InvoicesPage() {
+  useCurrencyMode();
   const normalCafeMode = useNormalCafeMode();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [settings, setSettings] = useState<any>(null);
@@ -2062,10 +2063,10 @@ function safeIsoString(val?: any): string {
                       <th className="p-1.5 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">تاریخ و ساعت</th>
                       <th className="p-1.5 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">میز</th>
                       <th className="p-1.5 print:p-1 text-right font-extrabold border-l border-slate-200 print:border-black">طرف حساب / مشتری</th>
-                      {!normalCafeMode && <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">هزینه بازی (تومان)</th>}
-                      <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">سفارشات (تومان)</th>
-                      <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">تخفیف (تومان)</th>
-                      <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">مبلغ نهایی (تومان)</th>
+                      {!normalCafeMode && <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">هزینه بازی ({currencyLabel()})</th>}
+                      <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">سفارشات ({currencyLabel()})</th>
+                      <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">تخفیف ({currencyLabel()})</th>
+                      <th className="p-1.5 print:p-1 text-left font-extrabold border-l border-slate-200 print:border-black">مبلغ نهایی ({currencyLabel()})</th>
                       <th className="p-1.5 print:p-1 text-center font-extrabold border-l border-slate-200 print:border-black">پرداخت</th>
                       <th className="p-1.5 print:p-1 text-center font-extrabold">وضعیت</th>
                     </tr>
@@ -2093,13 +2094,13 @@ function safeIsoString(val?: any): string {
                             )}
                           </td>
                           <td className="p-1.5 print:p-1 text-right font-medium border-l border-slate-200 print:border-black">{inv.customer ? inv.customer.name : 'مشتری مهمان'}</td>
-                          {!normalCafeMode && <td className="print-num p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{Math.round(inv.game_service_fee || 0).toLocaleString('fa-IR')}</td>}
-                          <td className="print-num p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{Math.round(inv.orders_fee || 0).toLocaleString('fa-IR')}</td>
+                          {!normalCafeMode && <td className="print-num p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{formatNumber(inv.game_service_fee || 0)}</td>}
+                          <td className="print-num p-1.5 print:p-1 font-mono text-left border-l border-slate-200 print:border-black">{formatNumber(inv.orders_fee || 0)}</td>
                           <td className="print-num p-1.5 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-200 print:border-black">
-                            {inv.discount_amount > 0 ? `-${Math.round(inv.discount_amount).toLocaleString('fa-IR')}` : '۰'}
+                            {inv.discount_amount > 0 ? `-${formatNumber(inv.discount_amount)}` : '۰'}
                           </td>
                           <td className="print-num p-1.5 print:p-1 font-mono font-black text-slate-950 print:text-black border-l border-slate-200 print:border-black">
-                            <span className={isVoid ? 'line-through text-slate-400 print:text-black' : ''}>{Math.round(inv.final_amount || 0).toLocaleString('fa-IR')}</span>
+                            <span className={isVoid ? 'line-through text-slate-400 print:text-black' : ''}>{formatNumber(inv.final_amount || 0)}</span>
                           </td>
                           <td className="p-1.5 print:p-1 text-center font-medium border-l border-slate-200 print:border-black">
                             {getPaymentMethodDisplayName(inv.payment_method)}
@@ -2126,14 +2127,14 @@ function safeIsoString(val?: any): string {
                       <td colSpan={5} className="p-2 print:p-1 text-right font-black border-l border-slate-300 print:border-black">
                         جمع کل فاکتورهای معتبر ({toPersianDigits(validInvoices.length)} فاکتور):
                       </td>
-                      <td className="print-num p-2 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{Math.round(totalFilteredGameFees || 0).toLocaleString('fa-IR')}</td>
-                      <td className="print-num p-2 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{Math.round(totalFilteredOrdersFees || 0).toLocaleString('fa-IR')}</td>
-                      <td className="print-num p-2 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-300 print:border-black">-{Math.round(totalFilteredDiscounts || 0).toLocaleString('fa-IR')}</td>
+                      <td className="print-num p-2 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{formatNumber(totalFilteredGameFees || 0)}</td>
+                      <td className="print-num p-2 print:p-1 font-mono text-left border-l border-slate-300 print:border-black">{formatNumber(totalFilteredOrdersFees || 0)}</td>
+                      <td className="print-num p-2 print:p-1 font-mono text-left text-emerald-800 print:text-black border-l border-slate-300 print:border-black">-{formatNumber(totalFilteredDiscounts || 0)}</td>
                       <td className="print-num p-2 print:p-1 font-mono font-black text-xs print:text-[7.2pt] text-emerald-950 print:text-black text-left border-l border-slate-300 print:border-black">
-                        {Math.round(totalFilteredNetRevenue || 0).toLocaleString('fa-IR')}
+                        {formatNumber(totalFilteredNetRevenue || 0)}
                       </td>
                       <td colSpan={2} className="p-2 print:p-1 text-center text-slate-500 print:text-black font-medium">
-                        تومان
+                        {currencyLabel()}
                       </td>
                     </tr>
                   </tfoot>
@@ -2276,7 +2277,7 @@ function safeIsoString(val?: any): string {
                         <th className="p-1 border-l border-slate-300 print:border-black">شرح کالا/خدمات</th>
                         <th className="p-1 border-l border-slate-300 print:border-black text-center">تعداد</th>
                         <th className="p-1 border-l border-slate-300 print:border-black text-left">فی</th>
-                        <th className="p-1 text-left">جمع (تومان)</th>
+                        <th className="p-1 text-left">جمع ({currencyLabel()})</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 print:divide-black">
@@ -2300,10 +2301,10 @@ function safeIsoString(val?: any): string {
                                     {toPersianDigits(playerCount)} نفر
                                   </td>
                                   <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono">
-                                    {Math.round(avgGsUnit || 0).toLocaleString('fa-IR')}
+                                    {formatNumber(avgGsUnit || 0)}
                                   </td>
                                   <td className="print-num p-1 text-left font-mono font-bold">
-                                    {Math.round(totalGsFee || 0).toLocaleString('fa-IR')}
+                                    {formatNumber(totalGsFee || 0)}
                                   </td>
                                 </tr>
                                 {invPlayers.length >= 1 && invPlayers.length <= 5 && (
@@ -2319,7 +2320,7 @@ function safeIsoString(val?: any): string {
                                           <tr className="text-slate-600 print:text-black border-b border-slate-200 print:border-black/40">
                                             <th className="py-0.5 text-right font-bold border-0">بازیکن</th>
                                             <th className="py-0.5 text-center font-bold border-0">مدت</th>
-                                            <th className="py-0.5 text-left font-bold border-0">مبلغ (تومان)</th>
+                                            <th className="py-0.5 text-left font-bold border-0">مبلغ ({currencyLabel()})</th>
                                           </tr>
                                         </thead>
                                         <tbody>
@@ -2333,7 +2334,7 @@ function safeIsoString(val?: any): string {
                                                 {toPersianDigits(pl.duration)} {pl.durationUnit === 'hours' ? 'س' : 'د'}
                                               </td>
                                               <td className="print-num py-0.5 text-left font-mono font-bold border-0">
-                                                {Math.round(pl.finalAmount || 0).toLocaleString('fa-IR')}
+                                                {formatNumber(pl.finalAmount || 0)}
                                               </td>
                                             </tr>
                                           ))}
@@ -2358,10 +2359,10 @@ function safeIsoString(val?: any): string {
                                     {toPersianDigits(it.quantity)} عدد
                                   </td>
                                   <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono whitespace-nowrap">
-                                    {Math.round(unitP || 0).toLocaleString('fa-IR')}
+                                    {formatNumber(unitP || 0)}
                                   </td>
                                   <td className="p-1 text-left font-mono font-bold whitespace-nowrap">
-                                    {Math.round(it.total_price || 0).toLocaleString('fa-IR')}
+                                    {formatNumber(it.total_price || 0)}
                                   </td>
                                 </tr>
                               );
@@ -2372,8 +2373,8 @@ function safeIsoString(val?: any): string {
                         <tr>
                           <td className="p-1 border-l border-slate-300 print:border-black">خدمات بازی بردگیم</td>
                           <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">۱</td>
-                          <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(inv.game_service_fee || 0).toLocaleString('fa-IR')}</td>
-                          <td className="p-1 text-left font-mono font-bold">{Math.round(inv.game_service_fee || 0).toLocaleString('fa-IR')}</td>
+                          <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{formatNumber(inv.game_service_fee || 0)}</td>
+                          <td className="p-1 text-left font-mono font-bold">{formatNumber(inv.game_service_fee || 0)}</td>
                         </tr>
                       )}
                     </tbody>
@@ -2813,7 +2814,7 @@ function safeIsoString(val?: any): string {
                             <th className="py-2 px-2 min-w-32">نام بازیکن (اختیاری)</th>
                             <th className="py-2 px-2 min-w-52">باشگاه مشتریان (جستجوی موبایل / نام)</th>
                             <th className="py-2 px-2 min-w-32">مدت زمان بازی</th>
-                            <th className="py-2 px-2 min-w-32">نرخ ساعتی دستی (تومان)</th>
+                            <th className="py-2 px-2 min-w-32">نرخ ساعتی دستی ({currencyLabel()})</th>
                             <th className="py-2 px-2 min-w-32">تخفیف عضویت / بازیکن</th>
                             <th className="py-2 px-2 min-w-28 text-left">مبلغ نهایی بازیکن</th>
                             <th className="py-2 px-2 text-center w-10">حذف</th>
@@ -2982,10 +2983,10 @@ function safeIsoString(val?: any): string {
                                     min="0"
                                     step="any"
                                     required
-                                    value={player.hourlyRate}
+                                    value={player.hourlyRate === '' ? '' : toDisplay(player.hourlyRate)}
                                     onChange={(e) =>
                                       handleUpdateManualPlayerRow(idx, {
-                                        hourlyRate: e.target.value === '' ? '' : Number(e.target.value),
+                                        hourlyRate: e.target.value === '' ? '' : toBase(Number(e.target.value)),
                                       })
                                     }
                                     className="w-28 px-2 py-1.5 bg-white border border-amber-300 rounded-lg text-left font-mono font-bold text-slate-900"
@@ -2998,10 +2999,10 @@ function safeIsoString(val?: any): string {
                                       type="number"
                                       min="0"
                                       step="any"
-                                      value={player.discount}
+                                      value={player.discountType === 'fixed' ? toDisplay(player.discount) : player.discount}
                                       onChange={(e) =>
                                         handleUpdateManualPlayerRow(idx, {
-                                          discount: Math.max(0, Number(e.target.value)),
+                                          discount: player.discountType === 'fixed' ? toBase(Math.max(0, Number(e.target.value))) : Math.max(0, Number(e.target.value)),
                                         })
                                       }
                                       className="w-16 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-left font-mono"
@@ -3016,7 +3017,7 @@ function safeIsoString(val?: any): string {
                                       className="px-1.5 py-1.5 bg-slate-100 border border-slate-200 rounded-lg text-[10px] font-bold"
                                     >
                                       <option value="percent">٪ درصد</option>
-                                      <option value="fixed">تومان</option>
+                                      <option value="fixed">{currencyLabel()}</option>
                                     </select>
                                   </div>
                                 </td>
@@ -3074,13 +3075,13 @@ function safeIsoString(val?: any): string {
                           placeholder="عنوان خدمت..."
                         />
                         <div className="flex items-center gap-1 shrink-0">
-                          <span className="text-slate-500 text-[10px]">قیمت واحد (تومان):</span>
+                          <span className="text-slate-500 text-[10px]">قیمت واحد ({currencyLabel()}):</span>
                           <input
                             type="number"
                             min="0"
                             step="any"
-                            value={gs.unit_price}
-                            onChange={(e) => handleUpdateManualGameService(idx, { unit_price: Number(e.target.value) })}
+                            value={toDisplay(gs.unit_price)}
+                            onChange={(e) => handleUpdateManualGameService(idx, { unit_price: toBase(Number(e.target.value)) })}
                             className="w-28 px-2 py-1 bg-indigo-50/50 border border-indigo-300 rounded text-left font-mono font-bold"
                           />
                         </div>
@@ -3122,7 +3123,7 @@ function safeIsoString(val?: any): string {
                           const found = gameServicesList.find((g) => g.id === val);
                           if (found) {
                             setManualNewServiceTitle(found.name);
-                            setManualNewServicePrice(found.price);
+                            setManualNewServicePrice(toDisplay(found.price));
                           }
                         }
                       }}
@@ -3147,13 +3148,13 @@ function safeIsoString(val?: any): string {
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">قیمت واحد دستی (تومان):</label>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">قیمت واحد دستی ({currencyLabel()}):</label>
                     <input
                       type="number"
                       min="0"
                       step="any"
-                      value={manualNewServicePrice}
-                      onChange={(e) => setManualNewServicePrice(e.target.value === '' ? '' : Number(e.target.value))}
+                      value={manualNewServicePrice === '' ? '' : toDisplay(manualNewServicePrice)}
+                      onChange={(e) => setManualNewServicePrice(e.target.value === '' ? '' : toBase(Number(e.target.value)))}
                       placeholder="قیمت در آن تاریخ"
                       className="w-full px-2 py-1.5 bg-white border border-indigo-300 rounded-lg text-left font-mono font-bold"
                     />
@@ -3210,13 +3211,13 @@ function safeIsoString(val?: any): string {
                           className="font-bold text-slate-900 flex-1 min-w-36 px-2 py-1 bg-slate-50 border border-slate-200 rounded"
                         />
                         <div className="flex items-center gap-1 shrink-0">
-                          <span className="text-slate-500 text-[10px]">قیمت واحد دستی (تومان):</span>
+                          <span className="text-slate-500 text-[10px]">قیمت واحد دستی ({currencyLabel()}):</span>
                           <input
                             type="number"
                             min="0"
                             step="any"
-                            value={ci.unit_price}
-                            onChange={(e) => handleUpdateManualCafeItem(idx, { unit_price: Number(e.target.value) })}
+                            value={toDisplay(ci.unit_price)}
+                            onChange={(e) => handleUpdateManualCafeItem(idx, { unit_price: toBase(Number(e.target.value)) })}
                             className="w-28 px-2 py-1 bg-emerald-50/50 border border-emerald-300 rounded text-left font-mono font-bold"
                             title="قیمت واحد در زمان صدور فاکتور (Snapshot)"
                           />
@@ -3259,7 +3260,7 @@ function safeIsoString(val?: any): string {
                           const found = productsList.find((p) => p.id === val);
                           if (found) {
                             setManualNewCafeTitle(found.persian_name || found.name);
-                            setManualNewCafePrice(found.price);
+                            setManualNewCafePrice(toDisplay(found.price));
                           }
                         }
                       }}
@@ -3284,13 +3285,13 @@ function safeIsoString(val?: any): string {
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">قیمت واحد دستی (تومان):</label>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">قیمت واحد دستی ({currencyLabel()}):</label>
                     <input
                       type="number"
                       min="0"
                       step="any"
-                      value={manualNewCafePrice}
-                      onChange={(e) => setManualNewCafePrice(e.target.value === '' ? '' : Number(e.target.value))}
+                      value={manualNewCafePrice === '' ? '' : toDisplay(manualNewCafePrice)}
+                      onChange={(e) => setManualNewCafePrice(e.target.value === '' ? '' : toBase(Number(e.target.value)))}
                       placeholder="قیمت قدیمی/دستی"
                       className="w-full px-2 py-1.5 bg-white border border-emerald-300 rounded-lg text-left font-mono font-bold"
                     />
@@ -3340,7 +3341,7 @@ function safeIsoString(val?: any): string {
                         className="px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-bold"
                       >
                         <option value="percent">درصد مالیات (٪)</option>
-                        <option value="fixed">مبلغ ثابت مالیات (تومان)</option>
+                        <option value="fixed">مبلغ ثابت مالیات ({currencyLabel()})</option>
                       </select>
                       {manualTaxMode === 'percent' ? (
                         <input
@@ -3357,8 +3358,8 @@ function safeIsoString(val?: any): string {
                           type="number"
                           min="0"
                           step="any"
-                          value={manualTaxAmount}
-                          onChange={(e) => setManualTaxAmount(Math.max(0, Number(e.target.value)))}
+                          value={toDisplay(manualTaxAmount)}
+                          onChange={(e) => setManualTaxAmount(toBase(Math.max(0, Number(e.target.value))))}
                           className="w-28 px-2 py-1.5 bg-white border border-amber-300 rounded-lg text-left font-mono font-bold"
                         />
                       )}
@@ -3368,14 +3369,14 @@ function safeIsoString(val?: any): string {
 
                 <div className="space-y-2">
                   <label className="block text-[11px] font-extrabold text-slate-800">
-                    تخفیف کلی فاکتور (علاوه بر تخفیف بازیکنان - تومان):
+                    تخفیف کلی فاکتور (علاوه بر تخفیف بازیکنان - {currencyLabel()}):
                   </label>
                   <input
                     type="number"
                     min="0"
                     step="any"
-                    value={manualDiscount}
-                    onChange={(e) => setManualDiscount(Math.max(0, Number(e.target.value)))}
+                    value={toDisplay(manualDiscount)}
+                    onChange={(e) => setManualDiscount(toBase(Math.max(0, Number(e.target.value))))}
                     className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono font-bold"
                   />
                   <label className="inline-flex items-center gap-2 cursor-pointer text-[11px] font-medium text-slate-600 pt-1">
@@ -3553,13 +3554,13 @@ function safeIsoString(val?: any): string {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">مبلغ تخفیف (تومان):</label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">مبلغ تخفیف ({currencyLabel()}):</label>
                     <input
                       type="number"
                       min="0"
                       step="any"
-                      value={editDiscount}
-                      onChange={(e) => setEditDiscount(Number(e.target.value))}
+                      value={toDisplay(editDiscount)}
+                      onChange={(e) => setEditDiscount(toBase(Number(e.target.value)))}
                       className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-left font-mono"
                     />
                   </div>
@@ -3624,7 +3625,7 @@ function safeIsoString(val?: any): string {
                           <th className="py-2 px-2 min-w-28">نام بازیکن (اختیاری)</th>
                           <th className="py-2 px-2 min-w-40">وضعیت عضویت / شماره عضویت</th>
                           <th className="py-2 px-2 min-w-32">مدت بازی</th>
-                          <th className="py-2 px-2 min-w-28">نرخ ساعتی (تومان)</th>
+                          <th className="py-2 px-2 min-w-28">نرخ ساعتی ({currencyLabel()})</th>
                           <th className="py-2 px-2 min-w-32">تخفیف عضویت</th>
                           <th className="py-2 px-2 min-w-28 text-left">مبلغ نهایی بازیکن</th>
                           <th className="py-2 px-2 text-center w-12">حذف</th>
@@ -3716,10 +3717,10 @@ function safeIsoString(val?: any): string {
                                   min="0"
                                   step="any"
                                   required
-                                  value={player.hourlyRate}
+                                  value={player.hourlyRate === '' ? '' : toDisplay(player.hourlyRate)}
                                   onChange={(e) =>
                                     handleUpdatePlayerRow(idx, {
-                                      hourlyRate: e.target.value === '' ? '' : Number(e.target.value),
+                                      hourlyRate: e.target.value === '' ? '' : toBase(Number(e.target.value)),
                                     })
                                   }
                                   className="w-24 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-left font-mono font-bold"
@@ -3731,10 +3732,10 @@ function safeIsoString(val?: any): string {
                                     type="number"
                                     min="0"
                                     step="any"
-                                    value={player.discount}
+                                    value={player.discountType === 'fixed' ? toDisplay(player.discount) : player.discount}
                                     onChange={(e) =>
                                       handleUpdatePlayerRow(idx, {
-                                        discount: Math.max(0, Number(e.target.value)),
+                                        discount: player.discountType === 'fixed' ? toBase(Math.max(0, Number(e.target.value))) : Math.max(0, Number(e.target.value)),
                                       })
                                     }
                                     className="w-16 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-left font-mono"
@@ -3749,7 +3750,7 @@ function safeIsoString(val?: any): string {
                                     className="px-1.5 py-1 bg-slate-100 border border-slate-200 rounded-lg text-[10px] font-bold"
                                   >
                                     <option value="percent">٪ درصد</option>
-                                    <option value="fixed">تومان</option>
+                                    <option value="fixed">{currencyLabel()}</option>
                                   </select>
                                 </div>
                               </td>
@@ -3805,8 +3806,8 @@ function safeIsoString(val?: any): string {
                             type="number"
                             min="0"
                             step="any"
-                            value={item.unit_price}
-                            onChange={(e) => handleUpdateCafeItemPrice(idx, Number(e.target.value))}
+                            value={toDisplay(item.unit_price)}
+                            onChange={(e) => handleUpdateCafeItemPrice(idx, toBase(Number(e.target.value)))}
                             className="w-24 px-2 py-0.5 bg-slate-50 border border-slate-200 rounded text-left font-mono font-bold text-[11px]"
                             title="ویرایش دستی قیمت واحد این آیتم برای این فاکتور"
                           />

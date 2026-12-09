@@ -3,12 +3,13 @@
 import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
 import { Employee, UserRole } from "@/types";
-import { toPersianDigits, formatPrice, formatDurationPersian, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay } from "@/lib/utils";
+import { toPersianDigits, formatPrice, formatDurationPersian, toDatetimeLocalString, fromDatetimeLocalString, JALALI_MONTH_NAMES, toJalaliParts, fromJalaliParts, getDaysInJalaliMonth, toJalaliDisplay, useCurrencyMode, currencyLabel, toDisplay, toBase } from "@/lib/utils";
 import { showToast } from "@/components/Toast";
 import { canAccessManagement, isSuperAdmin, getStoredUser } from "@/lib/auth";
 import LiveTimer from "@/components/LiveTimer";
 
 export default function EmployeesPage() {
+  useCurrencyMode();
   const [employees, setEmployees] = useState<any[]>([]);
   const [summary, setSummary] = useState<any>(null);
   const [period, setPeriod] = useState<"daily" | "weekly" | "monthly">("daily");
@@ -381,18 +382,19 @@ function safeIsoString(val?: any): string {
   function openStaffAdjustModal(emp: any) {
     if (!isSuper) return;
     setAdjustStaffEmp(emp);
-    setAdjustBalanceVal(String(Math.round(Number(emp.account_balance || 0))));
+    setAdjustBalanceVal(String(Math.round(toDisplay(Number(emp.account_balance || 0)))));
     setAdjustBalanceReason("");
   }
 
   async function handleSaveStaffAdjust(e: React.FormEvent) {
     e.preventDefault();
     if (!adjustStaffEmp || !isSuper) return;
-    const parsed = Number(adjustBalanceVal);
-    if (!Number.isFinite(parsed)) {
+    const parsedDisplay = Number(adjustBalanceVal);
+    if (!Number.isFinite(parsedDisplay)) {
       showToast("مبلغ مانده جدید نامعتبر است", "error");
       return;
     }
+    const parsed = toBase(parsedDisplay);
     if (!adjustBalanceReason.trim() || adjustBalanceReason.trim().length < 2) {
       showToast("ثبت دلیل تغییر مانده الزامی است", "error");
       return;
@@ -1309,7 +1311,7 @@ function safeIsoString(val?: any): string {
               <strong className="font-mono text-slate-900">{formatPrice(adjustStaffEmp.account_balance || 0)}</strong>
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">مانده جدید (تومان):</label>
+              <label className="block font-bold text-slate-700 mb-1">مانده جدید ({currencyLabel()}):</label>
               <input
                 type="number"
                 required

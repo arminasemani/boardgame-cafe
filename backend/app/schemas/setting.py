@@ -30,6 +30,9 @@ class SettingsOut(BaseModel):
     # Normal Cafe Mode (حالت کافه نرمال)
     normal_cafe_mode: bool = False
 
+    # Currency display unit (واحد پول نمایشی: تومان/ریال) — DB always stores Toman
+    currency_mode: str = "toman"
+
     # Google Sheets Real-Time Sync Configuration
     google_sheets_url: Optional[str] = ""
     google_sheets_sheet_name: Optional[str] = "Sheet1"
@@ -68,6 +71,9 @@ class SettingsUpdate(BaseModel):
 
     # Normal Cafe Mode (حالت کافه نرمال)
     normal_cafe_mode: Optional[bool] = None
+
+    # Currency display unit (واحد پول نمایشی: تومان/ریال)
+    currency_mode: Optional[str] = None
 
     # Google Sheets Real-Time Sync Configuration
     google_sheets_url: Optional[str] = None

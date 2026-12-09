@@ -2,10 +2,11 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { toPersianDigits } from '@/lib/utils';
+import { toPersianDigits, useCurrencyMode, currencyLabel, formatNumber } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 
 export default function RecipesPage() {
+  useCurrencyMode();
   const [recipes, setRecipes] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [inventoryItems, setInventoryItems] = useState<any[]>([]);
@@ -186,9 +187,7 @@ export default function RecipesPage() {
   }
 
   function formatPrice(val: any) {
-    if (!val) return '۰';
-    const num = typeof val === 'number' ? val : parseFloat(String(val)) || 0;
-    return toPersianDigits(Math.round(num).toLocaleString('fa-IR'));
+    return formatNumber(val);
   }
 
   return (
@@ -262,13 +261,13 @@ export default function RecipesPage() {
                     <div className="flex justify-between items-center text-xs">
                       <span className="text-slate-500">هزینه مواد اولیه:</span>
                       <span className="font-bold text-slate-800 dark:text-slate-200">
-                        {formatPrice(r.estimated_cost)} تومان
+                        {formatPrice(r.estimated_cost)} {currencyLabel()}
                       </span>
                     </div>
                     <div className="flex justify-between items-center text-xs">
                       <span className="text-slate-500">سود ناخالص برآوردی:</span>
                       <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                        {formatPrice(r.estimated_gross_profit)} تومان
+                        {formatPrice(r.estimated_gross_profit)} {currencyLabel()}
                       </span>
                     </div>
                     <div className="flex justify-between items-center text-xs pt-1.5 border-t border-slate-200 dark:border-slate-700">
@@ -382,7 +381,7 @@ export default function RecipesPage() {
                     <option value="">-- انتخاب کالای منو --</option>
                     {products.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.persian_name || p.name} ({formatPrice(p.price)} تومان)
+                        {p.persian_name || p.name} ({formatPrice(p.price)} {currencyLabel()})
                       </option>
                     ))}
                   </select>
@@ -457,7 +456,7 @@ export default function RecipesPage() {
                             <option value="">-- انتخاب قلم انبار --</option>
                             {inventoryItems.map((it) => (
                               <option key={it.id} value={it.id}>
-                                {it.name} ({it.unit}) - {formatPrice(it.average_unit_cost)} تومان/{it.unit}
+                                {it.name} ({it.unit}) - {formatPrice(it.average_unit_cost)} {currencyLabel()}/{it.unit}
                               </option>
                             ))}
                           </select>
@@ -535,19 +534,19 @@ export default function RecipesPage() {
                   <div className="p-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
                     <span className="text-[10px] text-slate-400 block">قیمت فروش منو</span>
                     <span className="text-xs font-black text-slate-900 dark:text-slate-100">
-                      {formatPrice(sellingPrice)} تومان
+                      {formatPrice(sellingPrice)} {currencyLabel()}
                     </span>
                   </div>
                   <div className="p-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
                     <span className="text-[10px] text-slate-400 block">هزینه مواد اولیه هر سِرو</span>
                     <span className="text-xs font-black text-amber-700 dark:text-amber-400">
-                      {formatPrice(costPerServing)} تومان
+                      {formatPrice(costPerServing)} {currencyLabel()}
                     </span>
                   </div>
                   <div className="p-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
                     <span className="text-[10px] text-slate-400 block">سود ناخالص هر سِرو</span>
                     <span className="text-xs font-black text-emerald-700 dark:text-emerald-400">
-                      {formatPrice(estimatedGrossProfit)} تومان
+                      {formatPrice(estimatedGrossProfit)} {currencyLabel()}
                     </span>
                   </div>
                   <div className="p-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
