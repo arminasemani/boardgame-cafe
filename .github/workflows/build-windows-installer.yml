@@ -50,11 +50,14 @@ jobs:
       - name: Download portable Node runtime (win-x64 zip)
         shell: pwsh
         run: |
-          $index = Invoke-RestMethod 'https://nodejs.org/dist/latest-v20.x/'
-          $entry = $index | Where-Object { $_.name -match '^node-v.*-win-x64\.zip$' } | Select-Object -First 1
-          if (-not $entry) { throw 'Could not find the Node win-x64 zip in the release index.' }
-          $url = "https://nodejs.org/dist/latest-v20.x/$($entry.name)"
-          $out = Join-Path $env:RUNNER_TEMP $entry.name
+          # The dist/latest-v20.x/ URL returns an HTML listing, so use the JSON
+          # index instead (newest releases first) and pick the latest v20 build.
+          $index = Invoke-RestMethod 'https://nodejs.org/dist/index.json'
+          $release = $index | Where-Object { $_.version -match '^v20\.' } | Select-Object -First 1
+          if (-not $release) { throw 'Could not find a Node v20 release in the index.' }
+          $file = "node-$($release.version)-win-x64.zip"
+          $url = "https://nodejs.org/dist/$($release.version)/$file"
+          $out = Join-Path $env:RUNNER_TEMP $file
           Write-Host "Downloading $url"
           Invoke-WebRequest -Uri $url -OutFile $out
           "NODE_ZIP=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
