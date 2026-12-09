@@ -136,6 +136,26 @@ function getTableDisplayName(table?: CafeTable | null) {
   return `میز ${toPersianDigits(table.table_number)}`;
 }
 
+const INVOICE_FETCH_PAGE_SIZE = 500;
+
+async function fetchAllInvoices(params: Record<string, any> = {}): Promise<Invoice[]> {
+  const allInvoices: Invoice[] = [];
+  let skip = 0;
+
+  while (true) {
+    const page = await api.invoices.list({
+      ...params,
+      skip,
+      limit: INVOICE_FETCH_PAGE_SIZE,
+    });
+    allInvoices.push(...page);
+    if (page.length < INVOICE_FETCH_PAGE_SIZE) break;
+    skip += INVOICE_FETCH_PAGE_SIZE;
+  }
+
+  return allInvoices;
+}
+
 export default function InvoicesPage() {
   const normalCafeMode = useNormalCafeMode();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -366,7 +386,7 @@ export default function InvoicesPage() {
     setLoading(true);
     try {
       const [data, sett, tList, bgList, pList, pmList, cList, gsList] = await Promise.all([
-        api.invoices.list(mode === 'DELETED' ? { only_deleted: true } : {}),
+        fetchAllInvoices(mode === 'DELETED' ? { only_deleted: true } : {}),
         api.settings.get().catch(() => null),
         api.tables.list().catch(() => []),
         normalCafeMode ? Promise.resolve([]) : api.boardgames.list().catch(() => []),
