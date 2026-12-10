@@ -131,6 +131,11 @@ export default function CheckoutModal({
   const [guestPhone, setGuestPhone] = useState('');
   const [submittingGuestClub, setSubmittingGuestClub] = useState(false);
 
+  // Per-guest-player customer search state
+  const [searchingPlayerId, setSearchingPlayerId] = useState<number | null>(null);
+  const [playerCustQuery, setPlayerCustQuery] = useState('');
+  const [linkingPlayerId, setLinkingPlayerId] = useState<number | null>(null);
+
   // Existing customer search
   const [existingCustomers, setExistingCustomers] = useState<Customer[]>([]);
   const [searchCustQuery, setSearchCustQuery] = useState('');
@@ -215,6 +220,52 @@ export default function CheckoutModal({
     setRegisteringPlayerId(p.id);
     setGuestName(p.name || p.player_name || '');
     setGuestPhone(p.phone || p.player_phone || '');
+    setSearchingPlayerId(null);
+    setPlayerCustQuery('');
+  }
+
+  function openCustomerSearchForPlayer(p: any) {
+    setRegisteringPlayerId(null);
+    setPlayerCustQuery('');
+    setSearchingPlayerId((prev) => (prev === p.id ? null : p.id));
+  }
+
+  function filterCustomers(query: string): Customer[] {
+    const q = query.trim().toLowerCase();
+    if (!q) return existingCustomers.slice(0, 8);
+    const normDigits = (s: string) =>
+      (s || '')
+        .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+        .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const nq = normDigits(q);
+    return existingCustomers
+      .filter((c) => {
+        const name = (c.name || '').toLowerCase();
+        const phone = normDigits(c.phone || '');
+        return name.includes(q) || (nq && phone.includes(nq));
+      })
+      .slice(0, 8);
+  }
+
+  async function handleLinkCustomerToPlayer(playerId: number, customer: Customer) {
+    if (!customer) return;
+    setLinkingPlayerId(playerId);
+    try {
+      await api.sessions.registerPlayerToClub(effectiveSessionId, playerId, {
+        customer_id: customer.id,
+        name: customer.name,
+        phone: customer.phone,
+      });
+      showToast(`مشتری «${customer.name}» به اعضای باشگاه این میز اضافه شد`, 'success');
+      setSearchingPlayerId(null);
+      setPlayerCustQuery('');
+      await loadPreview();
+      await loadExistingCustomers();
+    } catch (err: any) {
+      showToast(err.message || 'خطا در افزودن مشتری به میز', 'error');
+    } finally {
+      setLinkingPlayerId(null);
+    }
   }
 
   async function handleRegisterGuestClub(playerId: number) {
@@ -1072,13 +1123,22 @@ export default function CheckoutModal({
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-medium">مهمان آزاد</span>
                               {p.phone && <span className="font-mono text-slate-400 text-[10px]">({toPersianDigits(p.phone)})</span>}
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => openJoinClubForPlayer(p)}
-                              className="py-1 px-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-[11px] font-bold shadow-2xs transition-all flex items-center gap-1"
-                            >
-                              <span>⭐</span> عضویت در باشگاه
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openCustomerSearchForPlayer(p)}
+                                className="py-1 px-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-[11px] font-bold shadow-2xs transition-all flex items-center gap-1"
+                              >
+                                <span>🔍</span> جستجوی مشتری
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openJoinClubForPlayer(p)}
+                                className="py-1 px-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-[11px] font-bold shadow-2xs transition-all flex items-center gap-1"
+                              >
+                                <span>⭐</span> عضویت در باشگاه
+                              </button>
+                            </div>
                           </div>
 
                           {registeringPlayerId === p.id && (
@@ -1125,6 +1185,75 @@ export default function CheckoutModal({
                                   className="py-1 px-3 bg-emerald-800 hover:bg-emerald-900 text-white rounded-lg text-[11px] font-bold shadow-2xs disabled:opacity-50"
                                 >
                                   {submittingGuestClub ? 'در حال ثبت...' : 'ثبت عضویت و پیوست به فاکتور'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {searchingPlayerId === p.id && (
+                            <div className="p-3 bg-slate-50 border border-slate-300 rounded-xl space-y-2.5 mt-2 animate-fadeIn">
+                              <div className="text-[11px] font-extrabold text-slate-900">
+                                جستجوی مشتری در باشگاه برای «{p.name || 'مهمان'}»:
+                              </div>
+                              <input
+                                type="text"
+                                autoFocus
+                                placeholder="جستجو با نام یا شماره تلفن..."
+                                value={playerCustQuery}
+                                onChange={(e) => setPlayerCustQuery(e.target.value)}
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                              />
+                              {(() => {
+                                const results = filterCustomers(playerCustQuery);
+                                if (results.length === 0) {
+                                  return (
+                                    <div className="p-2.5 bg-white border border-dashed border-slate-300 rounded-lg text-center text-slate-400 text-[11px]">
+                                      مشتری‌ای با این نام یا شماره یافت نشد. برای عضویت جدید از دکمه «عضویت در باشگاه» استفاده کنید.
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                                    {results.map((c) => (
+                                      <div
+                                        key={c.id}
+                                        className="flex justify-between items-center bg-white p-2 rounded-lg border border-slate-200 text-[11px]"
+                                      >
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <span>👤</span>
+                                          <span className="font-bold text-slate-900 truncate">{c.name}</span>
+                                          {c.phone && <span className="font-mono text-slate-400 text-[10px]">({toPersianDigits(c.phone)})</span>}
+                                          {c.membership_level && (
+                                            <span className="px-2 py-0.5 rounded-md text-[10px] bg-amber-100 text-amber-900 font-bold shrink-0">
+                                              {c.membership_level.persian_name || c.membership_level.name}
+                                            </span>
+                                          )}
+                                          {!c.is_club_member && (
+                                            <span className="px-2 py-0.5 rounded-md text-[10px] bg-slate-100 text-slate-500 font-bold shrink-0">
+                                              غیرعضو باشگاه
+                                            </span>
+                                          )}
+                                        </div>
+                                        <button
+                                          type="button"
+                                          disabled={linkingPlayerId === p.id}
+                                          onClick={() => handleLinkCustomerToPlayer(p.id, c)}
+                                          className="py-1 px-2.5 bg-amber-800 hover:bg-amber-900 text-white rounded-lg text-[11px] font-bold shadow-2xs disabled:opacity-50 shrink-0"
+                                        >
+                                          {linkingPlayerId === p.id ? 'در حال افزودن...' : 'افزودن به باشگاه میز'}
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
+                              <div className="flex justify-end pt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => { setSearchingPlayerId(null); setPlayerCustQuery(''); }}
+                                  className="py-1 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-[11px] font-bold"
+                                >
+                                  بستن
                                 </button>
                               </div>
                             </div>

@@ -329,7 +329,7 @@ export const api = {
       request<any>(`/sessions/${sessionId}/players/${playerId}/settle`, { method: 'POST', body: JSON.stringify(data || {}) }),
     settleParticipant: (sessionId: number, playerId: number, data?: any) =>
       request<any>(`/sessions/${sessionId}/players/${playerId}/settle`, { method: 'POST', body: JSON.stringify(data || {}) }),
-    registerPlayerToClub: (sessionId: number, playerId: number, data: { name?: string; phone: string; notes?: string }) =>
+    registerPlayerToClub: (sessionId: number, playerId: number, data: { name?: string; phone?: string; customer_id?: number; notes?: string }) =>
       request<any>(`/sessions/${sessionId}/players/${playerId}/register-club`, { method: 'POST', body: JSON.stringify(data) }),
     upgradePlayerSubscription: (sessionId: number, playerId: number, data: { level_name: string; phone?: string; name?: string; notes?: string }) =>
       request<any>(`/sessions/${sessionId}/players/${playerId}/upgrade-subscription`, { method: 'POST', body: JSON.stringify(data) }),
