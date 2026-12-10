@@ -42,7 +42,8 @@ class SessionPlayerSettle(BaseModel):
 
 class RegisterGuestToClubRequest(BaseModel):
     name: Optional[str] = None
-    phone: str
+    phone: Optional[str] = None
+    customer_id: Optional[int] = None
     notes: Optional[str] = None
 
 class UpgradePlayerSubscriptionRequest(BaseModel):

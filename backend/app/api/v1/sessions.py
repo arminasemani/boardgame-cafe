@@ -1008,29 +1008,38 @@ def register_guest_to_club(
     if not participant:
         raise HTTPException(status_code=404, detail="بازیکن یافت نشد")
 
-    phone_clean = payload.phone.strip()
-    if not phone_clean:
-        raise HTTPException(status_code=400, detail="شماره تلفن همراه برای عضویت در باشگاه الزامی است")
-
     name_clean = (payload.name or participant.name or "مشتری باشگاه").strip()
 
-    customer = db.query(Customer).filter(Customer.phone == phone_clean).first()
-    if customer:
+    if payload.customer_id:
+        # Link an existing club customer (selected via customer search) to this player
+        customer = db.query(Customer).filter(Customer.id == payload.customer_id).first()
+        if not customer:
+            raise HTTPException(status_code=404, detail="مشتری انتخاب‌شده یافت نشد")
         customer.is_club_member = True
         if name_clean and (not customer.name or customer.name in ["مشتری جدید", "مشتری باشگاه"]):
             customer.name = name_clean
     else:
-        customer = Customer(
-            name=name_clean,
-            phone=phone_clean,
-            is_club_member=True,
-            registration_date=datetime.utcnow(),
-            points=0,
-            total_visits=1,
-            notes=payload.notes or f"عضویت در باشگاه حین تسویه میز {session.table.table_number if session.table else ''}"
-        )
-        db.add(customer)
-        db.flush()
+        phone_clean = (payload.phone or "").strip()
+        if not phone_clean:
+            raise HTTPException(status_code=400, detail="شماره تلفن همراه برای عضویت در باشگاه الزامی است")
+
+        customer = db.query(Customer).filter(Customer.phone == phone_clean).first()
+        if customer:
+            customer.is_club_member = True
+            if name_clean and (not customer.name or customer.name in ["مشتری جدید", "مشتری باشگاه"]):
+                customer.name = name_clean
+        else:
+            customer = Customer(
+                name=name_clean,
+                phone=phone_clean,
+                is_club_member=True,
+                registration_date=datetime.utcnow(),
+                points=0,
+                total_visits=1,
+                notes=payload.notes or f"عضویت در باشگاه حین تسویه میز {session.table.table_number if session.table else ''}"
+            )
+            db.add(customer)
+            db.flush()
 
     participant.customer_id = customer.id
     participant.name = customer.name
@@ -1052,7 +1061,7 @@ def register_guest_to_club(
         action="REGISTER_GUEST_TO_CLUB",
         entity="Customer",
         entity_id=str(customer.id),
-        details=f"عضویت بازیکن مهمان '{customer.name}' با شماره {customer.phone} در باشگاه مشتریان حین تسویه میز",
+        details=f"افزودن بازیکن مهمان '{customer.name}'{(f' با شماره {customer.phone}' if customer.phone else '')} به باشگاه مشتریان حین تسویه میز",
         user_id=current_user.id
     )
 
