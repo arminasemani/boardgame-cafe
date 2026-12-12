@@ -1,6 +1,6 @@
 # Performance Audit & Improvement Plan
 
-**Status:** In progress — P0-1 implemented (2026-12-13); remaining items proposed  
+**Status:** In progress — P0-1 and P0-2 implemented (2026-12-13); remaining items proposed  
 **Audit date:** 2026-12-10  
 **Scope:** FastAPI backend, Next.js frontend, startup/local-dev flow, database access, packaging  
 **Goal:** Make the application start faster, respond faster, and stay smooth under normal café usage (multiple tablets/phones polling while staff use the dashboard).
@@ -145,10 +145,10 @@ Verification performed:
 
 #### P0-2. Make `/tables/visual` read-only and bulk-loaded
 
-- [ ] Remove cleanup writes from the GET handler.
-- [ ] Replace per-table queries with bulk queries.
-- [ ] Load settings once per request.
-- [ ] Add a lightweight summary endpoint for dashboard polling.
+- [x] Remove cleanup writes from the GET handler.
+- [x] Replace per-table queries with bulk queries.
+- [x] Load settings once per request.
+- [x] Add a lightweight summary endpoint for dashboard polling.
 
 **Problem**
 
@@ -194,6 +194,56 @@ Verification performed:
 - [`frontend/src/app/tables/page.tsx`](../frontend/src/app/tables/page.tsx)
 - [`frontend/src/app/orders/page.tsx`](../frontend/src/app/orders/page.tsx)
 - [`frontend/src/lib/api.ts`](../frontend/src/lib/api.ts)
+
+**Implementation notes (2026-12-13)**
+
+Done. Summary of the change:
+
+- `GET /tables/visual` is now **read-only**. All cleanup and self-healing writes
+  (cancelled-order deletion, leftover-order deletion, stale `current_session_id`
+  repair, drifted `session.table_id` repair) were moved out of the request path
+  into a new [`maintenance_service.py`](../backend/app/services/maintenance_service.py)
+  (`cleanup_stale_table_state`). They run on demand via the new admin endpoint
+  `POST /tables/maintenance/cleanup` (manager/admin only) and are no longer
+  triggered by polling. Stale pointers are still reported correctly to the UI
+  (computed in memory) without persisting.
+- The handler now bulk-loads everything in a fixed number of queries:
+  tables (+ `group` via `joinedload`), all upcoming reservations, all active
+  sessions (+ `customer`, `boardgame`, `segments`, `participants` via
+  `selectinload`), unpaid orders (+ items + products), unpaid game services,
+  and non-boardgame customers. The per-table reservation query and the
+  per-session/per-table order/service queries are gone.
+- Billing settings are resolved in **one** `app_settings` `IN` query via the new
+  `load_billing_config()` in [`billing_service.py`](../backend/app/services/billing_service.py);
+  the grace period is no longer re-queried per participant. `is_normal_cafe_mode`
+  is also evaluated once per request instead of per table.
+- Added `GET /tables/summary` (`TableSummaryOut`) for dashboard polling: table
+  identity/status, active session duration, player count, unpaid order count/total,
+  game-service totals, lightweight participant list (for the quick-action modals),
+  and reservation alert data. No billing math. The dashboard
+  ([`frontend/src/app/page.tsx`](../frontend/src/app/page.tsx)) now polls
+  `api.tables.getSummary()`; the tables and orders pages keep using the full
+  `/tables/visual` payload.
+
+Verification performed (seeded SQLite, 89 tables):
+
+- `/tables/visual`, 89 tables, **0 active sessions**: **111 → 4 queries**,
+  ~17 ms cold / ~5 ms warm (target < 10 queries, < 50 ms).
+- `/tables/visual`, 89 tables, **30 active sessions (90 participants, 30 orders)**:
+  **10 queries**, ~34 ms warm — grows with the fixed bulk set, not per table.
+- `/tables/summary`, 89 tables: **3 queries** (~7 ms) with no sessions,
+  **8 queries** (~47 ms cold) with 30 sessions.
+- Read-only check: table/session/order/order-item row counts are identical before
+  and after repeated `visual`/`summary` calls.
+- `tests/test_grouped_orders_and_partial_settlement.py`: 10 passed (includes the
+  `get_visual_tables` unpaid-quantity assertion).
+  `tests/test_v17_normal_cafe_mode.py`: 5 passed.
+  `app.openapi()` confirms `GET /tables/summary` and `POST /tables/maintenance/cleanup`
+  are registered.
+
+Note: `tests/test_audit_e2e_phases_2_to_13.py` fails in this environment because no
+licence is installed (`403 LICENSE_INVALID` from the licence middleware); that is
+unrelated to this change.
 
 ---
 
@@ -631,7 +681,7 @@ For endpoint-level timing (including middleware and serialization), use `httpx`/
 ## Appendix B: Quick checklist
 
 - [x] P0-1 licence caching and throttled watermark writes
-- [ ] P0-2 `/tables/visual` read-only, bulk-loaded, summary endpoint
+- [x] P0-2 `/tables/visual` read-only, bulk-loaded, summary endpoint
 - [ ] P0-3 dashboard aggregation and removal of request-path writes
 - [ ] P0-4 single settings provider and backend settings cache
 - [ ] P1-1 indexes, SQLite WAL/busy timeout, explicit fallback

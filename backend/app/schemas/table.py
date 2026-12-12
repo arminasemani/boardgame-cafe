@@ -117,6 +117,52 @@ class TableVisualOut(TableOut):
         from_attributes = True
         orm_mode = True
 
+
+class TableSummaryParticipant(BaseModel):
+    """Lightweight participant record for the dashboard summary endpoint.
+
+    Only the fields the dashboard's quick-action modals need to render and pick
+    a participant are included; billing breakdowns stay on ``/tables/visual``.
+    """
+    id: int
+    name: str = ""
+    status: str = "active"
+    is_active: bool = True
+    is_paused: bool = False
+    is_settled: bool = False
+
+
+class TableSummaryOut(BaseModel):
+    """Compact per-table payload for frequent dashboard polling."""
+    id: int
+    table_number: int
+    name: Optional[str] = None
+    group_id: Optional[int] = None
+    group_name: Optional[str] = None
+    display_name: Optional[str] = None
+    capacity: int = 4
+    status: str
+    custom_hourly_rate: Optional[float] = None
+    current_session_id: Optional[int] = None
+    notes: Optional[str] = None
+    non_boardgame_customer_id: Optional[int] = None
+    current_boardgame_name: Optional[str] = None
+    current_boardgame_id: Optional[int] = None
+    current_players: Optional[int] = None
+    current_customer_name: Optional[str] = None
+    current_customer_phone: Optional[str] = None
+    session_start_time: Optional[datetime] = None
+    current_duration_minutes: Optional[float] = None
+    unpaid_orders_count: int = 0
+    unpaid_orders_total: float = 0.0
+    game_services_count: int = 0
+    game_services_total: float = 0.0
+    is_game_stopped: bool = False
+    participants: List[TableSummaryParticipant] = []
+    upcoming_reservation: Optional[Dict[str, Any]] = None
+    reservation_alert_state: Optional[str] = None
+
+
 class TableTransferRequest(BaseModel):
     target_table_id: int
     notes: Optional[str] = None

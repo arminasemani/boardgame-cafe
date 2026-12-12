@@ -155,6 +155,7 @@ export const api = {
       return request<any[]>(`/tables${qs ? `?${qs}` : ''}`);
     },
     getVisual: () => request<any[]>('/tables/visual'),
+    getSummary: () => request<any[]>('/tables/summary'),
     printProvisionalDefault: (tableId: number, printerId?: number) =>
       request<any>(`/tables/${tableId}/provisional-invoice/print-default${printerId ? `?printer_id=${printerId}` : ''}`, { method: 'POST' }),
     openProvisionalInvoicePrint: async (tableId: number) => {

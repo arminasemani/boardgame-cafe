@@ -273,7 +273,7 @@ export default function DashboardPage() {
     try {
       const [statsData, tablesData, groupsData] = await Promise.all([
         api.reports.getDashboard(),
-        api.tables.getVisual(),
+        api.tables.getSummary(),
         api.tableGroups.list().catch(() => []),
       ]);
       setStats(statsData);
