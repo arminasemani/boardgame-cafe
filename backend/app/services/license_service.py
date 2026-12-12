@@ -24,6 +24,7 @@ import json
 import logging
 import math
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -48,6 +49,24 @@ LICENSE_PREFIX = "BGC1"
 # Process boot anchors for monotonic clock drift detection
 _BOOT_WALL_UTC = datetime.datetime.utcnow()
 _BOOT_MONOTONIC = time.monotonic()
+
+# ---------------------------------------------------------------------------
+# In-process licence evaluation cache
+# ---------------------------------------------------------------------------
+# The middleware runs on every API request. Re-verifying the Ed25519 signature,
+# reloading the LicenseState row and advancing the anti-rollback watermark on
+# every request turns each read into a DB read + DB write + file write. We cache
+# a *successful* evaluation for a short TTL and keep a cheap monotonic clock
+# guard so clock rollback is still detected even while the cache is warm.
+_cache_lock = threading.Lock()
+_cached_status: Optional[Dict[str, Any]] = None
+_cached_at_mono: float = 0.0
+_cached_expires_at: Optional[datetime.datetime] = None
+_cached_settings_sig: Optional[Tuple[Any, ...]] = None
+
+# Cheap process-lifetime wall/monotonic anchor used on cache hits.
+_clock_guard_wall: Optional[datetime.datetime] = None
+_clock_guard_mono: Optional[float] = None
 
 # API paths allowed even when license is missing, expired, or invalid
 LICENSE_EXEMPT_EXACT_PATHS = {
@@ -314,6 +333,112 @@ def _build_status_response(
     }
 
 
+def _license_settings_signature() -> Tuple[Any, ...]:
+    """Cheap signature of settings that affect licence evaluation."""
+    return (
+        settings.LICENSE_PRODUCT_ID,
+        bool((settings.LICENSE_PUBLIC_KEY or "").strip() or (settings.LICENSE_PUBLIC_KEY_PATH or "").strip()),
+        bool(settings.LICENSE_ENFORCEMENT_ENABLED),
+        int(settings.LICENSE_CLOCK_TOLERANCE_SECONDS),
+    )
+
+
+def invalidate_license_cache() -> None:
+    """Drop the cached licence evaluation (call after activation / state changes)."""
+    global _cached_status, _cached_at_mono, _cached_expires_at, _cached_settings_sig
+    with _cache_lock:
+        _cached_status = None
+        _cached_at_mono = 0.0
+        _cached_expires_at = None
+        _cached_settings_sig = None
+
+
+def _clock_guard_check(now_utc: datetime.datetime, mono_now: float, tolerance_seconds: int) -> bool:
+    """
+    Cheap live clock-rollback guard using the process monotonic clock.
+
+    Returns True when the wall clock moved backwards more than the tolerance
+    relative to the monotonic clock since the last observation. This mirrors
+    Check 2 of `evaluate_license_status` but avoids any DB access so it can run
+    on every request, including cache hits.
+    """
+    global _clock_guard_wall, _clock_guard_mono
+    if _clock_guard_wall is None:
+        _clock_guard_wall = now_utc
+        _clock_guard_mono = mono_now
+        return False
+    elapsed = max(0.0, mono_now - (_clock_guard_mono or mono_now))
+    expected_wall = _clock_guard_wall + datetime.timedelta(seconds=elapsed)
+    if now_utc + datetime.timedelta(seconds=tolerance_seconds) < expected_wall:
+        # Do not advance the anchor on a backwards jump; keep flagging until the
+        # persisted tamper latch (set by the full evaluation) takes over.
+        return True
+    _clock_guard_wall = now_utc
+    _clock_guard_mono = mono_now
+    return False
+
+
+def evaluate_license_status_cached(get_db: Callable[[], Session]) -> Dict[str, Any]:
+    """
+    Cached wrapper around `evaluate_license_status` for the request middleware.
+
+    - On a warm cache hit with a still-valid licence: returns immediately with
+      zero DB access (no reads, no writes, no file writes).
+    - A cheap monotonic clock guard runs on every call so rollback is detected
+      even while the cache is warm; on suspicion the cache is dropped and a full
+      evaluation runs (which latches `clock_tampered`).
+    - Only *valid* evaluations are cached, and only until the signed expiry.
+    """
+    global _cached_status, _cached_at_mono, _cached_expires_at, _cached_settings_sig
+
+    now_utc = datetime.datetime.utcnow().replace(microsecond=0)
+    mono_now = time.monotonic()
+    tol = int(settings.LICENSE_CLOCK_TOLERANCE_SECONDS)
+    ttl = max(0, int(settings.LICENSE_CACHE_TTL_SECONDS))
+    sig = _license_settings_signature()
+
+    tamper_suspected = _clock_guard_check(now_utc, mono_now, tol)
+
+    with _cache_lock:
+        if tamper_suspected:
+            _cached_status = None
+            _cached_at_mono = 0.0
+            _cached_expires_at = None
+            _cached_settings_sig = None
+        elif (
+            _cached_status is not None
+            and _cached_status.get("is_valid")
+            and _cached_settings_sig == sig
+            and (mono_now - _cached_at_mono) < ttl
+            and (_cached_expires_at is None or now_utc < _cached_expires_at)
+        ):
+            return _cached_status
+
+    status = evaluate_license_status(get_db())
+
+    if status.get("is_valid"):
+        expires_raw = status.get("expires_at")
+        expires_dt: Optional[datetime.datetime] = None
+        if expires_raw:
+            try:
+                expires_dt = _parse_iso_utc(expires_raw)
+            except Exception:
+                expires_dt = None
+        with _cache_lock:
+            _cached_status = status
+            _cached_at_mono = time.monotonic()
+            _cached_expires_at = expires_dt
+            _cached_settings_sig = sig
+    else:
+        with _cache_lock:
+            _cached_status = None
+            _cached_at_mono = 0.0
+            _cached_expires_at = None
+            _cached_settings_sig = None
+
+    return status
+
+
 def evaluate_license_status(
     db: Session,
     *,
@@ -474,12 +599,20 @@ def evaluate_license_status(
             days_remaining=0,
         )
 
-    # Advance persisted last_seen_utc watermark monotonically
+    # Advance persisted last_seen_utc watermark monotonically, but at most once
+    # per `LICENSE_WATERMARK_INTERVAL_SECONDS` so ordinary reads do not each
+    # trigger a DB commit + mirror-file write. Rollback detection still works:
+    # a backwards jump is caught below/above regardless of how often we advance.
+    watermark_interval = max(0, int(settings.LICENSE_WATERMARK_INTERVAL_SECONDS))
     if state.last_seen_utc is None or now_utc > state.last_seen_utc:
-        state.last_seen_utc = now_utc
-        state.watermark_mac = _compute_watermark_mac(state.installation_id, now_utc, False)
-        db.commit()
-        _write_clock_mirror(mirror_path, state.installation_id, now_utc, False)
+        if (
+            state.last_seen_utc is None
+            or (now_utc - state.last_seen_utc).total_seconds() >= watermark_interval
+        ):
+            state.last_seen_utc = now_utc
+            state.watermark_mac = _compute_watermark_mac(state.installation_id, now_utc, False)
+            db.commit()
+            _write_clock_mirror(mirror_path, state.installation_id, now_utc, False)
 
     # Check expiration
     if now_utc >= expires_dt:
@@ -528,6 +661,9 @@ def activate_license(
     tol = settings.LICENSE_CLOCK_TOLERANCE_SECONDS if tolerance_seconds is None else tolerance_seconds
     mirror_path = clock_state_path or settings.LICENSE_CLOCK_STATE_PATH
     prod_id = expected_product_id or settings.LICENSE_PRODUCT_ID
+
+    # Any activation attempt may change persisted licence state; drop the cache.
+    invalidate_license_cache()
 
     state = get_or_create_license_state(db)
     pub_key = load_public_key(public_key_override=public_key_override)
@@ -676,6 +812,7 @@ def activate_license(
     db.commit()
     db.refresh(state)
     _write_clock_mirror(mirror_path, state.installation_id, now_utc, False)
+    invalidate_license_cache()
 
     event = "LICENSE_RECOVERY_SUCCESS" if was_tampered else "LICENSE_ACTIVATE_SUCCESS"
     record_license_audit(

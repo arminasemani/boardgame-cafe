@@ -1,6 +1,6 @@
 # Performance Audit & Improvement Plan
 
-**Status:** Proposed — no code changes made yet  
+**Status:** In progress — P0-1 implemented (2026-12-13); remaining items proposed  
 **Audit date:** 2026-12-10  
 **Scope:** FastAPI backend, Next.js frontend, startup/local-dev flow, database access, packaging  
 **Goal:** Make the application start faster, respond faster, and stay smooth under normal café usage (multiple tablets/phones polling while staff use the dashboard).
@@ -67,7 +67,7 @@ Query counts were captured with SQLAlchemy's `before_cursor_execute` event; late
 
 #### P0-1. Cache licence evaluation and stop per-request writes
 
-- [ ] Implement licence status caching and throttled watermark updates.
+- [x] Implement licence status caching and throttled watermark updates.
 
 **Problem**
 
@@ -100,6 +100,46 @@ Because wall-clock time advances continuously, the write branch at [`license_ser
 
 - [`backend/app/services/license_service.py`](../backend/app/services/license_service.py)
 - [`backend/app/main.py`](../backend/app/main.py) (middleware registration order)
+
+**Implementation notes (2026-12-13)**
+
+Done. Summary of the change:
+
+- Added a process-wide, thread-safe cache of a **successful** licence evaluation in
+  [`license_service.py`](../backend/app/services/license_service.py) (`evaluate_license_status_cached`).
+  Warm hits return with **zero DB access** (no read, no commit, no mirror-file write).
+  The cache is keyed by a cheap settings signature, bounded by
+  `LICENSE_CACHE_TTL_SECONDS` (default 30s), and also invalidated when the signed
+  expiry passes or when `activate_license` runs.
+- Added a cheap monotonic **clock guard** (`_clock_guard_check`) that runs on every
+  request, including cache hits, so wall-clock rollback is still detected while the
+  cache is warm; on suspicion the cache is dropped and the full evaluation latches
+  `clock_tampered`.
+- Throttled the persisted `last_seen_utc` watermark advance (and the mirror-file
+  write) to at most once per `LICENSE_WATERMARK_INTERVAL_SECONDS` (default 60s).
+  Rollback detection is unaffected because backwards jumps are still caught by the
+  watermark, monotonic, and `issued_at` checks.
+- Replaced the two `BaseHTTPMiddleware` classes with a single pure-ASGI
+  [`SecurityMiddleware`](../backend/app/core/security_middleware.py) that runs the
+  licence check then the Normal Cafe Mode check against **one lazily-created DB
+  session**, and opens no session at all for a normal read whose licence is cached.
+  `main.py` now registers only this middleware (CORS stays outermost).
+- New config knobs in [`config.py`](../backend/app/core/config.py):
+  `LICENSE_CACHE_TTL_SECONDS`, `LICENSE_WATERMARK_INTERVAL_SECONDS`.
+
+Verification performed:
+
+- Warm cache hit performs **0** DB accesses (asserted with a counting fake DB).
+- Warm cache-hit overhead measured at **~0.0045 ms/request** over 2000 calls
+  (target was < 0.5 ms).
+- Within a 60s window, two evaluations perform **0** commits; after the interval
+  elapses, **1** commit (watermark advance).
+- Clock guard flags a 3-day rollback and clears on forward time.
+- End-to-end middleware: valid → 200, exempt `/health` → 200, invalid → 403 with
+  `X-License-Status`, enforcement disabled → 200.
+- `tests/test_license_salon_shelves.py`: 8 passed; the 1 failure
+  (`TestShelfEmptyPositionDeletionAndResequencing`) is pre-existing and unrelated.
+  `tests/test_v17_normal_cafe_mode.py`: 5 passed. `import app.main` succeeds.
 
 ---
 
@@ -590,7 +630,7 @@ For endpoint-level timing (including middleware and serialization), use `httpx`/
 
 ## Appendix B: Quick checklist
 
-- [ ] P0-1 licence caching and throttled watermark writes
+- [x] P0-1 licence caching and throttled watermark writes
 - [ ] P0-2 `/tables/visual` read-only, bulk-loaded, summary endpoint
 - [ ] P0-3 dashboard aggregation and removal of request-path writes
 - [ ] P0-4 single settings provider and backend settings cache

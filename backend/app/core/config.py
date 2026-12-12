@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     LICENSE_CLOCK_STATE_PATH: str = os.getenv("LICENSE_CLOCK_STATE_PATH", "/tmp/.bgc_license_clock_state.json")
     LICENSE_CLOCK_TOLERANCE_SECONDS: int = int(os.getenv("LICENSE_CLOCK_TOLERANCE_SECONDS", "300"))
     LICENSE_ENFORCEMENT_ENABLED: bool = os.getenv("LICENSE_ENFORCEMENT_ENABLED", "true").lower() not in ("0", "false", "no")
+    # In-process cache for a successful licence evaluation (seconds). Keeps read
+    # requests free of DB reads/writes while still re-verifying periodically.
+    LICENSE_CACHE_TTL_SECONDS: int = int(os.getenv("LICENSE_CACHE_TTL_SECONDS", "30"))
+    # Minimum interval between persisted `last_seen_utc` watermark advances (seconds).
+    LICENSE_WATERMARK_INTERVAL_SECONDS: int = int(os.getenv("LICENSE_WATERMARK_INTERVAL_SECONDS", "60"))
 
     class Config:
         case_sensitive = True
