@@ -563,6 +563,16 @@ export const api = {
       request<any[]>(`/staff-accounts?include_inactive=${includeInactive}`),
     getTransactions: (employeeId: number) =>
       request<any[]>(`/staff-accounts/${employeeId}/transactions`),
+    getReport: (employeeId: number, params?: { start_date?: string; end_date?: string }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any>(`/staff-accounts/${employeeId}/report${qs ? `?${qs}` : ''}`);
+    },
     adjust: (employeeId: number, data: { new_balance?: number; difference?: number; reason: string }) =>
       request<any>(`/staff-accounts/${employeeId}/adjust`, { method: 'POST', body: JSON.stringify(data) }),
   },

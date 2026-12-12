@@ -678,3 +678,50 @@ export interface StaffAccountTransaction {
   actor_username: string;
   created_at: string;
 }
+
+export interface StaffAccountReportInvoice {
+  id: number;
+  invoice_number: string;
+  created_at: string;
+  final_amount: number;
+  subtotal: number;
+  game_service_fee: number;
+  orders_fee: number;
+  discount_amount: number;
+  tax_amount: number;
+  status: string;
+  payment_status: string;
+  payment_method: string;
+  table_number?: number | null;
+  boardgame_name?: string | null;
+  customer_name?: string | null;
+  notes?: string | null;
+}
+
+export interface StaffAccountActivity extends StaffAccountTransaction {
+  is_edit: boolean;
+}
+
+export interface StaffAccountReportSummary {
+  invoices_count: number;
+  invoices_total: number;
+  settlements_total: number;
+  adjustments_count: number;
+  adjustments_total: number;
+  activities_count: number;
+  opening_balance: number;
+  closing_balance: number;
+  net_change: number;
+  current_balance: number;
+}
+
+export interface StaffAccountReport {
+  employee: StaffAccountSummary;
+  start_date_jalali?: string | null;
+  end_date_jalali?: string | null;
+  start_date_gregorian?: string | null;
+  end_date_gregorian?: string | null;
+  invoices: StaffAccountReportInvoice[];
+  activities: StaffAccountActivity[];
+  summary: StaffAccountReportSummary;
+}

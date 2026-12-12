@@ -55,6 +55,7 @@ from app.api.v1.staff_accounts import (
     list_staff_accounts,
     list_staff_account_transactions,
     adjust_staff_account_balance,
+    get_staff_account_report,
     StaffAccountAdjustRequest,
 )
 from app.api.v1.invoices import print_invoice_html
@@ -241,6 +242,75 @@ class TestStaffAccountsMultiPaymentAndPrinters(unittest.TestCase):
         emp2_acc = next(a for a in accounts if a.employee_id == self.emp2.id)
         self.assertEqual(emp2_acc.account_balance, 40000.0)
         self.assertEqual(emp2_acc.transactions_count, 1)
+
+    def test_staff_account_report_jalali_range_invoices_and_edits(self):
+        from app.core.jalali import gregorian_to_jalali
+
+        jy = gregorian_to_jalali(datetime.datetime.utcnow().year, datetime.datetime.utcnow().month, datetime.datetime.utcnow().day)[0]
+
+        # Settle a board-game session to Armin's staff account (creates invoice + charge)
+        res = complete_session_checkout(
+            db=self.db,
+            session_id=self.session.id,
+            staff_user_id=self.manager.id,
+            payment_method="staff_account",
+            staff_employee_id=self.emp1.id,
+        )
+        self.db.refresh(self.emp1)
+        charge = res["final_amount"]
+        self.assertGreater(charge, 0)
+
+        # Admin edits the balance (audited adjustment)
+        adjust_staff_account_balance(
+            self.emp1.id,
+            StaffAccountAdjustRequest(difference=-10000.0, reason="تسویه نقدی بخشی از بدهی"),
+            db=self.db,
+            admin_user=self.admin,
+        )
+
+        # A wide Jalali range covering today must include the invoice + both activities
+        report = get_staff_account_report(
+            self.emp1.id,
+            start_date=f"{jy}/01/01",
+            end_date=f"{jy}/12/29",
+            db=self.db,
+            current_user=self.manager,
+        )
+        self.assertEqual(report.employee.employee_id, self.emp1.id)
+        self.assertEqual(report.summary.invoices_count, 1)
+        self.assertEqual(report.invoices[0].invoice_number, self.db.query(Invoice).filter(Invoice.id == res["id"]).first().invoice_number)
+        self.assertEqual(report.summary.invoices_total, charge)
+        # Both the settlement charge and the admin edit must appear as activities
+        self.assertEqual(report.summary.activities_count, 2)
+        self.assertEqual(report.summary.adjustments_count, 1)
+        self.assertTrue(any(a.is_edit for a in report.activities))
+        self.assertTrue(any((not a.is_edit) and a.invoice_number for a in report.activities))
+        self.assertEqual(report.summary.opening_balance, 0.0)
+        self.assertEqual(report.summary.closing_balance, charge - 10000.0)
+        self.assertEqual(report.summary.current_balance, charge - 10000.0)
+
+        # An out-of-range Jalali window (past year) must yield nothing
+        empty = get_staff_account_report(
+            self.emp1.id,
+            start_date=f"{jy - 4}/01/01",
+            end_date=f"{jy - 4}/01/31",
+            db=self.db,
+            current_user=self.manager,
+        )
+        self.assertEqual(empty.summary.invoices_count, 0)
+        self.assertEqual(empty.summary.activities_count, 0)
+        self.assertEqual(empty.summary.opening_balance, 0.0)
+
+        # Invalid date format must raise 400
+        with self.assertRaises(HTTPException) as ctx_bad:
+            get_staff_account_report(
+                self.emp1.id,
+                start_date="not-a-date",
+                end_date=None,
+                db=self.db,
+                current_user=self.manager,
+            )
+        self.assertEqual(ctx_bad.exception.status_code, 400)
 
     # ------------------------------------------------------------------
     # 2. Multi-Method Settlement
