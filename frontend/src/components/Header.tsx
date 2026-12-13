@@ -9,6 +9,7 @@ import { showToast } from '@/components/Toast';
 import LiveTimer from '@/components/LiveTimer';
 import ThemeToggle from '@/components/ThemeToggle';
 import { useNormalCafeMode } from '@/lib/cafeMode';
+import { useSettingsContext } from '@/lib/settingsContext';
 
 export default function Header() {
   const router = useRouter();
@@ -16,6 +17,7 @@ export default function Header() {
   const [shiftStatus, setShiftStatus] = useState<any>(null);
   const [loadingShift, setLoadingShift] = useState(false);
   const normalCafeMode = useNormalCafeMode();
+  const settingsContext = useSettingsContext();
   const [cafeName, setCafeName] = useState<string>('کافه');
 
   useEffect(() => {
@@ -31,16 +33,6 @@ export default function Header() {
         document.title = `${cached} | ${normalCafeMode ? 'سامانه مدیریت کافه' : 'سامانه مدیریت کافه بردگیم'}`;
       }
     } catch (_) {}
-
-    api.settings.get().then((s: any) => {
-      if (s?.cafe_name) {
-        setCafeName(s.cafe_name);
-        document.title = `${s.cafe_name} | ${s?.normal_cafe_mode ? 'سامانه مدیریت کافه' : 'سامانه مدیریت کافه بردگیم'}`;
-        try {
-          localStorage.setItem('cafe_name', s.cafe_name);
-        } catch (_) {}
-      }
-    }).catch(() => {});
 
     const onCafeNameUpdated = () => {
       try {
@@ -67,6 +59,15 @@ export default function Header() {
       window.removeEventListener('auth_updated', onAuthUpdated);
     };
   }, []);
+
+  useEffect(() => {
+    const name = settingsContext?.settings?.cafe_name;
+    if (name) setCafeName(name);
+  }, [settingsContext?.settings?.cafe_name]);
+
+  useEffect(() => {
+    document.title = `${cafeName} | ${normalCafeMode ? 'سامانه مدیریت کافه' : 'سامانه مدیریت کافه بردگیم'}`;
+  }, [cafeName, normalCafeMode]);
 
   async function loadShiftStatus() {
     try {

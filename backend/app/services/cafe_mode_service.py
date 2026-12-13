@@ -171,6 +171,18 @@ def set_normal_cafe_mode(
     db.commit()
 
     try:
+        from app.services.settings_service import invalidate_settings_cache
+        invalidate_settings_cache()
+    except Exception:
+        pass
+
+    try:
+        from app.services.dashboard_service import clear_dashboard_cache
+        clear_dashboard_cache()
+    except Exception:
+        pass
+
+    try:
         from app.services.audit_service import log_action
         log_action(
             db,

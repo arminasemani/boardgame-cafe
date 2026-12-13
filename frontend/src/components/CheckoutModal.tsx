@@ -4,9 +4,11 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { CheckoutPreview, Customer, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
-import { getStoredUser, canRemoveTableItems } from '@/lib/auth';
+import { getStoredUser, canRemoveTableItems, canAccessManagement } from '@/lib/auth';
 import { useNormalCafeMode } from '@/lib/cafeMode';
-import { toPersianDigits, formatPrice, formatDateTime, toJalaliDisplay } from '@/lib/utils';
+import { useSettingsContext } from '@/lib/settingsContext';
+import { toPersianDigits, formatPrice, formatNumber, formatDateTime, toJalaliDisplay, useCurrencyMode, currencyLabel, toDisplay, toBase } from '@/lib/utils';
+import { groupDisplayInvoiceItems, clampSettlementQuantity } from '@/lib/orderGrouping';
 
 interface CheckoutModalProps {
   sessionId?: number;
@@ -25,14 +27,27 @@ export default function CheckoutModal({
   onClose,
   onSuccess,
 }: CheckoutModalProps) {
-  const canRemoveItems = canRemoveTableItems(getStoredUser()?.role);
+  useCurrencyMode();
+  const currentUser = getStoredUser();
+  const canRemoveItems = canRemoveTableItems(currentUser?.role);
+  const canUseStaffAccount = canAccessManagement(currentUser?.role);
   const normalCafeMode = useNormalCafeMode();
+  const settingsContext = useSettingsContext();
   const effectiveSessionId = sessionId && sessionId > 0 ? sessionId : (table?.current_session_id || 0);
   const effectiveTableId = table?.id || tableId || 0;
   const [preview, setPreview] = useState<CheckoutPreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(true);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
+  const [paymentMethods, setPaymentMethods] = useState<any[]>([]);
+  const [paymentMode, setPaymentMode] = useState<'single' | 'multi' | 'staff_account'>('single');
+  const [paymentAllocations, setPaymentAllocations] = useState<Array<{ payment_method: string; amount: string }>>([
+    { payment_method: 'card', amount: '' },
+    { payment_method: 'cash', amount: '' },
+  ]);
+  const [staffEmployees, setStaffEmployees] = useState<any[]>([]);
+  const [loadingStaff, setLoadingStaff] = useState(false);
+  const [staffLoadError, setStaffLoadError] = useState<string | null>(null);
+  const [staffEmployeeId, setStaffEmployeeId] = useState<number | ''>('');
   const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [customDiscount, setCustomDiscount] = useState<number>(0);
   const [discountTarget, setDiscountTarget] = useState<'boardgame' | 'cafe' | 'invoice'>('invoice');
@@ -50,13 +65,6 @@ export default function CheckoutModal({
       if (cached) setCafeName(cached);
     } catch (_) {}
 
-    api.settings.get().then((s: any) => {
-      if (s?.cafe_name) {
-        setCafeName(s.cafe_name);
-        try { localStorage.setItem('cafe_name', s.cafe_name); } catch (_) {}
-      }
-    }).catch(() => {});
-
     api.paymentMethods.list({ active_only: true }).then((list) => {
       const activeList = (list && list.length > 0) ? list : [
         { id: 1, name: 'کارت‌خوان', code: 'card', display_order: 1, is_active: true },
@@ -66,6 +74,12 @@ export default function CheckoutModal({
       setPaymentMethods(activeList);
       if (activeList.length > 0) {
         setPaymentMethod((prev) => prev || activeList[0].code);
+        setPaymentAllocations((prev) =>
+          prev.map((row, idx) => ({
+            ...row,
+            payment_method: row.payment_method || activeList[Math.min(idx, activeList.length - 1)].code,
+          }))
+        );
       }
     }).catch(() => {
       const fallbackList = [
@@ -77,6 +91,11 @@ export default function CheckoutModal({
       setPaymentMethod((prev) => prev || 'card');
     });
   }, [isOpen]);
+
+  useEffect(() => {
+    const name = settingsContext?.settings?.cafe_name;
+    if (name) setCafeName(name);
+  }, [settingsContext?.settings?.cafe_name]);
 
   // Requirement 1: Auto-trigger window.print() once checkout is complete and receipt is rendered
   useEffect(() => {
@@ -92,9 +111,9 @@ export default function CheckoutModal({
     }
   }, [settledResult]);
 
-  // Requirement 1: Selection state for early / partial settlement
+  // Counter-based partial settlement state (0..unpaid quantity per grouped item)
   const [selectedParticipantIds, setSelectedParticipantIds] = useState<number[]>([]);
-  const [selectedOrderItemIds, setSelectedOrderItemIds] = useState<number[]>([]);
+  const [selectedOrderQuantities, setSelectedOrderQuantities] = useState<Record<number, number>>({});
   const [selectedGameServiceIds, setSelectedGameServiceIds] = useState<number[]>([]);
 
   // New / Additional Customer Club panel
@@ -112,6 +131,11 @@ export default function CheckoutModal({
   const [guestPhone, setGuestPhone] = useState('');
   const [submittingGuestClub, setSubmittingGuestClub] = useState(false);
 
+  // Per-guest-player customer search state
+  const [searchingPlayerId, setSearchingPlayerId] = useState<number | null>(null);
+  const [playerCustQuery, setPlayerCustQuery] = useState('');
+  const [linkingPlayerId, setLinkingPlayerId] = useState<number | null>(null);
+
   // Existing customer search
   const [existingCustomers, setExistingCustomers] = useState<Customer[]>([]);
   const [searchCustQuery, setSearchCustQuery] = useState('');
@@ -121,6 +145,9 @@ export default function CheckoutModal({
     if (isOpen && (effectiveSessionId > 0 || effectiveTableId > 0)) {
       loadPreview();
       loadExistingCustomers();
+      if (canUseStaffAccount) {
+        loadStaffEmployees();
+      }
     }
   }, [isOpen, effectiveSessionId, effectiveTableId]);
 
@@ -140,14 +167,17 @@ export default function CheckoutModal({
       const activeUnsettledPIds = (data.participants || [])
         .filter((p: any) => !p.is_settled && p.status !== 'completed' && p.status !== 'cancelled')
         .map((p: any) => p.id);
-      const unpaidItemIds = (data.orders_items || (data as any).orders || [])
-        .filter((it: any) => !it.is_paid)
-        .map((it: any) => it.id);
+      const initialQtyMap: Record<number, number> = {};
+      (data.orders_items || (data as any).orders || [])
+        .filter((it: any) => !it.is_paid && Number(it.quantity || 0) > 0)
+        .forEach((it: any) => {
+          initialQtyMap[it.id] = Number(it.quantity || 1);
+        });
       const unpaidServiceIds = (data.game_services_items || [])
         .filter((gs: any) => !gs.is_paid)
         .map((gs: any) => gs.id);
       setSelectedParticipantIds(activeUnsettledPIds);
-      setSelectedOrderItemIds(unpaidItemIds);
+      setSelectedOrderQuantities(initialQtyMap);
       setSelectedGameServiceIds(unpaidServiceIds);
     } catch (err: any) {
       const msg = err.message || 'خطا در بارگذاری اطلاعات فاکتور';
@@ -155,6 +185,25 @@ export default function CheckoutModal({
       showToast(msg, 'error');
     } finally {
       setLoadingPreview(false);
+    }
+  }
+
+  async function loadStaffEmployees() {
+    setLoadingStaff(true);
+    setStaffLoadError(null);
+    try {
+      const emps = await api.employees.list(true);
+      setStaffEmployees(emps || []);
+    } catch (err: any) {
+      try {
+        const accs = await api.staffAccounts.list(false);
+        setStaffEmployees((accs || []).map((a: any) => ({ ...a, id: a.employee_id })));
+      } catch {
+        setStaffEmployees([]);
+        setStaffLoadError(err?.message || 'خطا در دریافت لیست پرسنل');
+      }
+    } finally {
+      setLoadingStaff(false);
     }
   }
 
@@ -171,6 +220,52 @@ export default function CheckoutModal({
     setRegisteringPlayerId(p.id);
     setGuestName(p.name || p.player_name || '');
     setGuestPhone(p.phone || p.player_phone || '');
+    setSearchingPlayerId(null);
+    setPlayerCustQuery('');
+  }
+
+  function openCustomerSearchForPlayer(p: any) {
+    setRegisteringPlayerId(null);
+    setPlayerCustQuery('');
+    setSearchingPlayerId((prev) => (prev === p.id ? null : p.id));
+  }
+
+  function filterCustomers(query: string): Customer[] {
+    const q = query.trim().toLowerCase();
+    if (!q) return existingCustomers.slice(0, 8);
+    const normDigits = (s: string) =>
+      (s || '')
+        .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+        .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const nq = normDigits(q);
+    return existingCustomers
+      .filter((c) => {
+        const name = (c.name || '').toLowerCase();
+        const phone = normDigits(c.phone || '');
+        return name.includes(q) || (nq && phone.includes(nq));
+      })
+      .slice(0, 8);
+  }
+
+  async function handleLinkCustomerToPlayer(playerId: number, customer: Customer) {
+    if (!customer) return;
+    setLinkingPlayerId(playerId);
+    try {
+      await api.sessions.registerPlayerToClub(effectiveSessionId, playerId, {
+        customer_id: customer.id,
+        name: customer.name,
+        phone: customer.phone,
+      });
+      showToast(`مشتری «${customer.name}» به اعضای باشگاه این میز اضافه شد`, 'success');
+      setSearchingPlayerId(null);
+      setPlayerCustQuery('');
+      await loadPreview();
+      await loadExistingCustomers();
+    } catch (err: any) {
+      showToast(err.message || 'خطا در افزودن مشتری به میز', 'error');
+    } finally {
+      setLinkingPlayerId(null);
+    }
   }
 
   async function handleRegisterGuestClub(playerId: number) {
@@ -204,10 +299,22 @@ export default function CheckoutModal({
     );
   }
 
-  function toggleOrderItem(id: number) {
-    setSelectedOrderItemIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
+  function setOrderItemQuantity(id: number, maxQty: number, nextQty: number) {
+    const clamped = clampSettlementQuantity(nextQty, maxQty);
+    setSelectedOrderQuantities((prev) => ({
+      ...prev,
+      [id]: clamped,
+    }));
+  }
+
+  function stepOrderItemQuantity(id: number, maxQty: number, delta: number) {
+    setSelectedOrderQuantities((prev) => {
+      const curr = Number(prev[id] ?? 0);
+      return {
+        ...prev,
+        [id]: clampSettlementQuantity(curr + delta, maxQty),
+      };
+    });
   }
 
   function toggleGameService(id: number) {
@@ -221,20 +328,29 @@ export default function CheckoutModal({
     const activeUnsettledPIds = (preview.participants || [])
       .filter((p: any) => !p.is_settled && p.status !== 'completed' && p.status !== 'cancelled')
       .map((p: any) => p.id);
-    const unpaidItemIds = (preview.orders_items || (preview as any).orders || [])
-      .filter((it: any) => !it.is_paid)
-      .map((it: any) => it.id);
+    const fullQtyMap: Record<number, number> = {};
+    (preview.orders_items || (preview as any).orders || [])
+      .filter((it: any) => !it.is_paid && Number(it.quantity || 0) > 0)
+      .forEach((it: any) => {
+        fullQtyMap[it.id] = Number(it.quantity || 1);
+      });
     const unpaidServiceIds = (preview.game_services_items || [])
       .filter((gs: any) => !gs.is_paid)
       .map((gs: any) => gs.id);
     setSelectedParticipantIds(activeUnsettledPIds);
-    setSelectedOrderItemIds(unpaidItemIds);
+    setSelectedOrderQuantities(fullQtyMap);
     setSelectedGameServiceIds(unpaidServiceIds);
   }
 
   function selectNone() {
     setSelectedParticipantIds([]);
-    setSelectedOrderItemIds([]);
+    const zeroQtyMap: Record<number, number> = {};
+    (preview?.orders_items || (preview as any)?.orders || [])
+      .filter((it: any) => !it.is_paid)
+      .forEach((it: any) => {
+        zeroQtyMap[it.id] = 0;
+      });
+    setSelectedOrderQuantities(zeroQtyMap);
     setSelectedGameServiceIds([]);
   }
 
@@ -314,17 +430,83 @@ export default function CheckoutModal({
   }
 
   async function handleConfirmCheckout(withPrint: boolean = true) {
-    if (selectedParticipantIds.length === 0 && selectedOrderItemIds.length === 0 && selectedGameServiceIds.length === 0) {
-      showToast(normalCafeMode ? 'لطفاً حداقل یک سفارش کافه برای تسویه انتخاب کنید' : 'لطفاً حداقل یک ورودی بازیکن، سفارش کافه یا خدمت بازی را برای تسویه انتخاب کنید', 'error');
+    const qtyPayload: Record<number, number> = {};
+    const versionPayload: Record<number, number> = {};
+    let totalSelectedUnits = 0;
+
+    for (const it of allUnpaidOrders) {
+      const maxQty = Math.max(0, Number(it.quantity || 0));
+      const chosen = Number(selectedOrderQuantities[it.id] ?? 0);
+      if (chosen < 0 || chosen > maxQty) {
+        showToast(`تعداد انتخابی برای «${it.product_name || it.title}» نامعتبر است`, 'error');
+        return;
+      }
+      if (chosen > 0) {
+        qtyPayload[it.id] = chosen;
+        totalSelectedUnits += chosen;
+        if (it.version !== undefined && it.version !== null) {
+          versionPayload[it.id] = Number(it.version);
+        }
+      }
+    }
+
+    if (selectedParticipantIds.length === 0 && totalSelectedUnits === 0 && selectedGameServiceIds.length === 0) {
+      showToast(normalCafeMode ? 'لطفاً حداقل تعداد ۱ قلم از سفارش کافه را برای تسویه انتخاب کنید' : 'لطفاً حداقل یک ورودی بازیکن، سفارش کافه یا خدمت بازی را برای تسویه انتخاب کنید', 'error');
       return;
     }
+
+    let checkoutPm = paymentMethod;
+    let checkoutAllocations: Array<{ payment_method: string; amount: number }> | undefined = undefined;
+    let checkoutStaffId: number | undefined = undefined;
+
+    if (paymentMode === 'staff_account') {
+      if (!canUseStaffAccount) {
+        showToast('فقط مدیرکل و مدیرکافه مجاز به ثبت تسویه در حساب پرسنلی هستند', 'error');
+        return;
+      }
+      if (!staffEmployeeId) {
+        showToast('لطفاً پرسنل مورد نظر را برای ثبت در حساب پرسنلی انتخاب کنید', 'error');
+        return;
+      }
+      checkoutPm = 'staff_account';
+      checkoutStaffId = Number(staffEmployeeId);
+    } else if (paymentMode === 'multi') {
+      if (paymentAllocations.length < 2) {
+        showToast('در حالت پرداخت ترکیبی حداقل دو روش پرداخت وارد کنید', 'error');
+        return;
+      }
+      const parsedAllocs: Array<{ payment_method: string; amount: number }> = [];
+      let sumAlloc = 0;
+      for (let i = 0; i < paymentAllocations.length; i++) {
+        const row = paymentAllocations[i];
+        const amt = toBase(Number(row.amount));
+        if (!Number.isFinite(amt) || amt <= 0 || !Number.isInteger(amt)) {
+          showToast(`مبلغ ردیف پرداخت ${toPersianDigits(i + 1)} باید عدد صحیح بزرگتر از صفر باشد`, 'error');
+          return;
+        }
+        parsedAllocs.push({ payment_method: row.payment_method, amount: amt });
+        sumAlloc += amt;
+      }
+      if (Math.abs(sumAlloc - finalPayable) > 0.01) {
+        showToast(
+          `مجموع مبالغ پرداخت ترکیبی (${formatPrice(sumAlloc)}) باید دقیقاً برابر با مبلغ قابل پرداخت (${formatPrice(finalPayable)}) باشد`,
+          'error'
+        );
+        return;
+      }
+      checkoutAllocations = parsedAllocs;
+      checkoutPm = 'multi';
+    }
+
     setSubmitting(true);
     try {
       const customerIds = preview?.customers?.map((c) => c.id) || [];
       let res: any;
       if (effectiveSessionId > 0) {
         res = await api.sessions.checkout(effectiveSessionId, {
-          payment_method: paymentMethod,
+          payment_method: checkoutPm,
+          payment_allocations: checkoutAllocations,
+          staff_employee_id: checkoutStaffId,
           custom_discount_amount: calculatedCustomDiscount,
           discount_target: effectiveSessionId > 0 ? discountTarget : 'cafe',
           discount_type: discountType,
@@ -332,21 +514,27 @@ export default function CheckoutModal({
           customer_ids: customerIds.length > 0 ? customerIds : undefined,
           notes: notes || undefined,
           selected_participant_ids: selectedParticipantIds,
-          selected_order_item_ids: selectedOrderItemIds,
+          selected_order_item_quantities: qtyPayload,
+          expected_item_versions: Object.keys(versionPayload).length > 0 ? versionPayload : undefined,
           selected_game_service_ids: selectedGameServiceIds,
           is_early_settlement: !isFullSettlement,
           tax_enabled: preview?.tax_available ? taxEnabled : false,
         });
       } else if (effectiveTableId > 0) {
         res = await api.tables.checkout(effectiveTableId, {
-          payment_method: paymentMethod,
+          payment_method: checkoutPm,
+          payment_allocations: checkoutAllocations,
+          staff_employee_id: checkoutStaffId,
           custom_discount_amount: calculatedCustomDiscount,
           discount_target: effectiveSessionId > 0 ? discountTarget : 'cafe',
           discount_type: discountType,
           discount_value: customDiscount || 0,
           customer_id: customerIds[0] || preview?.customer_id || undefined,
           notes: notes || undefined,
-          selected_order_item_ids: selectedOrderItemIds,
+          selected_order_item_quantities: qtyPayload,
+          expected_item_versions: Object.keys(versionPayload).length > 0 ? versionPayload : undefined,
+          is_early_settlement: !isFullSettlement,
+          tax_enabled: preview?.tax_available ? taxEnabled : false,
         });
       } else {
         throw new Error('شناسه میز یا نشست نامعتبر است');
@@ -401,6 +589,8 @@ export default function CheckoutModal({
           notes: res?.notes || notes || undefined,
           is_early_settlement: !isFullSettlement,
           is_non_boardgame: preview?.is_non_boardgame,
+          payment_allocations: checkoutAllocations,
+          staff_employee_name: staffEmployees.find((e) => e.id === Number(staffEmployeeId))?.name,
           trigger_browser_print: shouldBrowserPrint,
         });
       } else {
@@ -408,6 +598,8 @@ export default function CheckoutModal({
       }
     } catch (err: any) {
       showToast(err.message || 'خطا در ثبت تسویه حساب', 'error');
+      // Refresh preview so any concurrent settlement or quantity change is reflected immediately
+      await loadPreview();
     } finally {
       setSubmitting(false);
     }
@@ -420,9 +612,10 @@ export default function CheckoutModal({
     const participantsList = (settledResult.settled_participants && settledResult.settled_participants.length > 0)
       ? settledResult.settled_participants
       : (settledResult.preview?.participants || []);
-    const ordersList = (settledResult.settled_orders && settledResult.settled_orders.length > 0)
+    const rawOrdersList = (settledResult.settled_orders && settledResult.settled_orders.length > 0)
       ? settledResult.settled_orders
       : (settledResult.preview?.orders || settledResult.preview?.orders_items || []);
+    const ordersList = groupDisplayInvoiceItems(rawOrdersList);
     const rawGameFee = settledResult.game_fee || 0;
     const rawOrdersFee = settledResult.orders_fee || 0;
     const rawServicesFee = settledResult.game_services_fee || 0;
@@ -430,7 +623,18 @@ export default function CheckoutModal({
     const discountAmount = settledResult.discount_amount || 0;
     const settledMethodCode = settledResult?.payment_method || paymentMethod;
     const matchedMethod = paymentMethods.find((m) => m.code === settledMethodCode);
-    const paymentMethodLabel = matchedMethod ? matchedMethod.name : (settledMethodCode === 'card' ? 'کارت‌خوان بانکی' : (settledMethodCode === 'cash' ? 'وجه نقد' : settledMethodCode));
+    const paymentMethodLabel =
+      settledMethodCode === 'staff_account'
+        ? `حساب پرسنلی${settledResult?.staff_employee_name ? ` (${settledResult.staff_employee_name})` : ''}`
+        : settledMethodCode === 'multi'
+        ? 'پرداخت ترکیبی'
+        : matchedMethod
+        ? matchedMethod.name
+        : settledMethodCode === 'card'
+        ? 'کارت‌خوان بانکی'
+        : settledMethodCode === 'cash'
+        ? 'وجه نقد'
+        : settledMethodCode;
 
     let rowNumber = 1;
 
@@ -491,7 +695,7 @@ export default function CheckoutModal({
                     <th className="p-1 border-l border-slate-300 print:border-black">شرح کالا/خدمات</th>
                     <th className="p-1 border-l border-slate-300 print:border-black text-center">تعداد/مدت</th>
                     <th className="p-1 border-l border-slate-300 print:border-black text-left">فی</th>
-                    <th className="p-1 text-left">جمع (تومان)</th>
+                    <th className="p-1 text-left">جمع ({currencyLabel()})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 print:divide-black text-slate-800 print:text-black font-medium">
@@ -508,8 +712,8 @@ export default function CheckoutModal({
                           ورودی بازی ({p.name || 'بازیکن'})
                         </td>
                         <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{durationText}</td>
-                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{Math.round(hourlyRateVal || 0).toLocaleString('fa-IR')}</td>
-                        <td className="p-1 text-left font-mono font-bold">{Math.round(fee || 0).toLocaleString('fa-IR')}</td>
+                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{formatNumber(hourlyRateVal || 0)}</td>
+                        <td className="p-1 text-left font-mono font-bold">{formatNumber(fee || 0)}</td>
                       </tr>
                     );
                   })}
@@ -527,8 +731,8 @@ export default function CheckoutModal({
                             {gs.participant_name ? ` (${gs.participant_name})` : ''}
                           </td>
                           <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(qty)}</td>
-                          <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{Math.round(unitP || 0).toLocaleString('fa-IR')}</td>
-                          <td className="p-1 text-left font-mono font-bold">{Math.round(gs.total_price || 0).toLocaleString('fa-IR')}</td>
+                          <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{formatNumber(unitP || 0)}</td>
+                          <td className="p-1 text-left font-mono font-bold">{formatNumber(gs.total_price || 0)}</td>
                         </tr>
                       );
                     })
@@ -538,25 +742,28 @@ export default function CheckoutModal({
                       <tr key="special-services">
                         <td className="p-1 border-l border-slate-300 print:border-black">خدمات ویژه مافیا و رویدادها</td>
                         <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">۱</td>
-                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{Math.round(rawServicesFee || 0).toLocaleString('fa-IR')}</td>
-                        <td className="p-1 text-left font-mono font-bold">{Math.round(rawServicesFee || 0).toLocaleString('fa-IR')}</td>
+                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{formatNumber(rawServicesFee || 0)}</td>
+                        <td className="p-1 text-left font-mono font-bold">{formatNumber(rawServicesFee || 0)}</td>
                       </tr>
                     );
                   })() : null}
 
-                  {/* Cafe Orders */}
+                  {/* Cafe Orders (Always Grouped) */}
                   {ordersList.map((o: any) => {
                     const rNum = rowNumber++;
                     const qty = o.quantity || 1;
                     const unitPrice = o.unit_price || (o.total_price / qty);
                     return (
-                      <tr key={`o-${o.id || rNum}`}>
+                      <tr key={`o-${o.key || o.id || rNum}`}>
                         <td className="p-1 border-l border-slate-300 print:border-black break-words">
-                          {o.product_name || o.title || 'آیتم کافه'}
+                          <div>{o.title || o.product_name || 'آیتم کافه'}</div>
+                          {o.notes && (
+                            <div className="text-[8.5px] text-slate-500 print:text-black">{o.notes}</div>
+                          )}
                         </td>
-                        <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(qty)}</td>
-                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono overflow-hidden">{Math.round(unitPrice || 0).toLocaleString('fa-IR')}</td>
-                        <td className="p-1 text-left font-mono font-bold">{Math.round(o.total_price || 0).toLocaleString('fa-IR')}</td>
+                        <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono whitespace-nowrap">{toPersianDigits(qty)} عدد</td>
+                        <td className="print-num p-1 border-l border-slate-300 print:border-black text-left font-mono whitespace-nowrap overflow-hidden">{formatNumber(unitPrice || 0)}</td>
+                        <td className="p-1 text-left font-mono font-bold whitespace-nowrap">{formatNumber(o.total_price || 0)}</td>
                       </tr>
                     );
                   })}
@@ -605,6 +812,20 @@ export default function CheckoutModal({
                 <span className="font-mono text-base font-black text-emerald-700 print:text-black">{formatPrice(settledResult.final_amount)}</span>
               </div>
 
+              {settledResult?.payment_allocations && settledResult.payment_allocations.length > 1 && (
+                <div className="text-[10px] text-slate-700 print:text-black pt-1 space-y-0.5 border-t border-dashed border-slate-200 print:border-black">
+                  <div className="font-bold">تفکیک پرداخت:</div>
+                  {settledResult.payment_allocations.map((pa: any, idx: number) => {
+                    const mObj = paymentMethods.find((m) => m.code === pa.payment_method);
+                    return (
+                      <div key={idx} className="flex justify-between">
+                        <span>{mObj?.name || pa.payment_method}:</span>
+                        <span className="font-mono font-bold">{formatPrice(pa.amount)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               <div className="flex justify-between items-center text-[11px] text-slate-600 print:text-black pt-1">
                 <span>روش پرداخت: <strong>{paymentMethodLabel}</strong></span>
                 {settledResult.points_earned > 0 && (
@@ -652,8 +873,24 @@ export default function CheckoutModal({
   const allUnpaidGameServices = (preview?.game_services_items || []).filter((gs: any) => !gs.is_paid);
 
   const selectedParticipants = (preview?.participants || []).filter((p: any) => selectedParticipantIds.includes(p.id));
-  const selectedOrderItems = (preview?.orders_items || (preview as any)?.orders || []).filter((it: any) => selectedOrderItemIds.includes(it.id));
+  const selectedOrderItems = allUnpaidOrders
+    .map((it: any) => {
+      const maxQty = Math.max(0, Number(it.quantity || 0));
+      const chosenQty = clampSettlementQuantity(Number(selectedOrderQuantities[it.id] ?? 0), maxQty);
+      if (chosenQty <= 0) return null;
+      const unitP = Number(it.unit_price || (maxQty > 0 ? Number(it.total_price || 0) / maxQty : 0));
+      return {
+        ...it,
+        quantity: chosenQty,
+        unit_price: unitP,
+        total_price: Math.round(unitP * chosenQty * 100) / 100,
+      };
+    })
+    .filter(Boolean) as any[];
   const selectedGameServices = (preview?.game_services_items || []).filter((gs: any) => selectedGameServiceIds.includes(gs.id));
+
+  const totalUnpaidOrderUnits = allUnpaidOrders.reduce((sum: number, it: any) => sum + Math.max(0, Number(it.quantity || 0)), 0);
+  const totalSelectedOrderUnits = selectedOrderItems.reduce((sum: number, it: any) => sum + Math.max(0, Number(it.quantity || 0)), 0);
 
   const selectedGameFee = selectedParticipants.reduce((sum: number, p: any) => sum + (p.total_charge || p.fee || 0), 0);
   const selectedOrdersFee = selectedOrderItems.reduce((sum: number, it: any) => sum + (it.total_price || 0), 0);
@@ -701,7 +938,7 @@ export default function CheckoutModal({
 
   const isFullSettlement =
     (allActivePlayers.length === 0 || selectedParticipantIds.length === allActivePlayers.length) &&
-    (allUnpaidOrders.length === 0 || selectedOrderItemIds.length === allUnpaidOrders.length) &&
+    (allUnpaidOrders.length === 0 || allUnpaidOrders.every((it: any) => clampSettlementQuantity(Number(selectedOrderQuantities[it.id] ?? 0), Number(it.quantity || 0)) === Number(it.quantity || 0))) &&
     (allUnpaidGameServices.length === 0 || selectedGameServiceIds.length === allUnpaidGameServices.length);
 
   const filteredExisting = existingCustomers.filter((c) =>
@@ -778,7 +1015,7 @@ export default function CheckoutModal({
                   <span className="font-bold text-slate-800">{table?.name || (preview as any)?.table_name || `میز شماره ${toPersianDigits(preview.table_number || "")}`}</span>
                 </div>
                 <div className="text-[11px] text-purple-900 bg-purple-100/60 p-2 rounded-lg font-medium">
-                  در این حالت فروش سرویس بازی ۰ تومان محاسبه شده و فقط اقلام سفارش کافه تسویه می‌گردند.
+                  در این حالت فروش سرویس بازی ۰ {currencyLabel()} محاسبه شده و فقط اقلام سفارش کافه تسویه می‌گردند.
                 </div>
               </div>
             ) : (
@@ -886,13 +1123,22 @@ export default function CheckoutModal({
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-medium">مهمان آزاد</span>
                               {p.phone && <span className="font-mono text-slate-400 text-[10px]">({toPersianDigits(p.phone)})</span>}
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => openJoinClubForPlayer(p)}
-                              className="py-1 px-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-[11px] font-bold shadow-2xs transition-all flex items-center gap-1"
-                            >
-                              <span>⭐</span> عضویت در باشگاه
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openCustomerSearchForPlayer(p)}
+                                className="py-1 px-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-[11px] font-bold shadow-2xs transition-all flex items-center gap-1"
+                              >
+                                <span>🔍</span> جستجوی مشتری
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openJoinClubForPlayer(p)}
+                                className="py-1 px-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-[11px] font-bold shadow-2xs transition-all flex items-center gap-1"
+                              >
+                                <span>⭐</span> عضویت در باشگاه
+                              </button>
+                            </div>
                           </div>
 
                           {registeringPlayerId === p.id && (
@@ -939,6 +1185,75 @@ export default function CheckoutModal({
                                   className="py-1 px-3 bg-emerald-800 hover:bg-emerald-900 text-white rounded-lg text-[11px] font-bold shadow-2xs disabled:opacity-50"
                                 >
                                   {submittingGuestClub ? 'در حال ثبت...' : 'ثبت عضویت و پیوست به فاکتور'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {searchingPlayerId === p.id && (
+                            <div className="p-3 bg-slate-50 border border-slate-300 rounded-xl space-y-2.5 mt-2 animate-fadeIn">
+                              <div className="text-[11px] font-extrabold text-slate-900">
+                                جستجوی مشتری در باشگاه برای «{p.name || 'مهمان'}»:
+                              </div>
+                              <input
+                                type="text"
+                                autoFocus
+                                placeholder="جستجو با نام یا شماره تلفن..."
+                                value={playerCustQuery}
+                                onChange={(e) => setPlayerCustQuery(e.target.value)}
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                              />
+                              {(() => {
+                                const results = filterCustomers(playerCustQuery);
+                                if (results.length === 0) {
+                                  return (
+                                    <div className="p-2.5 bg-white border border-dashed border-slate-300 rounded-lg text-center text-slate-400 text-[11px]">
+                                      مشتری‌ای با این نام یا شماره یافت نشد. برای عضویت جدید از دکمه «عضویت در باشگاه» استفاده کنید.
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                                    {results.map((c) => (
+                                      <div
+                                        key={c.id}
+                                        className="flex justify-between items-center bg-white p-2 rounded-lg border border-slate-200 text-[11px]"
+                                      >
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <span>👤</span>
+                                          <span className="font-bold text-slate-900 truncate">{c.name}</span>
+                                          {c.phone && <span className="font-mono text-slate-400 text-[10px]">({toPersianDigits(c.phone)})</span>}
+                                          {c.membership_level && (
+                                            <span className="px-2 py-0.5 rounded-md text-[10px] bg-amber-100 text-amber-900 font-bold shrink-0">
+                                              {c.membership_level.persian_name || c.membership_level.name}
+                                            </span>
+                                          )}
+                                          {!c.is_club_member && (
+                                            <span className="px-2 py-0.5 rounded-md text-[10px] bg-slate-100 text-slate-500 font-bold shrink-0">
+                                              غیرعضو باشگاه
+                                            </span>
+                                          )}
+                                        </div>
+                                        <button
+                                          type="button"
+                                          disabled={linkingPlayerId === p.id}
+                                          onClick={() => handleLinkCustomerToPlayer(p.id, c)}
+                                          className="py-1 px-2.5 bg-amber-800 hover:bg-amber-900 text-white rounded-lg text-[11px] font-bold shadow-2xs disabled:opacity-50 shrink-0"
+                                        >
+                                          {linkingPlayerId === p.id ? 'در حال افزودن...' : 'افزودن به باشگاه میز'}
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
+                              <div className="flex justify-end pt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => { setSearchingPlayerId(null); setPlayerCustQuery(''); }}
+                                  className="py-1 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-[11px] font-bold"
+                                >
+                                  بستن
                                 </button>
                               </div>
                             </div>
@@ -1100,8 +1415,7 @@ export default function CheckoutModal({
               }`}>
                 <div>
                   <div className="font-extrabold flex items-center gap-1.5 text-xs">
-                <span>{submitting ? "در حال ثبت..." : (isFullSettlement ? "تسویه و چاپ فاکتور" : "تسویه زودهنگام و چاپ")}</span>
-                <span>{submitting ? "در حال ثبت..." : (isFullSettlement ? "تسویه و چاپ فاکتور" : "تسویه زودهنگام و چاپ")}</span>
+                    <span>{isFullSettlement ? 'تسویه کامل میز' : 'تسویه جزئی / زودهنگام'}</span>
                   </div>
                   <p className="text-[11px] text-slate-600 mt-0.5">
                     {isFullSettlement
@@ -1204,22 +1518,28 @@ export default function CheckoutModal({
                 </div>
               )}
 
-              {/* Cafe Orders Selection List */}
+              {/* Cafe Orders Counter-Based Partial Settlement List */}
               {(preview.orders_items || (preview as any).orders) && (preview.orders_items || (preview as any).orders).length > 0 && (
                 <div className="space-y-1.5 text-xs">
                   <div className="font-extrabold text-slate-800 flex items-center justify-between">
                     <span className="flex items-center gap-1">
-                      <span>☕</span> سفارشات کافه قابل تسویه ({toPersianDigits(selectedOrderItemIds.length)} از {toPersianDigits(allUnpaidOrders.length)} قلم انتخاب‌شده):
+                      <span>☕</span> سفارشات کافه قابل تسویه ({toPersianDigits(totalSelectedOrderUnits)} از {toPersianDigits(totalUnpaidOrderUnits)} عدد انتخاب‌شده):
                     </span>
                   </div>
                   <div className="space-y-1.5 bg-slate-50/70 p-2.5 rounded-2xl border border-slate-200">
                     {(preview.orders_items || (preview as any).orders).map((item: any) => {
-                      const isSelected = selectedOrderItemIds.includes(item.id);
                       const isPaid = !!item.is_paid;
+                      const maxQty = Math.max(0, Number(item.quantity || 0));
+                      const chosenQty = isPaid ? 0 : clampSettlementQuantity(Number(selectedOrderQuantities[item.id] ?? 0), maxQty);
+                      const isSelected = chosenQty > 0;
+                      const remainingQty = Math.max(0, maxQty - chosenQty);
+                      const unitP = Number(item.unit_price || (maxQty > 0 ? Number(item.total_price || 0) / maxQty : 0));
+                      const linePreviewTotal = Math.round(unitP * chosenQty);
+
                       return (
                         <div
                           key={item.id}
-                          className={`flex justify-between items-center text-[11px] p-2.5 rounded-xl border transition-all ${
+                          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] p-2.5 rounded-xl border transition-all ${
                             isPaid
                               ? 'bg-slate-100/60 border-slate-200 opacity-50'
                               : isSelected
@@ -1227,43 +1547,78 @@ export default function CheckoutModal({
                               : 'bg-white/80 border-slate-200 hover:border-slate-300'
                           }`}
                         >
-                          <label className="flex items-center gap-2.5 cursor-pointer select-none flex-1">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              disabled={isPaid}
-                              onChange={() => toggleOrderItem(item.id)}
-                              className="w-4 h-4 rounded text-amber-800 focus:ring-amber-500 border-slate-300 disabled:opacity-40"
-                            />
-                            <div>
-                              <div className="flex items-center gap-1.5">
-                                <span className={`font-bold ${isPaid ? 'line-through text-slate-500' : 'text-slate-900'}`}>
-                                  {item.product_name}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className={`font-bold ${isPaid ? 'line-through text-slate-500' : 'text-slate-900'}`}>
+                                {item.product_name || item.title} — {toPersianDigits(maxQty)}
+                              </span>
+                              <span className="text-slate-500 font-mono text-[10px] whitespace-nowrap">
+                                (فی: {formatPrice(unitP)})
+                              </span>
+                              {isPaid && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                  پرداخت شده
                                 </span>
-                                <span className="text-slate-500 font-mono text-[10px]">({toPersianDigits(item.quantity)} عدد)</span>
-                                {isPaid && (
-                                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                                    پرداخت شده
-                                  </span>
-                                )}
-                              </div>
-                              {item.participant_id && (
-                                <div className="text-[10px] text-slate-400 mt-0.5">
-                                  سفارش بازیکن: {preview.participants?.find((p: any) => p.id === item.participant_id)?.name || 'نامشخص'}
-                                </div>
+                              )}
+                              {!isPaid && chosenQty > 0 && remainingQty > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                  باقی‌مانده: {toPersianDigits(remainingQty)}
+                                </span>
                               )}
                             </div>
-                          </label>
+                            {item.notes && (
+                              <div className="text-[10px] text-amber-800 mt-0.5">📝 {item.notes}</div>
+                            )}
+                            {item.participant_id && (
+                              <div className="text-[10px] text-slate-400 mt-0.5">
+                                سفارش بازیکن: {preview.participants?.find((p: any) => p.id === item.participant_id)?.name || 'نامشخص'}
+                              </div>
+                            )}
+                          </div>
 
-                          <div className="text-left font-mono font-bold text-slate-900">
-                            {formatPrice(item.total_price)}
+                          <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                            {!isPaid && (
+                              <div className="flex items-center border border-slate-300 rounded-lg bg-slate-50 overflow-hidden" dir="ltr">
+                                <button
+                                  type="button"
+                                  disabled={chosenQty <= 0}
+                                  onClick={() => stepOrderItemQuantity(item.id, maxQty, -1)}
+                                  className="w-7 h-7 flex items-center justify-center font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-35 transition-colors text-sm"
+                                  aria-label={`کاهش تعداد تسویه ${item.product_name || item.title}`}
+                                >
+                                  −
+                                </button>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={maxQty}
+                                  step={1}
+                                  value={chosenQty}
+                                  onChange={(e) => setOrderItemQuantity(item.id, maxQty, Number(e.target.value))}
+                                  className="w-10 h-7 text-center font-mono font-bold text-slate-900 text-xs bg-white border-x border-slate-200 focus:outline-none"
+                                  aria-label={`تعداد تسویه ${item.product_name || item.title}`}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={chosenQty >= maxQty}
+                                  onClick={() => stepOrderItemQuantity(item.id, maxQty, 1)}
+                                  className="w-7 h-7 flex items-center justify-center font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-35 transition-colors text-sm"
+                                  aria-label={`افزایش تعداد تسویه ${item.product_name || item.title}`}
+                                >
+                                  +
+                                </button>
+                              </div>
+                            )}
+                            <div className="text-left font-mono font-bold text-slate-900 min-w-[78px] whitespace-nowrap">
+                              {isPaid ? formatPrice(item.total_price) : formatPrice(linePreviewTotal)}
+                            </div>
                           </div>
                         </div>
                       );
                     })}
                     <div className="flex justify-between items-center pt-1 font-extrabold text-xs text-amber-950 px-1">
                       <span>مجموع سفارشات کافه انتخاب‌شده:</span>
-                      <span className="font-mono">{formatPrice(selectedOrdersFee)}</span>
+                      <span className="font-mono whitespace-nowrap">{formatPrice(selectedOrdersFee)}</span>
                     </div>
                   </div>
                 </div>
@@ -1416,7 +1771,7 @@ export default function CheckoutModal({
                     }}
                     className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-bold"
                   >
-                    <option value="fixed">مبلغ ثابت (تومان)</option>
+                    <option value="fixed">مبلغ ثابت ({currencyLabel()})</option>
                     <option value="percent">درصدی (٪)</option>
                   </select>
                   <input
@@ -1424,11 +1779,11 @@ export default function CheckoutModal({
                     min={0}
                     max={discountType === 'percent' ? 100 : undefined}
                     step="any"
-                    placeholder={discountType === 'percent' ? 'درصد (۰ تا ۱۰۰)' : 'مبلغ (تومان)'}
-                    value={customDiscount || ''}
+                    placeholder={discountType === 'percent' ? 'درصد (۰ تا ۱۰۰)' : `مبلغ (${currencyLabel()})`}
+                    value={customDiscount ? (discountType === 'percent' ? customDiscount : toDisplay(customDiscount)) : ''}
                     onChange={(e) => {
                       const v = Math.max(0, Number(e.target.value) || 0);
-                      setCustomDiscount(discountType === 'percent' ? Math.min(100, v) : v);
+                      setCustomDiscount(discountType === 'percent' ? Math.min(100, v) : toBase(v));
                     }}
                     className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-left font-mono font-bold"
                   />
@@ -1494,10 +1849,158 @@ export default function CheckoutModal({
               )}
             </div>
 
-            {/* Payment Method */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-2">روش پرداخت:</label>
-              {paymentMethods.length === 0 ? (
+            {/* Payment Method (Single / Multi-Method / Staff Account) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="block text-xs font-bold text-slate-700">روش پرداخت:</label>
+                <div className="flex bg-slate-100 p-0.5 rounded-xl gap-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMode('single')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+                      paymentMode === 'single' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    تک‌روش
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentMode('multi');
+                      if (paymentAllocations.length < 2 && paymentMethods.length > 0) {
+                        setPaymentAllocations([
+                          { payment_method: paymentMethods[0].code, amount: String(Math.round(toDisplay(finalPayable))) },
+                          { payment_method: paymentMethods[Math.min(1, paymentMethods.length - 1)].code, amount: '0' },
+                        ]);
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+                      paymentMode === 'multi' ? 'bg-white text-amber-900 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    پرداخت ترکیبی
+                  </button>
+                  {canUseStaffAccount && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMode('staff_account')}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
+                        paymentMode === 'staff_account' ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      افزودن به حساب پرسنلی
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {paymentMode === 'staff_account' && canUseStaffAccount ? (
+                <div className="p-3 bg-slate-50 border border-slate-300 rounded-xl space-y-2 text-xs">
+                  <div className="font-bold text-slate-800">
+                    ثبت کل مبلغ قابل پرداخت ({formatPrice(finalPayable)}) در حساب پرسنلی:
+                  </div>
+                  {loadingStaff ? (
+                    <div className="py-2 text-slate-500">در حال بارگذاری لیست پرسنل...</div>
+                  ) : staffLoadError ? (
+                    <div className="p-2 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 flex items-center justify-between gap-2">
+                      <span>{staffLoadError}</span>
+                      <button
+                        type="button"
+                        onClick={loadStaffEmployees}
+                        className="px-2 py-1 bg-white border border-rose-300 rounded font-bold text-[11px]"
+                      >
+                        تلاش مجدد
+                      </button>
+                    </div>
+                  ) : staffEmployees.length === 0 ? (
+                    <div className="p-2 bg-amber-50 border border-amber-200 rounded-lg text-amber-900">
+                      هیچ پرسنل فعالی در بخش «پرسنل و شیفت‌ها» تعریف نشده است.
+                    </div>
+                  ) : (
+                    <select
+                      value={staffEmployeeId}
+                      onChange={(e) => setStaffEmployeeId(e.target.value ? Number(e.target.value) : '')}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
+                    >
+                      <option value="">انتخاب پرسنل...</option>
+                      {staffEmployees.map((emp) => (
+                        <option key={emp.id ?? emp.employee_id} value={emp.id ?? emp.employee_id}>
+                          {emp.name} (مانده فعلی: {formatPrice(emp.account_balance || 0)})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              ) : paymentMode === 'multi' ? (
+                <div className="p-3 bg-amber-50/50 border border-amber-200 rounded-xl space-y-2 text-xs">
+                  {paymentAllocations.map((row, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <select
+                        value={row.payment_method}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPaymentAllocations((prev) => prev.map((r, i) => (i === idx ? { ...r, payment_method: val } : r)));
+                        }}
+                        className="flex-1 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold"
+                      >
+                        {paymentMethods.map((m) => (
+                          <option key={m.id} value={m.code}>{m.name}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        step={1}
+                        placeholder={`مبلغ (${currencyLabel()})`}
+                        value={row.amount}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPaymentAllocations((prev) => prev.map((r, i) => (i === idx ? { ...r, amount: val } : r)));
+                        }}
+                        className="w-36 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono text-xs text-left"
+                        dir="ltr"
+                      />
+                      {paymentAllocations.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setPaymentAllocations((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
+                          title="حذف ردیف"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {(() => {
+                    const allocSum = paymentAllocations.reduce((s, r) => s + toBase(Number(r.amount) || 0), 0);
+                    const diff = Math.round(finalPayable - allocSum);
+                    return (
+                      <div className="flex items-center justify-between pt-1.5 border-t border-amber-200/70 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPaymentAllocations((prev) => [
+                              ...prev,
+                              { payment_method: paymentMethods[0]?.code || 'card', amount: diff > 0 ? String(Math.round(toDisplay(diff))) : '' },
+                            ])
+                          }
+                          className="px-2.5 py-1 bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 rounded-lg font-bold"
+                        >
+                          + افزودن روش پرداخت
+                        </button>
+                        <div className={`font-bold font-mono ${diff === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                          {diff === 0
+                            ? '✓ جمع مبالغ با فاکتور برابر است'
+                            : diff > 0
+                            ? `کسری: ${formatPrice(diff)}`
+                            : `مازاد: ${formatPrice(Math.abs(diff))}`}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              ) : paymentMethods.length === 0 ? (
                 <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-bold text-center">
                   ⚠️ هیچ روش پرداختی در سامانه فعال نیست. لطفاً ابتدا در بخش تنظیمات توسط مدیر ارشد حداقل یک روش پرداخت تعریف فرمایید.
                 </div>
@@ -1534,7 +2037,7 @@ export default function CheckoutModal({
               <button
                 type="button"
                 onClick={() => handleConfirmCheckout(false)}
-                disabled={submitting || (selectedParticipantIds.length === 0 && selectedOrderItemIds.length === 0 && selectedGameServiceIds.length === 0)}
+                disabled={submitting || (selectedParticipantIds.length === 0 && totalSelectedOrderUnits === 0 && selectedGameServiceIds.length === 0)}
                 className="flex-1 py-2.5 px-4 bg-slate-700 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-bold shadow-xs transition-all disabled:opacity-50 flex items-center justify-center gap-1.5 order-2"
                 title="تسویه حساب بدون چاپ فاکتور و بازگشت به میز"
               >
@@ -1545,7 +2048,7 @@ export default function CheckoutModal({
               <button
                 type="button"
                 onClick={() => handleConfirmCheckout(true)}
-                disabled={submitting || (selectedParticipantIds.length === 0 && selectedOrderItemIds.length === 0 && selectedGameServiceIds.length === 0)}
+                disabled={submitting || (selectedParticipantIds.length === 0 && totalSelectedOrderUnits === 0 && selectedGameServiceIds.length === 0)}
                 className="flex-1 py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs sm:text-sm font-black shadow-md transition-all disabled:opacity-50 flex items-center justify-center gap-1.5 order-1 sm:order-3"
                 title="تسویه حساب و ارسال خودکار برای چاپ فاکتور"
               >

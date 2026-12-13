@@ -17,7 +17,7 @@ class GameSession(Base):
     end_time = Column(DateTime, nullable=True)
     duration_minutes = Column(Float, nullable=True)
     
-    status = Column(String(20), default="active", nullable=False)  # active, completed, cancelled
+    status = Column(String(20), default="active", nullable=False, index=True)  # active, completed, cancelled
     notes = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 

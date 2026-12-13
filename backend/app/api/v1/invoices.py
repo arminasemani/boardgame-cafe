@@ -29,7 +29,8 @@ from app.services.billing_service import (
     get_billing_grace_period_minutes,
     get_tax_settings,
     get_points_award_rate,
-    get_max_billable_hours
+    get_max_billable_hours,
+    get_currency_mode
 )
 from app.services.session_service import to_utc_naive
 from app.services.audit_service import log_action
@@ -247,7 +248,7 @@ def export_invoices_excel(
         )
 
     invoices = query.order_by(desc(Invoice.created_at)).all()
-    excel_bytes = build_invoices_excel(invoices, export_type=export_type)
+    excel_bytes = build_invoices_excel(invoices, export_type=export_type, currency_mode=get_currency_mode(db))
 
     filename = f"invoices_report_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.xlsx"
     return StreamingResponse(
@@ -1796,28 +1797,29 @@ def print_invoice_html(
         (PaymentMethod.code == invoice.payment_method) |
         (func.lower(PaymentMethod.code) == (invoice.payment_method or "").lower())
     ).first()
-    pm_display = pm_obj.name if pm_obj else (
-        "کارت‌خوان" if invoice.payment_method == "card" else
-        "وجه نقد" if invoice.payment_method == "cash" else
-        "امتیاز باشگاه" if invoice.payment_method == "points" else
-        (invoice.payment_method or "کارت‌خوان")
-    )
+    from app.services.payment_allocation_service import resolve_payment_method_label, format_payment_breakdown_fa
+    pm_allocs = format_payment_breakdown_fa(db, invoice)
+    pm_display = pm_obj.name if pm_obj else resolve_payment_method_label(db, invoice.payment_method)
 
     table_str = (
         f"{invoice.table.name} (میز {invoice.table.table_number})"
         if (invoice.table and getattr(invoice.table, "name", None))
         else (f"میز {invoice.table.table_number}" if invoice.table else "سفارش خارج از میز")
     )
-    prod_items = [
+    from app.services.order_grouping_service import group_invoice_items_for_display
+    prod_items = group_invoice_items_for_display([
         {
+            "item_type": "product",
+            "product_id": getattr(it, "product_id", None),
             "title": str(it.title or "آیتم"),
             "quantity": float(it.quantity or 1),
             "unit_price": float(it.unit_price or 0.0),
             "total_price": float(it.total_price or 0.0),
+            "notes": getattr(it, "notes", None),
         }
         for it in (invoice.items or [])
         if it.item_type != "game_service"
-    ]
+    ])
     gs_items = [it for it in (invoice.items or []) if it.item_type == "game_service"]
     total_gs_fee = sum(float(it.total_price or 0.0) for it in gs_items) if gs_items else float(invoice.game_service_fee or 0.0)
 
@@ -1829,6 +1831,7 @@ def print_invoice_html(
         "customer_phone": invoice.customer.phone if (invoice.customer and invoice.customer.phone) else "",
         "date_fa": format_datetime_shamsi(invoice.checkout_time or invoice.created_at),
         "payment_method_display": pm_display,
+        "payment_allocations": pm_allocs,
         "is_voided": str(invoice.status or "").upper() in ("VOIDED", "CANCELLED"),
         "void_reason": getattr(invoice, "void_reason", None),
         "normal_cafe_mode": __import__("app.services.cafe_mode_service", fromlist=["is_normal_cafe_mode"]).is_normal_cafe_mode(db),
@@ -1855,6 +1858,7 @@ def print_invoice_html(
         font_family=tpl_cfg["invoice_font_family"],
         font_size=tpl_cfg["invoice_font_size"],
         paper_width="80mm",
+        currency_mode=get_currency_mode(db),
     )
     return HTMLResponse(content=html_doc)
 

@@ -5,8 +5,10 @@ import Link from 'next/link';
 import { api } from '@/lib/api';
 import { Boardgame } from '@/types';
 import { toPersianDigits } from '@/lib/utils';
+import { useSettingsContext } from '@/lib/settingsContext';
 
 export default function QrCatalogPage() {
+  const settingsContext = useSettingsContext();
   const [games, setGames] = useState<Boardgame[]>([]);
   const [loading, setLoading] = useState(true);
   const [itemsPerPage, setItemsPerPage] = useState<number>(6); // Default 6 (2x3) fits A4 without splitting
@@ -18,13 +20,12 @@ export default function QrCatalogPage() {
       if (cached) setCafeName(cached);
     } catch (_) {}
 
-    api.settings.get().then((s: any) => {
-      if (s?.cafe_name) {
-        setCafeName(s.cafe_name);
-        try { localStorage.setItem('cafe_name', s.cafe_name); } catch (_) {}
-      }
-    }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const name = settingsContext?.settings?.cafe_name;
+    if (name) setCafeName(name);
+  }, [settingsContext?.settings?.cafe_name]);
 
   useEffect(() => {
     async function load() {

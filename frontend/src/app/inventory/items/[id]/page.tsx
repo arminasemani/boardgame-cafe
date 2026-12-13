@@ -4,10 +4,11 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
-import { toPersianDigits, toJalaliDisplay } from '@/lib/utils';
+import { toPersianDigits, toJalaliDisplay, useCurrencyMode, currencyLabel, formatNumber } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 
 export default function ItemDetailPage() {
+  useCurrencyMode();
   const params = useParams();
   const router = useRouter();
   const itemId = Number(params?.id);
@@ -79,9 +80,7 @@ export default function ItemDetailPage() {
   }
 
   function formatPrice(val: any) {
-    if (!val) return '۰';
-    const num = typeof val === 'number' ? val : parseFloat(String(val)) || 0;
-    return toPersianDigits(Math.round(num).toLocaleString('fa-IR'));
+    return formatNumber(val);
   }
 
   function formatQty(qty: any, unit: string) {
@@ -191,7 +190,7 @@ export default function ItemDetailPage() {
           <div className="text-xl font-black text-slate-900 dark:text-slate-100 mt-1">
             {formatPrice(item.average_unit_cost)}
           </div>
-          <div className="mt-1 text-[10px] text-slate-400">تومان به ازای هر {item.unit}</div>
+          <div className="mt-1 text-[10px] text-slate-400">{currencyLabel()} به ازای هر {item.unit}</div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs">
@@ -199,7 +198,7 @@ export default function ItemDetailPage() {
           <div className="text-xl font-black text-emerald-700 dark:text-emerald-400 mt-1">
             {formatPrice(item.total_inventory_value)}
           </div>
-          <div className="mt-1 text-[10px] text-slate-400">تومان بر اساس بهای تمام‌شده</div>
+          <div className="mt-1 text-[10px] text-slate-400">{currencyLabel()} بر اساس بهای تمام‌شده</div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs">

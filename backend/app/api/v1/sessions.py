@@ -258,6 +258,8 @@ def checkout_session(
         session_id=session_id,
         staff_user_id=current_user.id,
         payment_method=checkout_in.payment_method,
+        payment_allocations=getattr(checkout_in, "payment_allocations", None),
+        staff_employee_id=getattr(checkout_in, "staff_employee_id", None),
         custom_discount_amount=checkout_in.custom_discount_amount,
         discount_target=getattr(checkout_in, "discount_target", "invoice"),
         discount_type=getattr(checkout_in, "discount_type", "fixed"),
@@ -267,6 +269,8 @@ def checkout_session(
         notes=checkout_in.notes,
         selected_participant_ids=checkout_in.selected_participant_ids,
         selected_order_item_ids=checkout_in.selected_order_item_ids,
+        selected_order_item_quantities=getattr(checkout_in, "selected_order_item_quantities", None),
+        expected_item_versions=getattr(checkout_in, "expected_item_versions", None),
         selected_game_service_ids=checkout_in.selected_game_service_ids,
         is_early_settlement=checkout_in.is_early_settlement,
         tax_enabled=checkout_in.tax_enabled
@@ -977,6 +981,8 @@ def settle_participant_early(
         staff_user_id=current_user.id,
         include_orders=settle_in.include_orders,
         order_item_ids=settle_in.order_item_ids,
+        order_item_quantities=getattr(settle_in, "order_item_quantities", None),
+        expected_item_versions=getattr(settle_in, "expected_item_versions", None),
         include_game_services=getattr(settle_in, 'include_game_services', True),
         game_service_ids=getattr(settle_in, 'game_service_ids', None)
     )
@@ -1002,29 +1008,38 @@ def register_guest_to_club(
     if not participant:
         raise HTTPException(status_code=404, detail="بازیکن یافت نشد")
 
-    phone_clean = payload.phone.strip()
-    if not phone_clean:
-        raise HTTPException(status_code=400, detail="شماره تلفن همراه برای عضویت در باشگاه الزامی است")
-
     name_clean = (payload.name or participant.name or "مشتری باشگاه").strip()
 
-    customer = db.query(Customer).filter(Customer.phone == phone_clean).first()
-    if customer:
+    if payload.customer_id:
+        # Link an existing club customer (selected via customer search) to this player
+        customer = db.query(Customer).filter(Customer.id == payload.customer_id).first()
+        if not customer:
+            raise HTTPException(status_code=404, detail="مشتری انتخاب‌شده یافت نشد")
         customer.is_club_member = True
         if name_clean and (not customer.name or customer.name in ["مشتری جدید", "مشتری باشگاه"]):
             customer.name = name_clean
     else:
-        customer = Customer(
-            name=name_clean,
-            phone=phone_clean,
-            is_club_member=True,
-            registration_date=datetime.utcnow(),
-            points=0,
-            total_visits=1,
-            notes=payload.notes or f"عضویت در باشگاه حین تسویه میز {session.table.table_number if session.table else ''}"
-        )
-        db.add(customer)
-        db.flush()
+        phone_clean = (payload.phone or "").strip()
+        if not phone_clean:
+            raise HTTPException(status_code=400, detail="شماره تلفن همراه برای عضویت در باشگاه الزامی است")
+
+        customer = db.query(Customer).filter(Customer.phone == phone_clean).first()
+        if customer:
+            customer.is_club_member = True
+            if name_clean and (not customer.name or customer.name in ["مشتری جدید", "مشتری باشگاه"]):
+                customer.name = name_clean
+        else:
+            customer = Customer(
+                name=name_clean,
+                phone=phone_clean,
+                is_club_member=True,
+                registration_date=datetime.utcnow(),
+                points=0,
+                total_visits=1,
+                notes=payload.notes or f"عضویت در باشگاه حین تسویه میز {session.table.table_number if session.table else ''}"
+            )
+            db.add(customer)
+            db.flush()
 
     participant.customer_id = customer.id
     participant.name = customer.name
@@ -1046,7 +1061,7 @@ def register_guest_to_club(
         action="REGISTER_GUEST_TO_CLUB",
         entity="Customer",
         entity_id=str(customer.id),
-        details=f"عضویت بازیکن مهمان '{customer.name}' با شماره {customer.phone} در باشگاه مشتریان حین تسویه میز",
+        details=f"افزودن بازیکن مهمان '{customer.name}'{(f' با شماره {customer.phone}' if customer.phone else '')} به باشگاه مشتریان حین تسویه میز",
         user_id=current_user.id
     )
 

@@ -1,6 +1,6 @@
-from typing import Optional, List, Any, Literal
+from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.customer import CustomerOut
 from app.schemas.boardgame import BoardgameOut
 from app.schemas.table import TableOut
@@ -35,12 +35,15 @@ class SessionPlayerSettle(BaseModel):
     notes: Optional[str] = None
     include_orders: bool = True
     order_item_ids: Optional[List[int]] = None
+    order_item_quantities: Optional[Dict[int, int]] = None
+    expected_item_versions: Optional[Dict[int, int]] = None
     include_game_services: bool = True
     game_service_ids: Optional[List[int]] = None
 
 class RegisterGuestToClubRequest(BaseModel):
     name: Optional[str] = None
-    phone: str
+    phone: Optional[str] = None
+    customer_id: Optional[int] = None
     notes: Optional[str] = None
 
 class UpgradePlayerSubscriptionRequest(BaseModel):
@@ -86,9 +89,7 @@ class SessionPlayerOut(BaseModel):
     allocated_game_services: List[Any] = []
     total_with_orders: Optional[float] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 SessionParticipantCreate = SessionPlayerCreate
 SessionParticipantUpdate = SessionPlayerUpdate
@@ -107,9 +108,7 @@ class GameSessionSegmentOut(BaseModel):
     created_by_id: Optional[int] = None
     boardgame: Optional[BoardgameOut] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class ChangeGameRequest(BaseModel):
     new_boardgame_id: Optional[int] = None
@@ -155,12 +154,18 @@ class SessionOut(BaseModel):
     players: List[SessionPlayerOut] = []
     segments: List[GameSessionSegmentOut] = []
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
+
+class PaymentAllocationInput(BaseModel):
+    payment_method: str
+    amount: float = Field(..., gt=0)
+    reference_code: Optional[str] = None
+
 
 class CheckoutCreate(BaseModel):
     payment_method: str = "card"
+    payment_allocations: Optional[List[PaymentAllocationInput]] = None
+    staff_employee_id: Optional[int] = None
     custom_discount_amount: float = Field(default=0.0, ge=0)
     discount_target: Optional[str] = "invoice"
     discount_type: Optional[str] = "fixed"
@@ -170,6 +175,8 @@ class CheckoutCreate(BaseModel):
     notes: Optional[str] = None
     selected_participant_ids: Optional[List[int]] = None
     selected_order_item_ids: Optional[List[int]] = None
+    selected_order_item_quantities: Optional[Dict[int, int]] = None
+    expected_item_versions: Optional[Dict[int, int]] = None
     selected_game_service_ids: Optional[List[int]] = None
     is_early_settlement: bool = False
     tax_enabled: Optional[bool] = None
@@ -237,6 +244,4 @@ class CheckoutOut(BaseModel):
     notes: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)

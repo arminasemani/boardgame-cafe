@@ -2,7 +2,7 @@
 ; Build this through build.ps1; it stages every runtime dependency first.
 
 #define AppName "Boardgame Cafe Manager"
-#define AppVersion "1.4.1"
+#define AppVersion "2.0.1"
 #define AppPublisher "Boardgame Cafe"
 #define AppId "{{E7E57D2A-5B4E-4CE9-A32B-2B0173D0DD0D}"
 
@@ -35,4 +35,9 @@ Name: "{group}\{#AppName}"; Filename: "{app}\Start Boardgame Cafe.cmd"; IconFile
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Start Boardgame Cafe.cmd"; IconFilename: "{app}\assets\boardgame-cafe.ico"; Tasks: desktopicon
 
 [Run]
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Boardgame Cafe POS (Port 3000)"""; Flags: runhidden; StatusMsg: "Configuring Windows Firewall for LAN POS..."
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Boardgame Cafe POS (Port 3000)"" dir=in action=allow protocol=TCP localport=3000"; Flags: runhidden; StatusMsg: "Allowing TCP port 3000 for LAN POS..."
 Filename: "{app}\Start Boardgame Cafe.cmd"; Description: "{cm:LaunchProgram,Boardgame Cafe Manager}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Boardgame Cafe POS (Port 3000)"""; Flags: runhidden

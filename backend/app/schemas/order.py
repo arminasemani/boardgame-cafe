@@ -1,6 +1,6 @@
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ProductPrinterSummary(BaseModel):
@@ -42,9 +42,7 @@ class ProductOut(ProductBase):
     printers: List[ProductPrinterSummary] = []
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class OrderItemCreate(BaseModel):
@@ -73,11 +71,10 @@ class OrderItemOut(BaseModel):
     is_shared: bool = False
     is_paid: bool = False
     notes: Optional[str] = None
+    version: int = 1
     product: Optional[ProductOut] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class OrderCreate(BaseModel):
@@ -101,6 +98,4 @@ class OrderOut(BaseModel):
     created_at: datetime
     items: List[OrderItemOut] = []
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)

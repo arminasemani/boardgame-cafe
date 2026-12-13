@@ -1,20 +1,43 @@
-FROM python:3.11-slim
+# ---- Builder: compile/install Python dependencies into an isolated venv ----
+FROM python:3.11-slim AS builder
 
 WORKDIR /app
 
-# Install system build dependencies, libpq, libffi, and libssl
-RUN apt-get update && apt-get install -y --no-install-recommends     build-essential     libpq-dev     libffi-dev     libssl-dev     pkg-config     && rm -rf /var/lib/apt/lists/*
+# Build tooling only lives in this stage; the runtime image stays slim. Most
+# dependencies ship wheels, but a few may still need headers to build.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        libpq-dev \
+        libffi-dev \
+        libssl-dev \
+        pkg-config \
+    && rm -rf /var/lib/apt/lists/*
 
-# Use an isolated virtual environment (eliminates PEP 668 restrictions and supports multi-platform ARM64 / x86_64)
 RUN python3 -m venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
+ENV PATH="/opt/venv/bin:$PATH" \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir --default-timeout=100 -r requirements.txt
+
+
+# ---- Runtime: slim image with only the venv and app code ----
+FROM python:3.11-slim AS runtime
+
+WORKDIR /app
+
+# libpq is the only system library needed at runtime (psycopg2-binary links it).
+RUN apt-get update && apt-get install -y --no-install-recommends libpq5 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
 COPY . .
 
 EXPOSE 8000
 
-# Run migrations, seed demo data, and launch FastAPI server
-CMD ["sh", "-c", "alembic upgrade head && python init_db.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# Migrations run only when the database is behind (see scripts/ensure_migrations.py).
+CMD ["sh", "entrypoint.sh"]

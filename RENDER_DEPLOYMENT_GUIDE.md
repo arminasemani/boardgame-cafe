@@ -42,7 +42,7 @@ Start Command: python seed.py && uvicorn app.main:app --host 0.0.0.0 --port $POR
 * **Start Command (دستور اصلاح‌شده):**
   دستور زیر را جایگزین دستور قبلی کنید:
   ```bash
-  python init_db.py && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+  python scripts/ensure_migrations.py && python init_db.py && uvicorn app.main:app --host 0.0.0.0 --port $PORT
   ```
 
 ### ب) اطمینان از اتصال دیتابیس دائمی PostgreSQL (در بخش Environment):

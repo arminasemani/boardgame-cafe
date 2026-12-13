@@ -1,7 +1,7 @@
 from typing import Optional, List, Any, Literal
 from datetime import datetime
 from decimal import Decimal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # ----------------- Inventory Items -----------------
 
@@ -43,9 +43,7 @@ class InventoryItemOut(InventoryItemBase):
     created_at: datetime
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ----------------- Stock Receipts / Purchases -----------------
@@ -72,9 +70,7 @@ class StockReceiptLineOut(BaseModel):
     effective_unit_cost: Decimal
     notes: Optional[str] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class StockReceiptCreate(BaseModel):
@@ -83,7 +79,7 @@ class StockReceiptCreate(BaseModel):
     invoice_number: Optional[str] = Field(None, max_length=100)
     purchase_date: Optional[datetime] = None
     notes: Optional[str] = None
-    lines: List[StockReceiptLineCreate] = Field(..., min_items=1)
+    lines: List[StockReceiptLineCreate] = Field(..., min_length=1)
 
 
 class StockReceiptOut(BaseModel):
@@ -100,9 +96,7 @@ class StockReceiptOut(BaseModel):
     lines_count: int = 0
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class StockReceiptDetailOut(StockReceiptOut):
@@ -164,9 +158,7 @@ class RecipeIngredientOut(BaseModel):
     cost_percentage: Decimal = Decimal("0.00")
     notes: Optional[str] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class RecipeCreate(BaseModel):
@@ -175,7 +167,7 @@ class RecipeCreate(BaseModel):
     description: Optional[str] = None
     yield_servings: int = Field(1, ge=1)
     preparation_notes: Optional[str] = None
-    ingredients: List[RecipeIngredientCreate] = Field(..., min_items=1)
+    ingredients: List[RecipeIngredientCreate] = Field(..., min_length=1)
 
 
 class RecipeOut(BaseModel):
@@ -202,9 +194,7 @@ class RecipeOut(BaseModel):
     created_at: datetime
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ----------------- Shopping List -----------------
@@ -241,9 +231,7 @@ class ShoppingListEntryOut(BaseModel):
     created_at: datetime
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ----------------- Inventory Transactions / Ledger -----------------
@@ -278,10 +266,7 @@ class InventoryTransactionOut(BaseModel):
     deleted_by_id: Optional[int] = None
     deletion_reason: Optional[str] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
-        extra = "allow" 
+    model_config = ConfigDict(from_attributes=True, extra="allow")
 
 
 # ----------------- Reports -----------------
@@ -337,9 +322,7 @@ class InventoryBatchOut(BaseModel):
     created_at: datetime
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class InventoryBatchAllocationOut(BaseModel):
@@ -364,9 +347,7 @@ class InventoryBatchAllocationOut(BaseModel):
     is_reversed: bool
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ----------------- Inventory Discrepancies -----------------
@@ -396,9 +377,7 @@ class InventoryDiscrepancyOut(BaseModel):
     created_at: datetime
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class InventoryDiscrepancyResolve(BaseModel):
@@ -418,6 +397,4 @@ class InvoiceInventoryProcessingOut(BaseModel):
     notes: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)

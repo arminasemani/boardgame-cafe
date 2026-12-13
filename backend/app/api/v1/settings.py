@@ -9,18 +9,10 @@ from app.models.setting import AppSetting
 from app.schemas.setting import SettingsOut, SettingsUpdate
 from app.services.billing_service import (
     get_game_service_hourly_price,
-    get_member_hourly_rate,
-    get_non_member_hourly_rate,
-    get_membership_discount_percent,
-    get_billing_interval_minutes,
-    get_billing_grace_period_minutes,
-    get_tax_settings,
-    get_points_award_rate,
-    get_boardgame_team_cafe_share_rate,
-    get_boardgame_team_game_share_rate,
-    get_max_billable_hours
+    get_currency_mode,
 )
 from app.services.audit_service import log_action
+from app.services.settings_service import get_ui_settings, invalidate_settings_cache
 from app.services.cafe_mode_service import (
     is_normal_cafe_mode,
     set_normal_cafe_mode,
@@ -30,17 +22,6 @@ from app.services.cafe_mode_service import (
 
 router = APIRouter()
 
-
-def _get_default_invoice_printer_id(db: Session):
-    row = db.query(AppSetting).filter(AppSetting.key == "default_invoice_printer_id").first()
-    if row and row.value and str(row.value).strip():
-        try:
-            return int(str(row.value).strip())
-        except ValueError:
-            pass
-    from app.models.printer import KitchenPrinter
-    pr = db.query(KitchenPrinter).filter(KitchenPrinter.is_active == True, KitchenPrinter.is_invoice_selected == True).first()
-    return pr.id if pr else None
 
 def _set_setting_value(db: Session, key: str, val: str, desc: str = ""):
     row = db.query(AppSetting).filter(AppSetting.key == key).first()
@@ -55,44 +36,7 @@ def get_settings(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    rate = get_game_service_hourly_price(db)
-    member_rate = get_member_hourly_rate(db)
-    non_member_rate = get_non_member_hourly_rate(db)
-    member_disc = get_membership_discount_percent(db)
-    interval = get_billing_interval_minutes(db)
-    grace = get_billing_grace_period_minutes(db)
-    pts = get_points_award_rate(db)
-    cafe_share = get_boardgame_team_cafe_share_rate(db)
-    game_share = get_boardgame_team_game_share_rate(db)
-    max_hours = get_max_billable_hours(db)
-    tax_enabled, tax_rate, tax_label = get_tax_settings(db)
-
-    cafe_name_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
-    cafe_name = cafe_name_row.value if cafe_name_row and cafe_name_row.value else "کافه بردگیم"
-
-    return SettingsOut(
-        cafe_name=cafe_name,
-        game_service_hourly_price_per_person=rate,
-        member_hourly_rate=member_rate,
-        non_member_hourly_rate=non_member_rate,
-        membership_discount_percent=member_disc,
-        billing_interval_minutes=interval,
-        billing_grace_period_minutes=grace,
-        grace_period_minutes=grace,
-        points_award_rate=pts,
-        hourly_rate_per_person=rate,
-        rounding_minutes=interval,
-        boardgame_team_cafe_share_rate=cafe_share,
-        boardgame_team_game_share_rate=game_share,
-        max_billable_hours_per_person=max_hours,
-        max_game_service_hours=max_hours,
-        tax_enabled=tax_enabled,
-        tax_percent=tax_rate,
-        tax_rate=tax_rate,
-        tax_label=tax_label,
-        default_invoice_printer_id=_get_default_invoice_printer_id(db),
-        normal_cafe_mode=is_normal_cafe_mode(db)
-    )
+    return get_ui_settings(db)
 
 @router.put("", response_model=SettingsOut)
 def update_settings(
@@ -108,6 +52,30 @@ def update_settings(
             db,
             bool(payload.normal_cafe_mode),
             actor_username=current_user.username,
+            user_id=current_user.id,
+        )
+
+    # Handle Currency display unit (واحد پول نمایشی: تومان/ریال). DB values stay in Toman.
+    if "currency_mode" in fields_set_mode and payload.currency_mode is not None:
+        normalized_mode = str(payload.currency_mode).strip().lower()
+        if normalized_mode not in ("toman", "rial"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="واحد پول انتخاب‌شده نامعتبر است. مقادیر مجاز: تومان یا ریال.",
+            )
+        _set_setting_value(
+            db,
+            "currency_mode",
+            normalized_mode,
+            "واحد پول نمایشی رابط کاربری (تومان/ریال) — داده‌ها همیشه به تومان ذخیره می‌شوند",
+        )
+        log_action(
+            db,
+            username=current_user.username,
+            action="CHANGE_SETTING",
+            entity="AppSetting",
+            entity_id="currency_mode",
+            details=f"تغییر واحد پول نمایشی به «{'ریال' if normalized_mode == 'rial' else 'تومان'}»",
             user_id=current_user.id,
         )
 
@@ -346,45 +314,8 @@ def update_settings(
             )
 
     db.commit()
-
-    rate = get_game_service_hourly_price(db)
-    member_rate = get_member_hourly_rate(db)
-    non_member_rate = get_non_member_hourly_rate(db)
-    member_disc = get_membership_discount_percent(db)
-    interval = get_billing_interval_minutes(db)
-    grace = get_billing_grace_period_minutes(db)
-    pts = get_points_award_rate(db)
-    cafe_share = get_boardgame_team_cafe_share_rate(db)
-    game_share = get_boardgame_team_game_share_rate(db)
-    max_hours = get_max_billable_hours(db)
-    tax_enabled, tax_rate, tax_label = get_tax_settings(db)
-
-    cafe_name_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
-    cafe_name = cafe_name_row.value if cafe_name_row and cafe_name_row.value else "کافه بردگیم"
-
-    return SettingsOut(
-        cafe_name=cafe_name,
-        game_service_hourly_price_per_person=rate,
-        member_hourly_rate=member_rate,
-        non_member_hourly_rate=non_member_rate,
-        membership_discount_percent=member_disc,
-        billing_interval_minutes=interval,
-        billing_grace_period_minutes=grace,
-        grace_period_minutes=grace,
-        points_award_rate=pts,
-        hourly_rate_per_person=rate,
-        rounding_minutes=interval,
-        boardgame_team_cafe_share_rate=cafe_share,
-        boardgame_team_game_share_rate=game_share,
-        max_billable_hours_per_person=max_hours,
-        max_game_service_hours=max_hours,
-        tax_enabled=tax_enabled,
-        tax_percent=tax_rate,
-        tax_rate=tax_rate,
-        tax_label=tax_label,
-        default_invoice_printer_id=_get_default_invoice_printer_id(db),
-        normal_cafe_mode=is_normal_cafe_mode(db)
-    )
+    invalidate_settings_cache()
+    return get_ui_settings(db, use_cache=False)
 
 
 class PrintTemplateUpdateRequest(BaseModel):
@@ -464,6 +395,7 @@ def preview_print_template_endpoint(
             font_size=int(use_size),
             paper_width=paper_width,
             normal_cafe_mode=is_normal_cafe_mode(db),
+            currency_mode=get_currency_mode(db),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

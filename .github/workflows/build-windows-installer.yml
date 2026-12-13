@@ -1,0 +1,95 @@
+name: Build Windows Installer
+
+# Builds the offline Windows Setup.exe on a GitHub-hosted Windows runner,
+# so no local Windows machine or VM is required.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional: also publish a Release with this tag (e.g. v1.4.1)'
+        required: false
+        type: string
+  push:
+    branches: [ main, 2.0.2 ]
+    tags: [ 'v2.0.2' ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-installer:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+
+      - name: Set up Node.js 20 (for the Next.js build)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Locate or install Inno Setup 6
+        shell: pwsh
+        run: |
+          $candidates = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host 'Inno Setup not found; installing via Chocolatey...'
+            choco install innosetup --no-progress -y
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) could not be located.' }
+          Split-Path $iscc | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          Write-Host "Using ISCC: $iscc"
+
+      - name: Download portable Node runtime (win-x64 zip)
+        shell: pwsh
+        run: |
+          # The dist/latest-v20.x/ URL returns an HTML listing, so use the JSON
+          # index instead (newest releases first) and pick the latest v20 build.
+          $index = Invoke-RestMethod 'https://nodejs.org/dist/index.json'
+          $release = $index | Where-Object { $_.version -match '^v20\.' } | Select-Object -First 1
+          if (-not $release) { throw 'Could not find a Node v20 release in the index.' }
+          $file = "node-$($release.version)-win-x64.zip"
+          $url = "https://nodejs.org/dist/$($release.version)/$file"
+          $out = Join-Path $env:RUNNER_TEMP $file
+          Write-Host "Downloading $url"
+          Invoke-WebRequest -Uri $url -OutFile $out
+          "NODE_ZIP=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          Set-ExecutionPolicy -Scope Process Bypass -Force
+          .\packaging\windows\build.ps1 `
+            -NodeZip $env:NODE_ZIP `
+            -LicensePublicKey .\packaging\windows\assets\license_public.pem
+
+      - name: Upload Setup.exe as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoardgameCafeManager-Setup
+          path: packaging/windows/output/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      # Attaches the freshly built Setup.exe straight from the runner to a
+      # Release. No artifact download step is needed: the file already exists
+      # in packaging/windows/output on this machine.
+      - name: Publish a GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+          files: packaging/windows/output/*.exe
+          generate_release_notes: true

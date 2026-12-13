@@ -1,23 +1,29 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { api } from '@/lib/api';
 import { TableVisual, TableGroup } from '@/types';
-import { toPersianDigits, formatPrice, formatDateTime, tableStatusLabels } from '@/lib/utils';
+import { toPersianDigits, formatPrice, formatDateTime, tableStatusLabels, useCurrencyMode, currencyLabel, toDisplay, toBase, formatNumber } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 import LiveTimer from '@/components/LiveTimer';
-import StartSessionModal from '@/components/StartSessionModal';
-import ResumeGameModal from '@/components/ResumeGameModal';
-import CheckoutModal from '@/components/CheckoutModal';
-import TablePlayersModal from '@/components/TablePlayersModal';
-import ChangeGameModal from '@/components/ChangeGameModal';
-import QrScannerModal from '@/components/QrScannerModal';
-import TableCafeOrdersModal from '@/components/TableCafeOrdersModal';
-import TableGameServicesModal from '@/components/TableGameServicesModal';
 import { Boardgame } from '@/types';
+import { useSettingsContext } from '@/lib/settingsContext';
+
+// Loaded on first open instead of in the initial tables-page bundle.
+const StartSessionModal = dynamic(() => import('@/components/StartSessionModal'), { ssr: false });
+const ResumeGameModal = dynamic(() => import('@/components/ResumeGameModal'), { ssr: false });
+const CheckoutModal = dynamic(() => import('@/components/CheckoutModal'), { ssr: false });
+const TablePlayersModal = dynamic(() => import('@/components/TablePlayersModal'), { ssr: false });
+const ChangeGameModal = dynamic(() => import('@/components/ChangeGameModal'), { ssr: false });
+const QrScannerModal = dynamic(() => import('@/components/QrScannerModal'), { ssr: false });
+const TableCafeOrdersModal = dynamic(() => import('@/components/TableCafeOrdersModal'), { ssr: false });
+const TableGameServicesModal = dynamic(() => import('@/components/TableGameServicesModal'), { ssr: false });
 
 export default function TablesPage() {
+  useCurrencyMode();
+  const settingsContext = useSettingsContext();
   const [tables, setTables] = useState<TableVisual[]>([]);
   const [tableGroups, setTableGroups] = useState<TableGroup[]>([]);
   const [activeGroupTab, setActiveGroupTab] = useState<number | 'ALL' | 'UNASSIGNED'>('ALL');
@@ -117,7 +123,7 @@ export default function TablesPage() {
     try {
       const [data, settingsData, groupsData] = await Promise.all([
         api.tables.getVisual(),
-        api.settings.get().catch(() => null),
+        (settingsContext?.getSettings() ?? Promise.resolve(null)).catch(() => null),
         api.tableGroups.list().catch(() => []),
       ]);
       setTables(data);
@@ -139,7 +145,7 @@ export default function TablesPage() {
 
   function openRateModal(t: TableVisual) {
     setRateModalTable(t);
-    setTableRateInput(t.custom_hourly_rate !== null && t.custom_hourly_rate !== undefined && t.custom_hourly_rate >= 0 ? String(t.custom_hourly_rate) : '');
+    setTableRateInput(t.custom_hourly_rate !== null && t.custom_hourly_rate !== undefined && t.custom_hourly_rate >= 0 ? String(toDisplay(t.custom_hourly_rate)) : '');
   }
 
   async function handleSaveTableRate(e: React.FormEvent) {
@@ -147,7 +153,7 @@ export default function TablesPage() {
     if (!rateModalTable) return;
     setSavingTableRate(true);
     try {
-      const parsed = tableRateInput.trim() !== '' ? Number(tableRateInput) : null;
+      const parsed = tableRateInput.trim() !== '' ? toBase(Number(tableRateInput)) : null;
       await api.tables.updateHourlyRate(rateModalTable.id, parsed);
       showToast(`نرخ بازی میز شماره ${toPersianDigits(rateModalTable.table_number)} با موفقیت بروزرسانی شد و محاسبات به روز گردید`, 'success');
       setRateModalTable(null);
@@ -255,7 +261,7 @@ export default function TablesPage() {
         group_id: newGroupId !== '' ? Number(newGroupId) : undefined,
         capacity: parseInt(newCapacity),
         status: 'Available',
-        custom_hourly_rate: newCustomRate.trim() !== '' ? Number(newCustomRate) : undefined,
+        custom_hourly_rate: newCustomRate.trim() !== '' ? toBase(Number(newCustomRate)) : undefined,
         notes: newNotes || undefined,
       });
       showToast(`میز ${newTableName.trim() ? newTableName.trim() + ' (شماره ' + newTableNum + ')' : 'شماره ' + newTableNum} با موفقیت ایجاد شد`, 'success');
@@ -278,7 +284,7 @@ export default function TablesPage() {
     setEditTableName(t.name || '');
     setEditGroupId(t.group_id !== undefined && t.group_id !== null ? t.group_id : '');
     setEditCapacity(String(t.capacity));
-    setEditCustomRate(t.custom_hourly_rate !== null && t.custom_hourly_rate !== undefined && t.custom_hourly_rate >= 0 ? String(t.custom_hourly_rate) : '');
+    setEditCustomRate(t.custom_hourly_rate !== null && t.custom_hourly_rate !== undefined && t.custom_hourly_rate >= 0 ? String(toDisplay(t.custom_hourly_rate)) : '');
     setEditNotes(t.notes || '');
   }
 
@@ -292,7 +298,7 @@ export default function TablesPage() {
         name: editTableName.trim() || null,
         group_id: editGroupId !== '' ? Number(editGroupId) : null,
         capacity: parseInt(editCapacity),
-        custom_hourly_rate: editCustomRate.trim() !== '' ? Number(editCustomRate) : null,
+        custom_hourly_rate: editCustomRate.trim() !== '' ? toBase(Number(editCustomRate)) : null,
         notes: editNotes || undefined,
       });
       showToast(`مشخصات میز ${editTableName.trim() || 'شماره ' + editTableNum} بروزرسانی شد`, 'success');
@@ -832,7 +838,7 @@ export default function TablesPage() {
                         <div className="flex justify-between items-center text-[11px] text-purple-900 pt-1 border-t border-purple-200/60">
                           <span>اقلام سفارش کافه:</span>
                           <span className="font-extrabold">
-                            {toPersianDigits(t.unpaid_orders_count || 0)} قلم ({formatPrice(t.unpaid_orders_total || 0)} تومان)
+                            {toPersianDigits(t.unpaid_orders_count || 0)} قلم ({formatPrice(t.unpaid_orders_total || 0)})
                           </span>
                         </div>
                       </div>
@@ -994,7 +1000,7 @@ export default function TablesPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">نرخ ساعتی اختصاصی بازی (تومان به ازای هر نفر - اختیاری):</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">نرخ ساعتی اختصاصی بازی ({currencyLabel()} به ازای هر نفر - اختیاری):</label>
                 <input
                   type="number"
                   min="0"
@@ -1004,7 +1010,7 @@ export default function TablesPage() {
                   onChange={(e) => setNewCustomRate(e.target.value)}
                   className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
                 />
-                <span className="text-[10px] text-slate-400 mt-0.5 block">خالی = استفاده از نرخ پیش‌فرض سامانه ({formatPrice(defaultHourlyRate)} تومان)</span>
+                <span className="text-[10px] text-slate-400 mt-0.5 block">خالی = استفاده از نرخ پیش‌فرض سامانه ({formatPrice(defaultHourlyRate)})</span>
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">یادداشت و موقعیت میز (اختیاری):</label>
@@ -1091,7 +1097,7 @@ export default function TablesPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">نرخ ساعتی اختصاصی بازی (تومان به ازای هر نفر - اختیاری):</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">نرخ ساعتی اختصاصی بازی ({currencyLabel()} به ازای هر نفر - اختیاری):</label>
                 <input
                   type="number"
                   min="0"
@@ -1300,7 +1306,7 @@ export default function TablesPage() {
             <form onSubmit={handleSaveTableRate} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  نرخ هر ساعت بازی برای هر نفر (تومان):
+                  نرخ هر ساعت بازی برای هر نفر ({currencyLabel()}):
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -1312,7 +1318,7 @@ export default function TablesPage() {
                     onChange={(e) => setTableRateInput(e.target.value)}
                     className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl font-mono font-bold text-slate-900 text-left"
                   />
-                  <span className="text-xs text-slate-500 font-bold shrink-0">تومان</span>
+                  <span className="text-xs text-slate-500 font-bold shrink-0">{currencyLabel()}</span>
                 </div>
               </div>
 
@@ -1329,24 +1335,24 @@ export default function TablesPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setTableRateInput('80000')}
+                    onClick={() => setTableRateInput(String(toDisplay(80000)))}
                     className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold transition-colors text-[11px]"
                   >
-                    ۸۰,۰۰۰
+                    {formatNumber(80000)}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setTableRateInput('100000')}
+                    onClick={() => setTableRateInput(String(toDisplay(100000)))}
                     className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold transition-colors text-[11px]"
                   >
-                    ۱۰۰,۰۰۰
+                    {formatNumber(100000)}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setTableRateInput('120000')}
+                    onClick={() => setTableRateInput(String(toDisplay(120000)))}
                     className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold transition-colors text-[11px]"
                   >
-                    ۱۲۰,۰۰۰
+                    {formatNumber(120000)}
                   </button>
                   <button
                     type="button"

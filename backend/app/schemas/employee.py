@@ -1,6 +1,6 @@
 from typing import Optional, List, Literal
 from datetime import datetime
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, validator
 
 class EmployeeShiftBase(BaseModel):
     notes: Optional[str] = None
@@ -20,9 +20,7 @@ class EmployeeShiftOut(BaseModel):
     notes: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class EmployeeBase(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
@@ -58,12 +56,11 @@ class EmployeeOut(EmployeeBase):
     hire_date: datetime
     created_at: datetime
     active_shift: Optional[EmployeeShiftOut] = None
+    account_balance: float = 0.0
     teachable_games_count: int = 0
     teaching_percentage: float = 0.0
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class EmployeeShiftUpdate(BaseModel):

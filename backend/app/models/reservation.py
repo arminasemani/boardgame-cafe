@@ -18,7 +18,7 @@ class Reservation(Base):
     start_time = Column(DateTime, nullable=False)
     end_time = Column(DateTime, nullable=False)
     
-    status = Column(String(30), default="Pending", nullable=False)  # Pending, Confirmed, Active, Completed, Cancelled, No-show
+    status = Column(String(30), default="Pending", nullable=False, index=True)  # Pending, Confirmed, Active, Completed, Cancelled, No-show
     notes = Column(String(500), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 

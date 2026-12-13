@@ -1,14 +1,20 @@
 import os
 import json
+import hashlib
 from datetime import datetime, date, timezone
-from typing import Optional, Dict, Any, List, Tuple, Set
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Response, Body, status
-from fastapi.responses import JSONResponse
+from typing import Optional, Dict, Any, List, Tuple, Set, Iterable
+
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Body, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from sqlalchemy import text, inspect as sa_inspect
+from sqlalchemy import (
+    text, inspect as sa_inspect, UniqueConstraint, Float, Numeric, DateTime, Date, Boolean,
+)
+from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import get_db, require_admin
+from app.core.config import settings
 from app.core.security import decode_access_token
 from fastapi import Request
 from app.models.user import User
@@ -19,7 +25,7 @@ from app.models.shelf import Shelf, ShelfPosition
 from app.models.boardgame import Boardgame, BoardgamePersonnel, GoogleSheetsSyncQueue
 from app.models.session import GameSession, GameSessionSegment, SessionParticipant, Checkout
 from app.models.reservation import Reservation
-from app.models.order import Product, Order, OrderItem
+from app.models.order import Product, ProductPrinter, Order, OrderItem
 from app.models.invoice import Invoice, InvoiceItem, Payment
 from app.models.setting import AppSetting
 from decimal import Decimal
@@ -33,11 +39,27 @@ from app.models.inventory import (
 )
 from app.models.printer import KitchenPrinter, KitchenTicket, KitchenTicketDispatch
 from app.models.payment_method import PaymentMethod
+from app.models.staff_account import StaffAccountTransaction
+from app.models.license import LicenseState, LicenseAuditLog
 from app.services.audit_service import log_action
 
 router = APIRouter()
 
-SAFE_BACKUP_DIR = os.path.realpath(os.path.join(os.getcwd(), "backups"))
+BUNDLE_FORMAT_VERSION = "2.0"
+SUPPORTED_MAJOR_VERSIONS = {"1", "2"}
+
+
+def _resolve_backup_dir() -> str:
+    """Resolve the backup directory once, independent of the process CWD (BK-16)."""
+    configured = (getattr(settings, "BACKUP_DIR", "") or "").strip()
+    if configured:
+        return os.path.realpath(configured)
+    # backend/app/api/v1/backup.py -> backend/
+    backend_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    return os.path.realpath(os.path.join(backend_root, "backups"))
+
+
+SAFE_BACKUP_DIR = _resolve_backup_dir()
 
 
 def _resolve_safe_backup_path(raw_path: str) -> str:
@@ -61,6 +83,7 @@ def _resolve_safe_backup_path(raw_path: str) -> str:
     return candidate
 
 
+# Single source of truth for export, wipe, sequence reset, status and tests (BK-04/BK-05).
 MODELS_IN_ORDER = [
     ("users", User),
     ("employees", Employee),
@@ -102,15 +125,44 @@ MODELS_IN_ORDER = [
     ("payments", Payment),
     ("payment_methods", PaymentMethod),
     ("kitchen_printers", KitchenPrinter),
+    ("product_printers", ProductPrinter),
     ("kitchen_tickets", KitchenTicket),
     ("kitchen_ticket_dispatches", KitchenTicketDispatch),
+    ("staff_account_transactions", StaffAccountTransaction),
     ("settings", AppSetting),
     ("audit_logs", AuditLog),
+    ("license_state", LicenseState),
+    ("license_audit_logs", LicenseAuditLog),
 ]
+
+TABLE_NAMES: List[str] = [name for name, _ in MODELS_IN_ORDER]
+
+
+def registry_table_names() -> Set[str]:
+    return {name for name, _ in MODELS_IN_ORDER}
+
+
+def verify_registry_coverage() -> Dict[str, Any]:
+    """Compare the backup registry against the live SQLAlchemy metadata (BK-30)."""
+    from app.core.database import Base
+
+    metadata_tables = set(Base.metadata.tables.keys()) - {"alembic_version"}
+    registered = registry_table_names()
+    return {
+        "ok": registered == metadata_tables,
+        "missing_from_registry": sorted(metadata_tables - registered),
+        "unknown_in_registry": sorted(registered - metadata_tables),
+    }
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
 
 def serialize_val(val: Any) -> Any:
     if isinstance(val, Decimal):
-        return float(val)
+        # Serialize as string to preserve exact precision (BK-06).
+        return str(val)
     elif isinstance(val, datetime):
         if getattr(val, "tzinfo", None) is not None:
             val = val.astimezone(timezone.utc).replace(tzinfo=None)
@@ -119,6 +171,7 @@ def serialize_val(val: Any) -> Any:
     elif isinstance(val, date):
         return val.isoformat()
     return val
+
 
 def row_to_dict(row: Any) -> Dict[str, Any]:
     d = {col.name: serialize_val(getattr(row, col.name)) for col in row.__table__.columns}
@@ -130,16 +183,22 @@ def row_to_dict(row: Any) -> Dict[str, Any]:
         d["personnel_json"] = json.dumps(p_list, ensure_ascii=False)
     return d
 
+
 def deserialize_val(col: Any, val: Any) -> Any:
     if val is None:
         return None
-    col_type = str(getattr(col, "type", getattr(col, "col_type", ""))).lower()
-    if "numeric" in col_type or "decimal" in col_type:
+    col_type = getattr(col, "type", None)
+    if isinstance(col_type, Float):
+        try:
+            return float(val)
+        except Exception:
+            return val
+    if isinstance(col_type, Numeric):
         try:
             return Decimal(str(val))
         except Exception:
             return val
-    elif "datetime" in col_type or "timestamp" in col_type:
+    if isinstance(col_type, DateTime):
         try:
             if isinstance(val, datetime):
                 dt = val
@@ -155,15 +214,14 @@ def deserialize_val(col: Any, val: Any) -> Any:
             return dt
         except Exception:
             return val
-    elif "date" in col_type:
+    if isinstance(col_type, Date):
         try:
             if isinstance(val, date):
                 return val
-            val_str = str(val).strip()[:10]
-            return date.fromisoformat(val_str)
+            return date.fromisoformat(str(val).strip()[:10])
         except Exception:
             return val
-    elif "boolean" in col_type or "bool" in col_type:
+    if isinstance(col_type, Boolean):
         if isinstance(val, bool):
             return val
         if isinstance(val, (int, float)):
@@ -173,6 +231,7 @@ def deserialize_val(col: Any, val: Any) -> Any:
         return bool(val)
     return val
 
+
 def dict_to_row(model_cls: Any, d: Dict[str, Any]) -> Any:
     valid_data = {}
     for col in model_cls.__table__.columns:
@@ -180,9 +239,36 @@ def dict_to_row(model_cls: Any, d: Dict[str, Any]) -> Any:
             valid_data[col.name] = deserialize_val(col, d[col.name])
     return model_cls(**valid_data)
 
+
+def _compute_checksum(data_section: Dict[str, Any]) -> str:
+    canonical = json.dumps(
+        data_section, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _current_alembic_revision(db: Session) -> Optional[str]:
+    try:
+        row = db.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).first()
+        return row[0] if row else None
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return None
+
+
+def _database_dialect(db: Session) -> Optional[str]:
+    try:
+        return db.bind.dialect.name if db.bind is not None else None
+    except Exception:
+        return None
+
+
 def dump_all_data(db: Session) -> Dict[str, Any]:
-    backup_data = {}
-    counts = {}
+    backup_data: Dict[str, List[Dict[str, Any]]] = {}
+    counts: Dict[str, int] = {}
     for tbl_name, model_cls in MODELS_IN_ORDER:
         rows = db.query(model_cls).all()
         backup_data[tbl_name] = [row_to_dict(r) for r in rows]
@@ -209,19 +295,30 @@ def dump_all_data(db: Session) -> Dict[str, Any]:
                     "employee_id": eid,
                     "personnel_name": p_item.get("full_name") or p_item.get("username") or "",
                     "role_note": "آموزش‌دهنده (Game Master)",
-                    "created_at": datetime.utcnow().isoformat() + "Z",
+                    "created_at": _utc_now_iso(),
+                    "provenance": "reconstructed",
                 })
                 existing_bp_pairs.add((bg_id, uid, eid))
                 next_bp_id += 1
     counts["boardgame_personnel"] = len(backup_data.get("boardgame_personnel", []))
 
+    checksum = _compute_checksum(backup_data)
+    created_at = _utc_now_iso()
     return {
-        "version": "1.0",
-        "timestamp": datetime.utcnow().isoformat(),
+        "bundle_format_version": BUNDLE_FORMAT_VERSION,
+        "app_version": getattr(settings, "VERSION", None),
+        "alembic_revision": _current_alembic_revision(db),
+        "created_at": created_at,
+        "database_dialect": _database_dialect(db),
         "system": "Boardgame Cafe ERP Backup",
+        "checksum": {"algorithm": "sha256", "value": checksum},
         "counts": counts,
-        "data": backup_data
+        "data": backup_data,
+        # Legacy aliases kept for older consumers / frontend compatibility.
+        "version": BUNDLE_FORMAT_VERSION,
+        "timestamp": created_at,
     }
+
 
 def extract_data_section(bundle: Any) -> Dict[str, Any]:
     if not isinstance(bundle, dict):
@@ -240,7 +337,7 @@ def extract_data_section(bundle: Any) -> Dict[str, Any]:
     elif "tables" in bundle and isinstance(bundle["tables"], dict):
         return bundle["tables"]
 
-    known_tables = {tbl for tbl, _ in MODELS_IN_ORDER}
+    known_tables = registry_table_names()
     if any(k in known_tables for k in bundle.keys()):
         return bundle
 
@@ -251,6 +348,80 @@ def extract_data_section(bundle: Any) -> Dict[str, Any]:
         raise ValueError(f"این فایل حاوی پیام خطای سیستم است: {detail_msg}")
 
     raise ValueError(f"ساختار فایل پشتیبان نامعتبر است (کلیدهای موجود: {list(bundle.keys())})")
+
+
+def _extract_bundle_meta(bundle: Any) -> Dict[str, Any]:
+    """Return the dict that carries bundle-level metadata (version/checksum/counts)."""
+    if not isinstance(bundle, dict):
+        return {}
+    meta_keys = ("bundle_format_version", "checksum", "created_at", "alembic_revision")
+    if any(k in bundle for k in meta_keys):
+        return bundle
+    for key in ("backup_bundle", "backup_data"):
+        inner = bundle.get(key)
+        if isinstance(inner, dict) and any(k in inner for k in meta_keys):
+            return inner
+    return bundle
+
+
+def _bundle_format_version(meta: Dict[str, Any]) -> str:
+    version = meta.get("bundle_format_version") or meta.get("version") or "1.0"
+    return str(version)
+
+
+def _validate_bundle(meta: Dict[str, Any], data_section: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate format version, checksum and declared counts before any write (BK-07/BK-08)."""
+    version = _bundle_format_version(meta)
+    major = version.split(".")[0]
+    if major not in SUPPORTED_MAJOR_VERSIONS:
+        raise ValueError(
+            f"نسخه فرمت فایل پشتیبان پشتیبانی نمی‌شود: {version}. "
+            f"نسخه‌های مجاز: {', '.join(sorted(SUPPORTED_MAJOR_VERSIONS))}"
+        )
+
+    result: Dict[str, Any] = {
+        "bundle_format_version": version,
+        "checksum_verified": False,
+        "counts_verified": False,
+        "warnings": [],
+    }
+
+    if major == "2":
+        checksum = meta.get("checksum")
+        if isinstance(checksum, dict):
+            expected = checksum.get("value")
+        elif checksum:
+            expected = str(checksum)
+        else:
+            expected = None
+        if expected:
+            actual = _compute_checksum(data_section)
+            if actual != expected:
+                raise ValueError(
+                    "صحت فایل پشتیبان تأیید نشد (Checksum mismatch). "
+                    "فایل ممکن است ناقص، خراب یا دست‌کاری شده باشد."
+                )
+            result["checksum_verified"] = True
+        else:
+            result["warnings"].append("checksum_missing")
+
+        counts = meta.get("counts")
+        if isinstance(counts, dict):
+            mismatches = []
+            for tbl, declared in counts.items():
+                actual_cnt = len(data_section.get(tbl) or [])
+                try:
+                    declared_int = int(declared)
+                except Exception:
+                    continue
+                if declared_int != actual_cnt:
+                    mismatches.append(f"{tbl}: declared={declared_int}, actual={actual_cnt}")
+            if mismatches:
+                raise ValueError(
+                    "تعداد رکوردهای فایل پشتیبان با محتوای آن مطابقت ندارد: " + "; ".join(mismatches[:10])
+                )
+            result["counts_verified"] = True
+    return result
 
 
 def _collect_fk_rules_for_table(model_cls: Any, tbl_name: str, db_inspector: Any = None) -> List[Tuple[str, str, bool]]:
@@ -289,6 +460,29 @@ def _collect_fk_rules_for_table(model_cls: Any, tbl_name: str, db_inspector: Any
     return list(rules_map.values())
 
 
+def _unique_constraints_for_table(model_cls: Any) -> List[Dict[str, Any]]:
+    """Derive single/composite unique constraints from SQLAlchemy metadata (BK-10)."""
+    table = model_cls.__table__
+    constraints: List[Dict[str, Any]] = []
+    seen: Set[Tuple[str, ...]] = set()
+
+    for col in table.columns:
+        if col.unique:
+            key = (col.name,)
+            constraints.append({"columns": key, "nullable": bool(col.nullable)})
+            seen.add(key)
+
+    for constraint in table.constraints:
+        if isinstance(constraint, UniqueConstraint):
+            cols = tuple(c.name for c in constraint.columns)
+            if not cols or cols in seen:
+                continue
+            nullable = all(table.columns[c].nullable for c in cols)
+            constraints.append({"columns": cols, "nullable": nullable})
+            seen.add(cols)
+    return constraints
+
+
 def _normalize_id(val: Any) -> Any:
     if val is None or isinstance(val, bool):
         return None
@@ -300,10 +494,144 @@ def _normalize_id(val: Any) -> Any:
         return val
 
 
-def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -> Dict[str, int]:
+def _atomic_write_json(path: str, payload: Any) -> None:
+    tmp_path = f"{path}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp_path, path)
+
+
+def _write_safety_backup(db: Session) -> str:
+    os.makedirs(SAFE_BACKUP_DIR, exist_ok=True)
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    path = os.path.join(SAFE_BACKUP_DIR, f"pre_restore_{ts}.json")
+    _atomic_write_json(path, dump_all_data(db))
+    return path
+
+
+def _reset_sequences(db: Session, table_names: Iterable[str]) -> List[str]:
+    """Advance identity sequences so post-restore inserts never collide (BK-05/BK-26)."""
+    errors: List[str] = []
+    dialect = _database_dialect(db) or ""
+
+    sqlite_has_sequence = False
+    if dialect == "sqlite":
+        try:
+            sqlite_has_sequence = db.execute(
+                text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'")
+            ).first() is not None
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+
+    for tbl_name in table_names:
+        try:
+            if dialect == "postgresql":
+                seq_query = text(f"""
+                    DO $$
+                    DECLARE
+                        seq_name text;
+                        max_id bigint;
+                    BEGIN
+                        seq_name := pg_get_serial_sequence('{tbl_name}', 'id');
+                        IF seq_name IS NOT NULL THEN
+                            EXECUTE 'SELECT max(id) FROM {tbl_name}' INTO max_id;
+                            IF max_id IS NOT NULL THEN
+                                PERFORM setval(seq_name, max_id, true);
+                            ELSE
+                                PERFORM setval(seq_name, 1, false);
+                            END IF;
+                        END IF;
+                    END $$;
+                """)
+                db.execute(seq_query)
+                db.commit()
+            elif dialect == "sqlite":
+                # Only tables created with AUTOINCREMENT have a sqlite_sequence row.
+                if not sqlite_has_sequence:
+                    continue
+                db.execute(
+                    text(f"UPDATE sqlite_sequence SET seq = "
+                         f"(SELECT COALESCE(MAX(id), 0) FROM {tbl_name}) WHERE name = :n"),
+                    {"n": tbl_name},
+                )
+                db.commit()
+        except Exception as exc:
+            errors.append(f"{tbl_name}: {exc}")
+            try:
+                db.rollback()
+            except Exception:
+                pass
+    return errors
+
+
+def _load_existing_unique_keys(db: Session, model_cls: Any, constraints: List[Dict[str, Any]]) -> Set[Tuple[Tuple[str, ...], Tuple[Any, ...]]]:
+    """Preload unique values already in the DB so merge mode cannot raise IntegrityError."""
+    keys: Set[Tuple[Tuple[str, ...], Tuple[Any, ...]]] = set()
+    table = model_cls.__table__
+    for uc in constraints:
+        cols = uc["columns"]
+        try:
+            col_objs = [table.columns[c] for c in cols]
+            for row in db.query(*col_objs).all():
+                vals = tuple(row)
+                if any(v is None for v in vals):
+                    continue
+                keys.add((cols, vals))
+        except Exception:
+            pass
+    return keys
+
+
+def restore_all_data(
+    db: Session,
+    raw_bundle: Any,
+    wipe_existing: bool = True,
+    dry_run: bool = False,
+    create_safety_backup: bool = True,
+) -> Dict[str, Any]:
+    meta = _extract_bundle_meta(raw_bundle)
     data_section = extract_data_section(raw_bundle)
+    validation = _validate_bundle(meta, data_section)
+
     if wipe_existing and not data_section.get("users"):
         raise ValueError("فایل پشتیبان فاقد اطلاعات کاربران (users) است؛ برای جلوگیری از قفل شدن سیستم، بازیابی متوقف شد.")
+
+    report: Dict[str, Any] = {
+        "bundle_format_version": validation["bundle_format_version"],
+        "checksum_verified": validation["checksum_verified"],
+        "counts_verified": validation["counts_verified"],
+        "warnings": list(validation["warnings"]),
+        "dry_run": dry_run,
+        "wipe_existing": wipe_existing,
+        "pre_restore_backup": None,
+        "pre_restore_backup_error": None,
+        "tables": {},
+        "inserted_counts": {},
+        "absent_in_bundle": [],
+        "ignored_unknown_tables": [],
+        "defaulted_columns": {},
+        "unknown_columns": {},
+        "sequence_reset_errors": [],
+    }
+
+    registered = registry_table_names()
+    report["ignored_unknown_tables"] = sorted(
+        k for k in data_section.keys() if k not in registered
+    )
+    report["absent_in_bundle"] = sorted(
+        name for name in TABLE_NAMES if name not in data_section
+    )
+
+    if not dry_run and create_safety_backup and wipe_existing:
+        try:
+            report["pre_restore_backup"] = _write_safety_backup(db)
+        except Exception as exc:
+            report["pre_restore_backup_error"] = str(exc)
 
     db.expunge_all()
 
@@ -326,6 +654,14 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
                 db_inspector = sa_inspect(db.bind)
         except Exception:
             db_inspector = None
+
+        # Precompute FK rules BEFORE the wipe transaction. On SQLite the inspector
+        # issues PRAGMA statements that can end an in-flight transaction, which would
+        # silently roll back the wipe if called between DELETE and INSERT.
+        fk_rules_cache: Dict[str, List[Tuple[str, str, bool]]] = {
+            tbl_name: _collect_fk_rules_for_table(model_cls, tbl_name, db_inspector=db_inspector)
+            for tbl_name, model_cls in MODELS_IN_ORDER
+        }
 
         # IMPORTANT: Keep wipe + insert in a single atomic transaction so if any unexpected error occurs,
         # db.rollback() restores the previous database state intact.
@@ -368,7 +704,6 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
             for tbl_name, _ in MODELS_IN_ORDER:
                 valid_ids_by_table[tbl_name] = set()
 
-        restored_counts: Dict[str, int] = {}
         table_session_links: Dict[Any, Any] = {}
         tx_orig_links: Dict[Any, Any] = {}
         alloc_reversal_links: Dict[Any, Any] = {}
@@ -376,29 +711,37 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
 
         for tbl_name, model_cls in MODELS_IN_ORDER:
             records = data_section.get(tbl_name, [])
+            table_stats = {"inserted": 0, "skipped": 0, "nullified_fk": 0, "remapped_fk": 0}
             if not isinstance(records, list):
-                restored_counts[tbl_name] = 0
+                report["tables"][tbl_name] = table_stats
+                report["inserted_counts"][tbl_name] = 0
                 continue
 
-            fk_rules = _collect_fk_rules_for_table(model_cls, tbl_name, db_inspector=db_inspector)
+            fk_rules = fk_rules_cache.get(tbl_name, [])
+            unique_constraints = _unique_constraints_for_table(model_cls)
             seen_pks: Set[Any] = set(valid_ids_by_table.get(tbl_name, set()))
-            seen_unique_vals: Dict[str, Set[Any]] = {
-                "key": set(),
-                "username": set(),
-                "email": set(),
-                "phone": set(),
-                "qr_code_identifier": set(),
-                "code": set(),
-                "ticket_number": set(),
-                "invoice_number": set(),
-                "receipt_number": set(),
-                "batch_number": set(),
-                "transaction_number": set(),
-            }
+            seen_unique_keys: Set[Tuple[Tuple[str, ...], Tuple[Any, ...]]] = set()
+            if not wipe_existing and unique_constraints:
+                seen_unique_keys |= _load_existing_unique_keys(db, model_cls, unique_constraints)
+
+            model_cols = {c.name for c in model_cls.__table__.columns}
+            if records and isinstance(records[0], dict):
+                first_keys = set(records[0].keys())
+                unknown = sorted(k for k in first_keys if k not in model_cols and k not in ("personnel", "personnel_ids", "personnel_json"))
+                if unknown:
+                    report["unknown_columns"][tbl_name] = unknown
+                missing = sorted(
+                    c.name for c in model_cls.__table__.columns
+                    if c.name not in first_keys and c.name != "id"
+                )
+                if missing:
+                    report["defaulted_columns"][tbl_name] = missing
+
             inserted_for_table = 0
 
             for rec in records:
                 if not isinstance(rec, dict):
+                    table_stats["skipped"] += 1
                     continue
                 rec_copy = dict(rec)
 
@@ -406,27 +749,9 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
                 pk_val = _normalize_id(rec_copy.get("id")) if "id" in rec_copy else None
                 if pk_val is not None:
                     if pk_val in seen_pks:
+                        table_stats["skipped"] += 1
                         continue
                     rec_copy["id"] = pk_val
-
-                # Sanitize empty strings in nullable unique columns (e.g. customers.phone, users.email)
-                if tbl_name == "customers" and "phone" in rec_copy:
-                    p_str = str(rec_copy["phone"]).strip() if rec_copy["phone"] is not None else ""
-                    if not p_str or p_str in seen_unique_vals["phone"]:
-                        rec_copy["phone"] = None
-                    else:
-                        seen_unique_vals["phone"].add(p_str)
-                elif tbl_name == "users" and "email" in rec_copy:
-                    e_str = str(rec_copy["email"]).strip() if rec_copy["email"] is not None else ""
-                    if not e_str or e_str in seen_unique_vals["email"]:
-                        rec_copy["email"] = None
-                    else:
-                        seen_unique_vals["email"].add(e_str)
-                elif tbl_name == "settings" and "key" in rec_copy:
-                    k_str = str(rec_copy.get("key") or "").strip()
-                    if not k_str or k_str in seen_unique_vals["key"]:
-                        continue
-                    seen_unique_vals["key"].add(k_str)
 
                 # Defer circular / self-referential foreign keys until after target rows are inserted
                 if tbl_name == "cafe_tables" and rec_copy.get("current_session_id"):
@@ -469,6 +794,7 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
                         # 1. If referencing users.id, check if fk_val was an employee.id that maps to a valid user.id
                         if target_tbl == "users" and fk_val in emp_id_to_user_id and emp_id_to_user_id[fk_val] in target_ids:
                             rec_copy[col_name] = emp_id_to_user_id[fk_val]
+                            table_stats["remapped_fk"] += 1
                             continue
 
                         # 1b. Special handling for boardgame_personnel: if user_id is actually an employee.id, move it to employee_id
@@ -476,11 +802,13 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
                             if fk_val in valid_ids_by_table.get("employees", set()) and not rec_copy.get("employee_id"):
                                 rec_copy["employee_id"] = fk_val
                             rec_copy["user_id"] = None
+                            table_stats["remapped_fk"] += 1
                             continue
 
                         # 2. If the foreign key column is nullable, nullify the dangling reference (e.g. deleted user/order/invoice/table)
                         if is_nullable:
                             rec_copy[col_name] = None
+                            table_stats["nullified_fk"] += 1
                             continue
 
                         # 3. If the foreign key column is NOT nullable:
@@ -495,6 +823,7 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
                             break
 
                 if skip_row:
+                    table_stats["skipped"] += 1
                     continue
 
                 if tbl_name == "boardgame_personnel":
@@ -517,12 +846,52 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
 
                     pair_key = (bg_id_val, uid_val, eid_val if uid_val is None else None)
                     if pair_key in seen_bg_personnel_pairs:
+                        table_stats["skipped"] += 1
                         continue
                     seen_bg_personnel_pairs.add(pair_key)
+
+                # Generic unique-constraint handling derived from metadata (BK-10)
+                unique_skip = False
+                for uc in unique_constraints:
+                    cols = uc["columns"]
+                    if not all(c in rec_copy for c in cols):
+                        continue
+                    vals: List[Any] = []
+                    for c in cols:
+                        v = rec_copy.get(c)
+                        if isinstance(v, str):
+                            v = v.strip()
+                        vals.append(v)
+
+                    has_empty = any(isinstance(v, str) and v == "" for v in vals)
+                    if has_empty:
+                        if uc["nullable"] and len(cols) == 1:
+                            rec_copy[cols[0]] = None
+                            continue
+                        unique_skip = True
+                        break
+
+                    # NULLs are distinct under unique constraints, so skip the check.
+                    if any(v is None for v in vals):
+                        continue
+
+                    key = (cols, tuple(vals))
+                    if key in seen_unique_keys:
+                        if uc["nullable"] and len(cols) == 1:
+                            rec_copy[cols[0]] = None
+                            continue
+                        unique_skip = True
+                        break
+                    seen_unique_keys.add(key)
+
+                if unique_skip:
+                    table_stats["skipped"] += 1
+                    continue
 
                 row = dict_to_row(model_cls, rec_copy)
                 db.add(row)
                 inserted_for_table += 1
+                table_stats["inserted"] += 1
                 if pk_val is not None:
                     seen_pks.add(pk_val)
                     valid_ids_by_table[tbl_name].add(pk_val)
@@ -530,7 +899,8 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
             db.flush()
             if hasattr(model_cls, "id") and inserted_for_table > 0 and len(valid_ids_by_table[tbl_name]) < inserted_for_table:
                 valid_ids_by_table[tbl_name] = {r[0] for r in db.query(model_cls.id).all()}
-            restored_counts[tbl_name] = inserted_for_table
+            report["tables"][tbl_name] = table_stats
+            report["inserted_counts"][tbl_name] = inserted_for_table
 
         # بازیابی خودکار پرسنل آموزش‌دهنده بردگیم‌ها از فیلدهای درون boardgames (در صورتی که جدول boardgame_personnel در بک‌آپ خالی بوده یا مستقیم روی بازی ذخیره شده باشد)
         valid_user_set = valid_ids_by_table.get("users", set())
@@ -646,7 +1016,11 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
 
         if extra_bp_inserted > 0:
             db.flush()
-            restored_counts["boardgame_personnel"] = restored_counts.get("boardgame_personnel", 0) + extra_bp_inserted
+            report["inserted_counts"]["boardgame_personnel"] = (
+                report["inserted_counts"].get("boardgame_personnel", 0) + extra_bp_inserted
+            )
+            if "boardgame_personnel" in report["tables"]:
+                report["tables"]["boardgame_personnel"]["inserted"] += extra_bp_inserted
 
         # همگام‌سازی ستون personnel_json روی تمام بازی‌ها پس از بازیابی
         for bg_obj in db.query(Boardgame).all():
@@ -681,33 +1055,21 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
                         a_row.reversal_transaction_id = rev_id
             db.flush()
 
+        if dry_run:
+            db.rollback()
+            return report
+
         db.commit()
 
-        for tbl_name, _ in MODELS_IN_ORDER:
-            try:
-                seq_query = text(f"""
-                    DO $$
-                    DECLARE
-                        seq_name text;
-                        max_id bigint;
-                    BEGIN
-                        seq_name := pg_get_serial_sequence('{tbl_name}', 'id');
-                        IF seq_name IS NOT NULL THEN
-                            EXECUTE 'SELECT max(id) FROM {tbl_name}' INTO max_id;
-                            IF max_id IS NOT NULL THEN
-                                PERFORM setval(seq_name, max_id, true);
-                            ELSE
-                                PERFORM setval(seq_name, 1, false);
-                            END IF;
-                        END IF;
-                    END $$;
-                """)
-                db.execute(seq_query)
-                db.commit()
-            except Exception:
-                db.rollback()
+        try:
+            from app.services.settings_service import invalidate_settings_cache
+            invalidate_settings_cache()
+        except Exception:
+            pass
 
-        return restored_counts
+        report["sequence_reset_errors"] = _reset_sequences(db, TABLE_NAMES)
+
+        return report
 
     except Exception:
         db.rollback()
@@ -723,10 +1085,55 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
 class ExportRequest(BaseModel):
     file_path: Optional[str] = None
 
+
 class ImportRequest(BaseModel):
     file_path: Optional[str] = None
     backup_data: Optional[Any] = None
     wipe_existing: bool = True
+    create_safety_backup: bool = True
+
+
+def _load_bundle_from_request(payload: ImportRequest) -> Tuple[Any, str]:
+    bundle = payload.backup_data
+    source_desc = "داده‌های ارسالی"
+
+    if payload.file_path and payload.file_path.strip():
+        target_path = _resolve_safe_backup_path(payload.file_path)
+        if not os.path.exists(target_path):
+            raise HTTPException(status_code=404, detail=f"فایل پشتیبان در مسیر '{target_path}' یافت نشد")
+        try:
+            with open(target_path, "r", encoding="utf-8-sig") as f:
+                bundle = json.load(f)
+            source_desc = f"فایل {target_path}"
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"خطا در خواندن فایل JSON: {str(e)}")
+
+    if not bundle:
+        raise HTTPException(status_code=400, detail="هیچ داده یا مسیر فایلی برای بازیابی ارائه نشده است")
+    return bundle, source_desc
+
+
+def _log_restore(db: Session, admin: User, action: str, details: str) -> None:
+    try:
+        admin_id = getattr(admin, "id", None)
+        valid_user_id = None
+        if admin_id and db.query(User.id).filter(User.id == admin_id).first():
+            valid_user_id = admin_id
+        else:
+            first_user = db.query(User.id).first()
+            if first_user:
+                valid_user_id = first_user[0]
+
+        log_action(
+            db,
+            username=str(admin.username or "مدیر"),
+            action=action,
+            entity="SystemDatabase",
+            details=details,
+            user_id=valid_user_id,
+        )
+    except Exception:
+        pass
 
 
 @router.get("/status")
@@ -737,10 +1144,14 @@ def get_backup_status(
     counts = {}
     for tbl_name, model_cls in MODELS_IN_ORDER:
         counts[tbl_name] = db.query(model_cls).count()
+    coverage = verify_registry_coverage()
     return {
         "status": "ready",
         "backup_dir": SAFE_BACKUP_DIR,
-        "counts": counts
+        "bundle_format_version": BUNDLE_FORMAT_VERSION,
+        "table_count": len(MODELS_IN_ORDER),
+        "registry_coverage": coverage,
+        "counts": counts,
     }
 
 
@@ -762,8 +1173,7 @@ def export_backup(
         parent_dir = os.path.dirname(resolved_path)
         if parent_dir and not os.path.exists(parent_dir):
             os.makedirs(parent_dir, exist_ok=True)
-        with open(resolved_path, "w", encoding="utf-8") as f:
-            json.dump(bundle, f, ensure_ascii=False, indent=2)
+        _atomic_write_json(resolved_path, bundle)
         file_saved = True
 
     log_action(
@@ -780,11 +1190,34 @@ def export_backup(
         "message": f"پشتیبان‌گیری با موفقیت انجام شد{f' و در مسیر {resolved_path} ذخیره شد' if file_saved else ''}",
         "file_path": resolved_path,
         "file_saved": file_saved,
-        "timestamp": bundle["timestamp"],
+        "timestamp": bundle["created_at"],
+        "bundle_format_version": bundle["bundle_format_version"],
+        "checksum": bundle["checksum"],
         "counts": bundle["counts"],
-        "data": bundle["data"],
-        "backup_bundle": bundle
+        "backup_bundle": bundle,
     }
+
+
+def _stream_bundle_json(bundle: Dict[str, Any]) -> Iterable[bytes]:
+    yield b"{"
+    first = True
+    for key, value in bundle.items():
+        if key == "data":
+            continue
+        if not first:
+            yield b","
+        first = False
+        yield (json.dumps(key, ensure_ascii=False) + ":" + json.dumps(value, ensure_ascii=False)).encode("utf-8")
+    if not first:
+        yield b","
+    yield b'"data":{'
+    first_tbl = True
+    for tbl, rows in (bundle.get("data") or {}).items():
+        if not first_tbl:
+            yield b","
+        first_tbl = False
+        yield (json.dumps(tbl, ensure_ascii=False) + ":" + json.dumps(rows, ensure_ascii=False)).encode("utf-8")
+    yield b"}}"
 
 
 @router.get("/download")
@@ -823,8 +1256,7 @@ def download_backup_file(
         )
 
     bundle = dump_all_data(db)
-    content = json.dumps(bundle, ensure_ascii=False, indent=2)
-    filename = f"boardgame_cafe_backup_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.json"
+    filename = f"boardgame_cafe_backup_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.json"
 
     log_action(
         db,
@@ -835,11 +1267,37 @@ def download_backup_file(
         user_id=user.id
     )
 
-    return Response(
-        content=content,
+    return StreamingResponse(
+        _stream_bundle_json(bundle),
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
+
+
+@router.post("/validate")
+def validate_backup(
+    payload: ImportRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin)
+):
+    bundle, source_desc = _load_bundle_from_request(payload)
+    try:
+        report = restore_all_data(
+            db,
+            bundle,
+            wipe_existing=payload.wipe_existing,
+            dry_run=True,
+            create_safety_backup=False,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"فایل پشتیبان معتبر نیست: {str(e)}")
+
+    return {
+        "success": True,
+        "valid": True,
+        "message": f"فایل پشتیبان از {source_desc} بدون خطا قابل بازیابی است (پیش‌نمایش بدون تغییر داده‌ها).",
+        "restore_report": report,
+    }
 
 
 @router.post("/import")
@@ -848,55 +1306,25 @@ def import_backup(
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin)
 ):
-    admin_username = str(admin.username or "مدیر")
-    admin_id = getattr(admin, "id", None)
-
-    bundle = payload.backup_data
-    source_desc = "داده‌های ارسالی"
-
-    if payload.file_path and payload.file_path.strip():
-        target_path = _resolve_safe_backup_path(payload.file_path)
-        if not os.path.exists(target_path):
-            raise HTTPException(status_code=404, detail=f"فایل پشتیبان در مسیر '{target_path}' یافت نشد")
-        try:
-            with open(target_path, "r", encoding="utf-8-sig") as f:
-                bundle = json.load(f)
-            source_desc = f"فایل {target_path}"
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"خطا در خواندن فایل JSON: {str(e)}")
-
-    if not bundle:
-        raise HTTPException(status_code=400, detail="هیچ داده یا مسیر فایلی برای بازیابی ارائه نشده است")
+    bundle, source_desc = _load_bundle_from_request(payload)
 
     try:
-        counts = restore_all_data(db, bundle, wipe_existing=payload.wipe_existing)
+        report = restore_all_data(
+            db,
+            bundle,
+            wipe_existing=payload.wipe_existing,
+            create_safety_backup=payload.create_safety_backup,
+        )
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"خطا در بازیابی داده‌ها: {str(e)}")
 
-    try:
-        valid_user_id = None
-        if admin_id and db.query(User.id).filter(User.id == admin_id).first():
-            valid_user_id = admin_id
-        else:
-            first_user = db.query(User.id).first()
-            if first_user:
-                valid_user_id = first_user[0]
-
-        log_action(
-            db,
-            username=admin_username,
-            action="BACKUP_RESTORE",
-            entity="SystemDatabase",
-            details=f"بازیابی کامل اطلاعات پایگاه داده از {source_desc}",
-            user_id=valid_user_id
-        )
-    except Exception:
-        pass
+    _log_restore(db, admin, "BACKUP_RESTORE", f"بازیابی کامل اطلاعات پایگاه داده از {source_desc}")
 
     return {
         "success": True,
         "message": f"اطلاعات کلیه دیتابیس‌ها با موفقیت از {source_desc} بازیابی شد.",
-        "restored_counts": counts
+        "restored_counts": report["inserted_counts"],
+        "restore_report": report,
     }
 
 
@@ -904,12 +1332,10 @@ def import_backup(
 async def upload_backup_file(
     file: UploadFile = File(...),
     wipe_existing: bool = Query(True),
+    create_safety_backup: bool = Query(True),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin)
 ):
-    admin_username = str(admin.username or "مدیر")
-    admin_id = getattr(admin, "id", None)
-
     try:
         content = await file.read()
         raw_json = json.loads(content.decode("utf-8-sig"))
@@ -917,32 +1343,20 @@ async def upload_backup_file(
         raise HTTPException(status_code=400, detail=f"فایل ارسالی یک JSON معتبر نیست: {str(e)}")
 
     try:
-        counts = restore_all_data(db, raw_json, wipe_existing=wipe_existing)
+        report = restore_all_data(
+            db,
+            raw_json,
+            wipe_existing=wipe_existing,
+            create_safety_backup=create_safety_backup,
+        )
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"خطا در بازیابی پایگاه داده: {str(e)}")
 
-    try:
-        valid_user_id = None
-        if admin_id and db.query(User.id).filter(User.id == admin_id).first():
-            valid_user_id = admin_id
-        else:
-            first_user = db.query(User.id).first()
-            if first_user:
-                valid_user_id = first_user[0]
-
-        log_action(
-            db,
-            username=admin_username,
-            action="BACKUP_UPLOAD_RESTORE",
-            entity="SystemDatabase",
-            details=f"بارگذاری و بازیابی فایل پشتیبان {file.filename}",
-            user_id=valid_user_id
-        )
-    except Exception:
-        pass
+    _log_restore(db, admin, "BACKUP_UPLOAD_RESTORE", f"بارگذاری و بازیابی فایل پشتیبان {file.filename}")
 
     return {
         "success": True,
         "message": f"فایل پشتیبان '{file.filename}' با موفقیت بازیابی شد.",
-        "restored_counts": counts
+        "restored_counts": report["inserted_counts"],
+        "restore_report": report,
     }

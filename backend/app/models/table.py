@@ -23,7 +23,7 @@ class CafeTable(Base):
     name = Column(String(100), nullable=True)  # نام نمایشی میز (اختیاری): مثل "میز شاه‌نشین", "VIP"
     group_id = Column(Integer, ForeignKey("table_groups.id", ondelete="SET NULL"), nullable=True, index=True)
     capacity = Column(Integer, default=4, nullable=False)
-    status = Column(String(30), default="Available", nullable=False)  # Available, Occupied, Reserved, Cleaning, Out of service
+    status = Column(String(30), default="Available", nullable=False, index=True)  # Available, Occupied, Reserved, Cleaning, Out of service
     custom_hourly_rate = Column(Float, nullable=True)  # نرخ ساعتی اختصاصی میز به تومان (خالی = نرخ پیش‌فرض سامانه)
     current_session_id = Column(Integer, nullable=True)
     non_boardgame_customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)

@@ -1,6 +1,6 @@
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 class KitchenPrinterBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
@@ -46,9 +46,7 @@ class KitchenPrinterOut(KitchenPrinterBase):
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class KitchenTicketItemDiff(BaseModel):
     product_id: Optional[int] = None
@@ -68,9 +66,7 @@ class KitchenTicketDispatchOut(BaseModel):
     attempt_count: int
     dispatched_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class KitchenTicketOut(BaseModel):
     id: int
@@ -93,9 +89,7 @@ class KitchenTicketOut(BaseModel):
     resend_count: int = 0
     dispatches: List[KitchenTicketDispatchOut] = []
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class KitchenDispatchResponse(BaseModel):
     ticket: KitchenTicketOut

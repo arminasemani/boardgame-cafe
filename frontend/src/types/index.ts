@@ -312,6 +312,8 @@ export interface OrderItem {
   is_shared?: boolean;
   is_paid?: boolean;
   notes?: string | null;
+  version?: number;
+  notes?: string | null;
   product?: Product;
 }
 
@@ -419,6 +421,7 @@ export interface Invoice {
   discount_amount: number;
   final_amount: number;
   points_earned: number;
+  payments?: Array<{ id: number; amount: number; payment_method: string; status: string; reference_code?: string; notes?: string; created_at: string }>;
   is_voided: boolean;
   voided_by_id?: number;
   voided_at?: string;
@@ -638,4 +641,87 @@ export interface LicenseAuditLogItem {
   details?: string | null;
   created_at?: string | null;
   created_at_jalali?: string | null;
+}
+
+export interface PaymentAllocationInput {
+  payment_method: string;
+  amount: number;
+  reference_code?: string;
+}
+
+export interface StaffAccountSummary {
+  employee_id: number;
+  name: string;
+  phone: string;
+  role: string;
+  is_active: boolean;
+  account_balance: number;
+  transactions_count: number;
+  last_transaction_at?: string | null;
+}
+
+export interface StaffAccountTransaction {
+  id: number;
+  employee_id: number;
+  employee_name?: string;
+  invoice_id?: number | null;
+  invoice_number?: string | null;
+  amount: number;
+  old_balance: number;
+  new_balance: number;
+  difference: number;
+  balance_after: number;
+  transaction_type: string;
+  source: string;
+  reason?: string | null;
+  actor_user_id?: number | null;
+  actor_username: string;
+  created_at: string;
+}
+
+export interface StaffAccountReportInvoice {
+  id: number;
+  invoice_number: string;
+  created_at: string;
+  final_amount: number;
+  subtotal: number;
+  game_service_fee: number;
+  orders_fee: number;
+  discount_amount: number;
+  tax_amount: number;
+  status: string;
+  payment_status: string;
+  payment_method: string;
+  table_number?: number | null;
+  boardgame_name?: string | null;
+  customer_name?: string | null;
+  notes?: string | null;
+}
+
+export interface StaffAccountActivity extends StaffAccountTransaction {
+  is_edit: boolean;
+}
+
+export interface StaffAccountReportSummary {
+  invoices_count: number;
+  invoices_total: number;
+  settlements_total: number;
+  adjustments_count: number;
+  adjustments_total: number;
+  activities_count: number;
+  opening_balance: number;
+  closing_balance: number;
+  net_change: number;
+  current_balance: number;
+}
+
+export interface StaffAccountReport {
+  employee: StaffAccountSummary;
+  start_date_jalali?: string | null;
+  end_date_jalali?: string | null;
+  start_date_gregorian?: string | null;
+  end_date_gregorian?: string | null;
+  invoices: StaffAccountReportInvoice[];
+  activities: StaffAccountActivity[];
+  summary: StaffAccountReportSummary;
 }

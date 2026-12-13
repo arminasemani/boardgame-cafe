@@ -1,6 +1,6 @@
 from typing import Optional, Literal
 from datetime import datetime
-from pydantic import BaseModel, Field, EmailStr, root_validator
+from pydantic import BaseModel, ConfigDict, Field, EmailStr, model_validator
 
 class UserBase(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
@@ -24,15 +24,14 @@ class UserOut(UserBase):
     created_at: datetime
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class LoginRequest(BaseModel):
     username: str
     password: str
 
-    @root_validator(pre=True)
+    @model_validator(mode="before")
+    @classmethod
     def parse_nested_login(cls, values):
         if isinstance(values, dict):
             u = values.get('username')

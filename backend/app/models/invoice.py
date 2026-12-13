@@ -1,12 +1,18 @@
 import datetime
 import json
 from typing import List, Dict, Any
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Boolean, Text
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Boolean, Text, Index
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
 class Invoice(Base):
     __tablename__ = "invoices"
+
+    # Composite index covering the invoices report query
+    # (date range + soft-delete/void filters + payment status).
+    __table_args__ = (
+        Index("ix_invoices_report", "created_at", "is_deleted", "is_voided", "payment_status"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     invoice_number = Column(String(50), unique=True, index=True, nullable=False)
@@ -227,6 +233,7 @@ class Payment(Base):
     payment_method = Column(String(50), default="card", nullable=False)
     status = Column(String(30), default="success", nullable=False)
     reference_code = Column(String(100), nullable=True)
+    notes = Column(String(255), nullable=True)
     staff_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 

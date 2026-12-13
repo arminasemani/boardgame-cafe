@@ -48,8 +48,8 @@ module.exports = {
         '100': '100',
       },
       fontFamily: {
-        vazir: ['Vazirmatn', 'Tahoma', 'sans-serif'],
-        mono: ['Vazirmatn', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+        vazir: ['var(--font-vazirmatn)', 'Vazirmatn', 'Tahoma', 'sans-serif'],
+        mono: ['var(--font-vazirmatn)', 'Vazirmatn', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
       },
       keyframes: {
         'bounce-short': {

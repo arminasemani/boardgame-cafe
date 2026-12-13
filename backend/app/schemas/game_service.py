@@ -1,6 +1,6 @@
 from typing import Optional, List
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class GameServiceItemBase(BaseModel):
@@ -29,9 +29,7 @@ class GameServiceItemOut(GameServiceItemBase):
     is_active: bool
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class SessionGameServiceCreate(BaseModel):
@@ -56,6 +54,4 @@ class SessionGameServiceOut(BaseModel):
     notes: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)

@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { TableVisual, SessionParticipant, Customer, MembershipLevel, PaymentMethod } from '@/types';
 import { showToast } from '@/components/Toast';
-import { toPersianDigits, formatPrice, formatDateTime, toDatetimeLocalString, fromDatetimeLocalString } from '@/lib/utils';
+import { toPersianDigits, formatPrice, formatNumber, formatDateTime, toDatetimeLocalString, fromDatetimeLocalString, useCurrencyMode, currencyLabel } from '@/lib/utils';
 import ShamsiDateTimePicker from '@/components/ShamsiDateTimePicker';
 
 interface TablePlayersModalProps {
@@ -20,6 +20,7 @@ export default function TablePlayersModal({
   onClose,
   onSuccess,
 }: TablePlayersModalProps) {
+  useCurrencyMode();
   const sessionId = table.current_session_id || (table as any)?.active_session?.id || (table.participants && table.participants.length > 0 ? table.participants[0]?.session_id : undefined);
   const [participants, setParticipants] = useState<SessionParticipant[]>(table.participants || []);
   const [loading, setLoading] = useState(false);
@@ -422,7 +423,7 @@ export default function TablePlayersModal({
                 مدیریت بازیکنان میز {toPersianDigits(table.table_number)}
               </h2>
               <p className="text-xs text-slate-500">
-                بردگیم: <span className="font-bold text-amber-900">{table.current_boardgame_name || 'در حال بازی'}</span> | نرخ: ۸۰,۰۰۰ تومان/ساعت/نفر
+                بردگیم: <span className="font-bold text-amber-900">{table.current_boardgame_name || 'در حال بازی'}</span> | نرخ: {formatPrice(80000)}/ساعت/نفر
               </p>
             </div>
           </div>
@@ -1033,15 +1034,15 @@ export default function TablePlayersModal({
                         <th className="p-1 border-l border-slate-300 print:border-black">شرح کالا/خدمات</th>
                         <th className="p-1 border-l border-slate-300 print:border-black text-center">تعداد/مدت</th>
                         <th className="p-1 border-l border-slate-300 print:border-black text-left">فی</th>
-                        <th className="p-1 text-left">جمع (تومان)</th>
+                        <th className="p-1 text-left">جمع ({currencyLabel()})</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 print:divide-black">
                       <tr>
                         <td className="p-1 border-l border-slate-300 print:border-black break-words">ورودی بازی ({pObj.name || settledPlayerResult.name})</td>
                         <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(bMins)}د</td>
-                        <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(hourlyRateEst || 0).toLocaleString('fa-IR')}</td>
-                        <td className="p-1 text-left font-mono font-bold">{Math.round(hourlyFee || 0).toLocaleString('fa-IR')}</td>
+                        <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{formatNumber(hourlyRateEst || 0)}</td>
+                        <td className="p-1 text-left font-mono font-bold">{formatNumber(hourlyFee || 0)}</td>
                       </tr>
 
                       {allocServices.length > 0 ? (
@@ -1049,16 +1050,16 @@ export default function TablePlayersModal({
                           <tr key={`svc-${svc.id}`}>
                             <td className="p-1 border-l border-slate-300 print:border-black break-words">{svc.name}</td>
                             <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(svc.quantity || 1)}</td>
-                            <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(svc.unit_price || ((svc.total_price || 0) / (svc.quantity || 1))).toLocaleString('fa-IR')}</td>
-                            <td className="p-1 text-left font-mono font-bold">{Math.round(svc.total_price || 0).toLocaleString('fa-IR')}</td>
+                            <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{formatNumber(svc.unit_price || ((svc.total_price || 0) / (svc.quantity || 1)))}</td>
+                            <td className="p-1 text-left font-mono font-bold">{formatNumber(svc.total_price || 0)}</td>
                           </tr>
                         ))
                       ) : (settledPlayerResult.extra_game_services_fee || 0) > 0 ? (
                         <tr>
                           <td className="p-1 border-l border-slate-300 print:border-black">خدمات مافیا و رویدادها</td>
                           <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">۱</td>
-                          <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(settledPlayerResult.extra_game_services_fee || 0).toLocaleString('fa-IR')}</td>
-                          <td className="p-1 text-left font-mono font-bold">{Math.round(settledPlayerResult.extra_game_services_fee || 0).toLocaleString('fa-IR')}</td>
+                          <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{formatNumber(settledPlayerResult.extra_game_services_fee || 0)}</td>
+                          <td className="p-1 text-left font-mono font-bold">{formatNumber(settledPlayerResult.extra_game_services_fee || 0)}</td>
                         </tr>
                       ) : null}
 
@@ -1067,16 +1068,16 @@ export default function TablePlayersModal({
                           <tr key={`ord-${ord.id}`}>
                             <td className="p-1 border-l border-slate-300 print:border-black break-words">{ord.product_name || ord.title}</td>
                             <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">{toPersianDigits(ord.quantity || 1)}</td>
-                            <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(ord.unit_price || ((ord.total_price || 0) / (ord.quantity || 1))).toLocaleString('fa-IR')}</td>
-                            <td className="p-1 text-left font-mono font-bold">{Math.round(ord.total_price || 0).toLocaleString('fa-IR')}</td>
+                            <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{formatNumber(ord.unit_price || ((ord.total_price || 0) / (ord.quantity || 1)))}</td>
+                            <td className="p-1 text-left font-mono font-bold">{formatNumber(ord.total_price || 0)}</td>
                           </tr>
                         ))
                       ) : (settledPlayerResult.orders_charge || 0) > 0 ? (
                         <tr>
                           <td className="p-1 border-l border-slate-300 print:border-black">سفارشات اختصاصی کافه</td>
                           <td className="p-1 border-l border-slate-300 print:border-black text-center font-mono">۱</td>
-                          <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{Math.round(settledPlayerResult.orders_charge || 0).toLocaleString('fa-IR')}</td>
-                          <td className="p-1 text-left font-mono font-bold">{Math.round(settledPlayerResult.orders_charge || 0).toLocaleString('fa-IR')}</td>
+                          <td className="p-1 border-l border-slate-300 print:border-black text-left font-mono">{formatNumber(settledPlayerResult.orders_charge || 0)}</td>
+                          <td className="p-1 text-left font-mono font-bold">{formatNumber(settledPlayerResult.orders_charge || 0)}</td>
                         </tr>
                       ) : null}
                     </tbody>

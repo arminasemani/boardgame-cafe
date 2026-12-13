@@ -4,10 +4,11 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { GameServiceItem } from '@/types';
 import { showToast } from '@/components/Toast';
-import { toPersianDigits, formatPrice } from '@/lib/utils';
+import { toPersianDigits, formatPrice, useCurrencyMode, currencyLabel, toDisplay, toBase } from '@/lib/utils';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 
 export default function GameServicesManagementPage() {
+  useCurrencyMode();
   const [items, setItems] = useState<GameServiceItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -57,7 +58,7 @@ export default function GameServicesManagementPage() {
     setEditingItem(item);
     setName(item.name);
     setCategory(item.category);
-    setPrice(String(item.price));
+    setPrice(String(toDisplay(item.price)));
     setCafeSharePercent(String(item.cafe_share_percent));
     setDescription(item.description || '');
     setIsActive(item.is_active);
@@ -72,9 +73,10 @@ export default function GameServicesManagementPage() {
     }
     const numPrice = parseFloat(price);
     if (isNaN(numPrice) || numPrice < 0) {
-      showToast('لطفاً قیمت معتبر به تومان وارد کنید', 'error');
+      showToast(`لطفاً قیمت معتبر به ${currencyLabel()} وارد کنید`, 'error');
       return;
     }
+    const basePrice = toBase(numPrice);
     const numShare = parseFloat(cafeSharePercent);
     if (isNaN(numShare) || numShare < 0 || numShare > 100) {
       showToast('درصد سهم کافه باید عددی بین ۰ تا ۱۰۰ باشد', 'error');
@@ -87,7 +89,7 @@ export default function GameServicesManagementPage() {
         await api.gameServices.update(editingItem.id, {
           name: name.trim(),
           category: category.trim(),
-          price: numPrice,
+          price: basePrice,
           cafe_share_percent: numShare,
           description: description.trim() || undefined,
           is_active: isActive,
@@ -97,7 +99,7 @@ export default function GameServicesManagementPage() {
         await api.gameServices.create({
           name: name.trim(),
           category: category.trim(),
-          price: numPrice,
+          price: basePrice,
           cafe_share_percent: numShare,
           description: description.trim() || undefined,
         });
@@ -362,7 +364,7 @@ export default function GameServicesManagementPage() {
 
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    قیمت ورودی (تومان): <span className="text-rose-500">*</span>
+                    قیمت ورودی ({currencyLabel()}): <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="number"
@@ -397,10 +399,10 @@ export default function GameServicesManagementPage() {
                 {price && !isNaN(parseFloat(price)) && !isNaN(parseFloat(cafeSharePercent)) && (
                   <div className="text-[11px] text-slate-500 mt-1 flex justify-between bg-slate-50 dark:bg-slate-800 p-2 rounded-lg">
                     <span>
-                      سهم کافه: <strong>{formatPrice(Math.round((parseFloat(price) * parseFloat(cafeSharePercent)) / 100))}</strong>
+                      سهم کافه: <strong>{formatPrice(Math.round((toBase(parseFloat(price)) * parseFloat(cafeSharePercent)) / 100))}</strong>
                     </span>
                     <span>
-                      سهم برگزارکننده: <strong>{formatPrice(Math.round(parseFloat(price) - (parseFloat(price) * parseFloat(cafeSharePercent)) / 100))}</strong>
+                      سهم برگزارکننده: <strong>{formatPrice(Math.round(toBase(parseFloat(price)) - (toBase(parseFloat(price)) * parseFloat(cafeSharePercent)) / 100))}</strong>
                     </span>
                   </div>
                 )}

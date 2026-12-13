@@ -6,7 +6,7 @@ import { TableVisual, Order, Product, ProductCategory } from '@/types';
 import { showToast } from '@/components/Toast';
 import { useNormalCafeMode } from '@/lib/cafeMode';
 import { getStoredUser, canRemoveTableItems } from '@/lib/auth';
-import { toPersianDigits, formatPrice } from '@/lib/utils';
+import { toPersianDigits, formatPrice, useCurrencyMode } from '@/lib/utils';
 
 interface TableCafeOrdersModalProps {
   table: TableVisual;
@@ -21,6 +21,7 @@ export default function TableCafeOrdersModal({
   onClose,
   onSuccess,
 }: TableCafeOrdersModalProps) {
+  useCurrencyMode();
   const canRemoveItems = canRemoveTableItems(getStoredUser()?.role);
   const [orders, setOrders] = useState<Order[]>([]);
   const normalCafeMode = useNormalCafeMode();
@@ -163,10 +164,14 @@ export default function TableCafeOrdersModal({
 
   async function handleDeleteItem(orderId: number, itemId: number) {
     if (!confirm('آیا از حذف این قلم سفارش اطمینان دارید؟')) return;
+    const notifyKitchen = confirm('آیا مایل به ارسال فیش لغو این قلم به چاپگرهای آشپزخانه هستید؟');
     try {
-      await api.orders.deleteItem(orderId, itemId);
+      await api.orders.deleteItem(orderId, itemId, notifyKitchen);
       setHasMadeEdits(true);
-      showToast('آیتم با موفقیت حذف شد', 'success');
+      showToast(
+        notifyKitchen ? 'آیتم حذف شد و درخواست ارسال فیش لغو به آشپزخانه ثبت گردید' : 'آیتم با موفقیت حذف شد',
+        'success'
+      );
       await loadData();
       onSuccess();
     } catch (err: any) {
@@ -338,8 +343,10 @@ export default function TableCafeOrdersModal({
                       className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-amber-300 transition-all"
                     >
                       <div className="space-y-0.5">
-                        <div className="font-extrabold text-slate-900 text-xs flex items-center gap-2">
-                          <span>{it.product?.persian_name || it.title || 'کالای کافه'}</span>
+                        <div className="font-extrabold text-slate-900 text-xs flex items-center gap-2 flex-wrap">
+                          <span>
+                            {it.product?.persian_name || it.title || 'کالای کافه'} — {toPersianDigits(it.quantity)}
+                          </span>
                           {part ? (
                             <span className="px-2 py-0.5 bg-amber-100 text-amber-900 rounded-md font-bold text-[10px]">
                               سهم: {part.name}

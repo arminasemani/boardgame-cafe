@@ -2,17 +2,29 @@ export const TEHRAN_TIMEZONE = 'Asia/Tehran';
 export const TEHRAN_OFFSET_MINUTES = 210; // GMT+03:30 (3 hours 30 minutes)
 export const TEHRAN_OFFSET_MS = TEHRAN_OFFSET_MINUTES * 60 * 1000;
 
+export {
+  type CurrencyMode,
+  CURRENCY_STORAGE_KEY,
+  RIAL_PER_TOMAN,
+  normalizeCurrencyMode,
+  getCurrencyMode,
+  getStoredCurrencyMode,
+  setCurrencyMode,
+  subscribeCurrencyMode,
+  useCurrencyMode,
+  useCurrency,
+  currencyLabel,
+  toDisplay,
+  toBase,
+  formatNumber,
+  formatPrice,
+} from './currency';
+
 export function toPersianDigits(n: number | string): string {
   if (n === null || n === undefined) return '';
   const str = String(n);
   const persianDigits = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
   return str.replace(/[0-9]/g, (w) => persianDigits[+w]);
-}
-
-export function formatPrice(price: number): string {
-  if (price === undefined || price === null) return '۰ تومان';
-  const formatted = Math.round(price).toLocaleString('fa-IR');
-  return `${formatted} تومان`;
 }
 
 export function formatDurationPersian(minutes: number): string {

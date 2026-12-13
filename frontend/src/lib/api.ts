@@ -23,10 +23,21 @@ const BASE_URL = getBaseUrl();
 
 interface RequestOptions extends RequestInit {
   requiresAuth?: boolean;
+  /** Short-lived GET cache window. 0 disables reading/writing the cache. */
+  cacheTtlMs?: number;
+}
+
+const DEFAULT_GET_CACHE_TTL_MS = 2000;
+const getResponseCache = new Map<string, { at: number; data: unknown }>();
+const inFlightGets = new Map<string, Promise<unknown>>();
+
+/** Drop cached GET responses after a mutation so the next read is fresh. */
+function clearGetResponseCache(): void {
+  getResponseCache.clear();
 }
 
 async function request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
-  const { requiresAuth = true, headers = {}, ...rest } = options;
+  const { requiresAuth = true, headers = {}, cacheTtlMs = DEFAULT_GET_CACHE_TTL_MS, ...rest } = options;
   const token = getToken();
 
   const reqHeaders: Record<string, string> = {
@@ -40,80 +51,125 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 
   const resolvedBase = getBaseUrl();
   const url = `${resolvedBase}${endpoint}`;
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      headers: reqHeaders,
-      ...rest,
-    });
-    // If Next.js proxy returns 502/504 on HTTP LAN when accessed from mobile phone, try direct LAN port 8000
-    if (
-      (response.status === 502 || response.status === 504) &&
-      typeof window !== 'undefined' &&
-      resolvedBase === '/api/v1' &&
-      window.location.protocol === 'http:' &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1'
-    ) {
-      response = await fetch(`http://${window.location.hostname}:8000/api/v1${endpoint}`, {
-        headers: reqHeaders,
-        ...rest,
-      });
+  const method = (rest.method || 'GET').toUpperCase();
+  const isGet = method === 'GET';
+  const cacheKey = isGet ? `${url}|${requiresAuth ? token || '' : 'anon'}` : '';
+
+  if (isGet && cacheTtlMs > 0) {
+    const cached = getResponseCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < cacheTtlMs) {
+      return cached.data as T;
     }
-  } catch (networkErr) {
-    // Fallback for mobile phones on Wi-Fi LAN if relative proxy or localhost failed
-    if (
-      typeof window !== 'undefined' &&
-      window.location.protocol === 'http:' &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1'
-    ) {
-      response = await fetch(`http://${window.location.hostname}:8000/api/v1${endpoint}`, {
-        headers: reqHeaders,
-        ...rest,
-      });
-    } else {
-      throw new Error('عدم برقراری ارتباط با سرور. لطفاً اتصال شبکه موبایل یا وای‌فای خود را بررسی نمایید.');
+  }
+  if (isGet) {
+    const pending = inFlightGets.get(cacheKey);
+    if (pending) {
+      return pending as Promise<T>;
     }
   }
 
-  if (response.status === 401) {
-    if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
-      clearAuth();
-      window.location.href = '/login';
-    }
-    throw new Error('نشست شما منقضی شده است. لطفاً مجدداً وارد شوید.');
-  }
-
-  if (!response.ok) {
-    let errorDetail = 'خطایی در برقراری ارتباط با سرور رخ داد';
+  const perform = async (): Promise<T> => {
+    let response: Response;
     try {
-      const errJson = await response.json();
-      if (response.status === 403 && errJson?.code === 'LICENSE_INVALID' && typeof window !== 'undefined') {
-        try {
-          window.dispatchEvent(new Event('license_invalid'));
-        } catch {
-          // Ignored
-        }
+      response = await fetch(url, {
+        headers: reqHeaders,
+        ...rest,
+      });
+      // If Next.js proxy returns 502/504 on HTTP LAN when accessed from mobile phone, try direct LAN port 8000
+      if (
+        (response.status === 502 || response.status === 504) &&
+        typeof window !== 'undefined' &&
+        resolvedBase === '/api/v1' &&
+        window.location.protocol === 'http:' &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1'
+      ) {
+        response = await fetch(`http://${window.location.hostname}:8000/api/v1${endpoint}`, {
+          headers: reqHeaders,
+          ...rest,
+        });
       }
-      if (errJson.detail) {
-        if (typeof errJson.detail === 'string') {
-          errorDetail = errJson.detail;
-        } else if (Array.isArray(errJson.detail)) {
-          errorDetail = errJson.detail.map((e: any) => e.msg || e.message).join('، ');
-        }
+    } catch (networkErr) {
+      // Fallback for mobile phones on Wi-Fi LAN if relative proxy or localhost failed
+      if (
+        typeof window !== 'undefined' &&
+        window.location.protocol === 'http:' &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1'
+      ) {
+        response = await fetch(`http://${window.location.hostname}:8000/api/v1${endpoint}`, {
+          headers: reqHeaders,
+          ...rest,
+        });
+      } else {
+        throw new Error('عدم برقراری ارتباط با سرور. لطفاً اتصال شبکه موبایل یا وای‌فای خود را بررسی نمایید.');
       }
-    } catch {
-      // Ignored if not json
     }
-    throw new Error(errorDetail);
+
+    if (response.status === 401) {
+      if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+        clearAuth();
+        window.location.href = '/login';
+      }
+      throw new Error('نشست شما منقضی شده است. لطفاً مجدداً وارد شوید.');
+    }
+
+    if (!response.ok) {
+      let errorDetail = 'خطایی در برقراری ارتباط با سرور رخ داد';
+      try {
+        const errJson = await response.json();
+        if (response.status === 403 && errJson?.code === 'LICENSE_INVALID' && typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(new Event('license_invalid'));
+          } catch {
+            // Ignored
+          }
+        }
+        if (errJson.detail) {
+          if (typeof errJson.detail === 'string') {
+            errorDetail = errJson.detail;
+          } else if (Array.isArray(errJson.detail)) {
+            errorDetail = errJson.detail.map((e: any) => e.msg || e.message).join('، ');
+          }
+        }
+      } catch {
+        // Ignored if not json
+      }
+      throw new Error(errorDetail);
+    }
+
+    if (response.status === 204) {
+      return {} as T;
+    }
+
+    return response.json();
+  };
+
+  if (!isGet) {
+    const result = await perform();
+    clearGetResponseCache();
+    return result;
   }
 
-  if (response.status === 204) {
-    return {} as T;
-  }
-
-  return response.json();
+  const promise = perform()
+    .then((data) => {
+      if (cacheTtlMs > 0) {
+        if (getResponseCache.size > 100) {
+          const now = Date.now();
+          getResponseCache.forEach((entry, key) => {
+            if (now - entry.at >= cacheTtlMs) getResponseCache.delete(key);
+          });
+          if (getResponseCache.size > 200) getResponseCache.clear();
+        }
+        getResponseCache.set(cacheKey, { at: Date.now(), data });
+      }
+      return data;
+    })
+    .finally(() => {
+      inFlightGets.delete(cacheKey);
+    });
+  inFlightGets.set(cacheKey, promise);
+  return promise;
 }
 
 export const api = {
@@ -155,8 +211,9 @@ export const api = {
       return request<any[]>(`/tables${qs ? `?${qs}` : ''}`);
     },
     getVisual: () => request<any[]>('/tables/visual'),
-    printProvisionalDefault: (tableId: number) =>
-      request<any>(`/tables/${tableId}/provisional-invoice/print-default`, { method: 'POST' }),
+    getSummary: () => request<any[]>('/tables/summary'),
+    printProvisionalDefault: (tableId: number, printerId?: number) =>
+      request<any>(`/tables/${tableId}/provisional-invoice/print-default${printerId ? `?printer_id=${printerId}` : ''}`, { method: 'POST' }),
     openProvisionalInvoicePrint: async (tableId: number) => {
       const token = getToken();
       const base = getBaseUrl();
@@ -219,12 +276,12 @@ export const api = {
       request<any>(`/tables/${tableId}/stop-game`, { method: 'POST' }),
     resumeGame: (tableId: number, data?: { boardgame_id?: number; notes?: string }) =>
       request<any>(`/tables/${tableId}/resume-game`, { method: 'POST', body: data ? JSON.stringify(data) : undefined }),
-    cancel: (tableId: number) =>
-      request<any>(`/tables/${tableId}/cancel`, { method: 'POST' }),
-    transfer: (tableId: number, targetTableId: number, notes?: string) =>
+    cancel: (tableId: number, notifyKitchen: boolean = false) =>
+      request<any>(`/tables/${tableId}/cancel?notify_kitchen=${notifyKitchen}`, { method: 'POST' }),
+    transfer: (tableId: number, targetTableId: number, notes?: string, notifyKitchen: boolean = false) =>
       request<any>(`/tables/${tableId}/transfer`, {
         method: 'POST',
-        body: JSON.stringify({ target_table_id: targetTableId, notes }),
+        body: JSON.stringify({ target_table_id: targetTableId, notes, notify_kitchen: notifyKitchen }),
       }),
     getPlayers: (tableId: number) => request<any[]>(`/tables/${tableId}/players`),
     setNonBoardgameCustomer: (tableId: number, customerId: number | null) => request<any>(`/tables/${tableId}/non-boardgame-customer`, { method: 'PUT', body: JSON.stringify({ customer_id: customerId }) }),
@@ -301,7 +358,7 @@ export const api = {
       request<any>(`/sessions/${sessionId}/segments/${segmentId}/stop`, { method: 'POST' }),
     getSegments: (sessionId: number) => request<any[]>(`/sessions/${sessionId}/segments`),
     getCheckoutPreview: (sessionId: number) => request<any>(`/sessions/${sessionId}/checkout-preview`),
-    checkout: (sessionId: number, data: { payment_method: string; custom_discount_amount?: number; customer_id?: number; customer_ids?: number[]; notes?: string; selected_participant_ids?: number[]; selected_order_item_ids?: number[]; is_early_settlement?: boolean }) =>
+    checkout: (sessionId: number, data: { payment_method: string; payment_allocations?: Array<{ payment_method: string; amount: number; reference_code?: string }>; staff_employee_id?: number; custom_discount_amount?: number; discount_target?: string; discount_type?: string; discount_value?: number; customer_id?: number; customer_ids?: number[]; notes?: string; selected_participant_ids?: number[]; selected_order_item_ids?: number[]; selected_order_item_quantities?: Record<number, number>; expected_item_versions?: Record<number, number>; selected_game_service_ids?: number[]; is_early_settlement?: boolean; tax_enabled?: boolean }) =>
       request<any>(`/sessions/${sessionId}/checkout`, { method: 'POST', body: JSON.stringify(data) }),
     cancel: (sessionId: number) => request<any>(`/sessions/${sessionId}/cancel`, { method: 'POST' }),
     delete: (sessionId: number) => request<any>(`/sessions/${sessionId}`, { method: 'DELETE' }),
@@ -329,7 +386,7 @@ export const api = {
       request<any>(`/sessions/${sessionId}/players/${playerId}/settle`, { method: 'POST', body: JSON.stringify(data || {}) }),
     settleParticipant: (sessionId: number, playerId: number, data?: any) =>
       request<any>(`/sessions/${sessionId}/players/${playerId}/settle`, { method: 'POST', body: JSON.stringify(data || {}) }),
-    registerPlayerToClub: (sessionId: number, playerId: number, data: { name?: string; phone: string; notes?: string }) =>
+    registerPlayerToClub: (sessionId: number, playerId: number, data: { name?: string; phone?: string; customer_id?: number; notes?: string }) =>
       request<any>(`/sessions/${sessionId}/players/${playerId}/register-club`, { method: 'POST', body: JSON.stringify(data) }),
     upgradePlayerSubscription: (sessionId: number, playerId: number, data: { level_name: string; phone?: string; name?: string; notes?: string }) =>
       request<any>(`/sessions/${sessionId}/players/${playerId}/upgrade-subscription`, { method: 'POST', body: JSON.stringify(data) }),
@@ -553,14 +610,35 @@ export const api = {
       request<any>(`/orders/${orderId}/items/${itemId}`, { method: 'PUT', body: JSON.stringify(data) }),
     addItem: (orderId: number, data: { product_id: number; quantity: number; participant_id?: number; is_shared?: boolean }) =>
       request<any>(`/orders/${orderId}/items`, { method: 'POST', body: JSON.stringify(data) }),
-    deleteItem: (orderId: number, itemId: number) =>
-      request<any>(`/orders/${orderId}/items/${itemId}`, { method: 'DELETE' }),
+    deleteItem: (orderId: number, itemId: number, notifyKitchen: boolean = false) =>
+      request<any>(`/orders/${orderId}/items/${itemId}?notify_kitchen=${notifyKitchen}`, { method: 'DELETE' }),
     pay: (orderId: number) => request<any>(`/orders/${orderId}/pay`, { method: 'POST' }),
   },
 
+  staffAccounts: {
+    list: (includeInactive: boolean = true) =>
+      request<any[]>(`/staff-accounts?include_inactive=${includeInactive}`),
+    getTransactions: (employeeId: number) =>
+      request<any[]>(`/staff-accounts/${employeeId}/transactions`),
+    getReport: (employeeId: number, params?: { start_date?: string; end_date?: string }) => {
+      const q = new URLSearchParams();
+      if (params) {
+        Object.entries(params).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== '') q.append(k, String(v));
+        });
+      }
+      const qs = q.toString();
+      return request<any>(`/staff-accounts/${employeeId}/report${qs ? `?${qs}` : ''}`);
+    },
+    adjust: (employeeId: number, data: { new_balance?: number; difference?: number; reason: string }) =>
+      request<any>(`/staff-accounts/${employeeId}/adjust`, { method: 'POST', body: JSON.stringify(data) }),
+  },
+
   employees: {
-    list: (isActive?: boolean) =>
-      request<any[]>(`/employees${isActive !== undefined ? `?is_active=${isActive}` : ''}`),
+    list: (isActive?: boolean | { is_active?: boolean }) => {
+      const activeFlag = typeof isActive === 'object' && isActive !== null ? isActive.is_active : isActive;
+      return request<any[]>(`/employees${activeFlag !== undefined ? `?is_active=${activeFlag}` : ''}`);
+    },
     create: (data: any) => request<any>('/employees', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: any) => request<any>(`/employees/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (employeeId: number) => request<any>(`/employees/${employeeId}`, { method: 'DELETE' }),
@@ -826,6 +904,7 @@ export const api = {
   },
 
   backup: {
+    status: () => request<any>('/backup/status'),
     export: (filePath?: string) =>
       request<any>('/backup/export', {
         method: 'POST',
@@ -860,6 +939,11 @@ export const api = {
     },
     import: (data: { file_path?: string; backup_data?: any; wipe_existing?: boolean }) =>
       request<any>('/backup/import', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+    validate: (data: { file_path?: string; backup_data?: any; wipe_existing?: boolean }) =>
+      request<any>('/backup/validate', {
         method: 'POST',
         body: JSON.stringify(data),
       }),

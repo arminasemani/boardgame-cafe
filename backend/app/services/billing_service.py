@@ -19,6 +19,20 @@ def get_game_service_hourly_price(db: Session) -> float:
                 pass
     return float(getattr(settings, "DEFAULT_HOURLY_RATE_PER_PERSON", 80000.0))
 
+
+def get_currency_mode(db: Session) -> str:
+    """
+    Returns the active UI currency unit for displaying/entering money values.
+    The database always stores Toman; this only controls how the front-end
+    formats (and parses) amounts. Returns "toman" or "rial".
+    """
+    row = db.query(AppSetting).filter(AppSetting.key == "currency_mode").first()
+    if row and row.value:
+        val = str(row.value).strip().lower()
+        if val in ("rial", "toman"):
+            return val
+    return str(getattr(settings, "DEFAULT_CURRENCY_MODE", "toman") or "toman").strip().lower()
+
 def get_member_hourly_rate(db: Session) -> float:
     row = db.query(AppSetting).filter(AppSetting.key == "member_hourly_rate").first()
     if row and row.value:
@@ -141,6 +155,77 @@ def get_billing_grace_period_minutes(db: Session) -> int:
             except ValueError:
                 pass
     return 0
+
+
+def load_billing_config(db: Session) -> Dict[str, Any]:
+    """Load every billing setting the visual table payload needs in ONE query.
+
+    The individual ``get_*`` helpers above each issue their own query (and the
+    grace-period helper was being called once per participant). This loader
+    resolves the same values from a single ``app_settings`` ``IN`` query so the
+    hot ``/tables/visual`` handler can compute billing in memory.
+    """
+    keys = [
+        "billing_interval_minutes",
+        "rounding_minutes",
+        "game_service_hourly_price_per_person",
+        "hourly_rate_per_person",
+        "non_member_hourly_rate",
+        "max_billable_hours_per_person",
+        "max_game_service_hours",
+        "max_game_hours_cap",
+        "billing_grace_period_minutes",
+        "grace_period_minutes",
+    ]
+    rows = db.query(AppSetting).filter(AppSetting.key.in_(keys)).all()
+    values = {r.key: r.value for r in rows if r.value not in (None, "")}
+
+    interval_minutes = 30
+    for key in ("billing_interval_minutes", "rounding_minutes"):
+        if key in values:
+            try:
+                interval_minutes = int(values[key])
+                break
+            except (ValueError, TypeError):
+                pass
+
+    hourly_rate = float(getattr(settings, "DEFAULT_HOURLY_RATE_PER_PERSON", 80000.0))
+    for key in ("game_service_hourly_price_per_person", "hourly_rate_per_person", "non_member_hourly_rate"):
+        if key in values:
+            try:
+                hourly_rate = float(values[key])
+                break
+            except (ValueError, TypeError):
+                pass
+
+    max_hours: Optional[float] = None
+    for key in ("max_billable_hours_per_person", "max_game_service_hours", "max_game_hours_cap"):
+        if key in values:
+            try:
+                val = float(values[key])
+                if val > 0:
+                    max_hours = val
+                    break
+            except (ValueError, TypeError):
+                pass
+
+    grace_minutes = 0
+    for key in ("billing_grace_period_minutes", "grace_period_minutes"):
+        if key in values:
+            try:
+                val = int(float(values[key]))
+                if val >= 0:
+                    grace_minutes = val
+                    break
+            except (ValueError, TypeError):
+                pass
+
+    return {
+        "interval_minutes": interval_minutes,
+        "hourly_rate": hourly_rate,
+        "max_hours": max_hours,
+        "grace_minutes": grace_minutes,
+    }
 
 def get_tax_settings(db: Session) -> Tuple[bool, float, str]:
     enabled_row = db.query(AppSetting).filter(AppSetting.key == "tax_enabled").first()

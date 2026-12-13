@@ -67,8 +67,8 @@ class Order(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
-    table_id = Column(Integer, ForeignKey("cafe_tables.id", ondelete="SET NULL"), nullable=True)
-    session_id = Column(Integer, ForeignKey("game_sessions.id", ondelete="SET NULL"), nullable=True)
+    table_id = Column(Integer, ForeignKey("cafe_tables.id", ondelete="SET NULL"), nullable=True, index=True)
+    session_id = Column(Integer, ForeignKey("game_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
     staff_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     status = Column(String(30), default="delivered", nullable=False)  # pending, preparing, delivered, cancelled
@@ -100,6 +100,7 @@ class OrderItem(Base):
     is_shared = Column(Boolean, default=False, nullable=False)
     is_paid = Column(Boolean, default=False, nullable=False)
     notes = Column(String(300), nullable=True)
+    version = Column(Integer, default=1, nullable=False)
 
     def __init__(self, **kwargs):
         if "price_at_time_of_invoice" not in kwargs or kwargs["price_at_time_of_invoice"] is None:
