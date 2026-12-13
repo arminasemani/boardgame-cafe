@@ -5,13 +5,15 @@ turned a read endpoint into a writer (and committed on every poll). It now runs
 only when explicitly requested (admin maintenance endpoint) or as part of a
 maintenance job, so read polling stays side-effect free.
 """
+from datetime import datetime
 from typing import Dict
 
 from sqlalchemy.orm import Session
 
 from app.models.table import CafeTable
-from app.models.session import GameSession
+from app.models.session import GameSession, SessionParticipant
 from app.models.order import Order
+from app.models.invoice import Invoice
 
 
 def cleanup_stale_table_state(db: Session) -> Dict[str, int]:
@@ -91,4 +93,72 @@ def cleanup_stale_table_state(db: Session) -> Dict[str, int]:
         "deleted_leftover_orders": deleted_leftover_orders,
         "repaired_tables": repaired_tables,
         "repaired_sessions": repaired_sessions,
+    }
+
+
+def reconcile_dashboard_state(db: Session) -> Dict[str, int]:
+    """Repair data drift that the dashboard used to fix on every poll.
+
+    This is the self-healing that previously ran inside ``GET /reports/dashboard``
+    (with per-invoice commits). It now runs only from the admin maintenance
+    endpoint, so read polling never mutates data. Safe to run repeatedly.
+    """
+    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    paid_invoices = (
+        db.query(Invoice)
+        .filter(
+            Invoice.created_at >= today_start,
+            Invoice.is_voided == False,
+            Invoice.is_deleted == False,
+            Invoice.status.notin_(["VOID", "CANCELLED"]),
+            Invoice.payment_status.in_(["paid", "PAID"]),
+        )
+        .all()
+    )
+
+    healed_sessions = 0
+    healed_participants = 0
+    adjusted_invoices = 0
+
+    participant_ids = set()
+    for inv in paid_invoices:
+        if inv.session and inv.session.status == "cancelled":
+            inv.session.status = "completed"
+            healed_sessions += 1
+        if inv.participant_id:
+            participant_ids.add(inv.participant_id)
+        for item in inv.items:
+            if item.item_type == "game_service" and item.participant_id:
+                participant_ids.add(item.participant_id)
+
+        item_game_fee = sum(float(it.total_price or 0.0) for it in inv.items if it.item_type == "game_service")
+        if item_game_fee > float(inv.game_service_fee or 0.0):
+            diff = item_game_fee - float(inv.game_service_fee or 0.0)
+            inv.game_service_fee = item_game_fee
+            inv.subtotal = float(inv.subtotal or 0.0) + diff
+            inv.final_amount = max(0.0, float(inv.final_amount or 0.0) + diff)
+            adjusted_invoices += 1
+
+    if participant_ids:
+        cancelled = (
+            db.query(SessionParticipant)
+            .filter(SessionParticipant.id.in_(participant_ids), SessionParticipant.status == "cancelled")
+            .all()
+        )
+        for p in cancelled:
+            p.status = "completed"
+            healed_participants += 1
+
+    db.commit()
+
+    try:
+        from app.services.dashboard_service import clear_dashboard_cache
+        clear_dashboard_cache()
+    except Exception:
+        pass
+
+    return {
+        "healed_cancelled_sessions": healed_sessions,
+        "healed_cancelled_participants": healed_participants,
+        "adjusted_invoices": adjusted_invoices,
     }

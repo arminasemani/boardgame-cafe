@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # Minimum interval between persisted `last_seen_utc` watermark advances (seconds).
     LICENSE_WATERMARK_INTERVAL_SECONDS: int = int(os.getenv("LICENSE_WATERMARK_INTERVAL_SECONDS", "60"))
 
+    # Short-lived in-process cache for the dashboard aggregate response (seconds).
+    # Deduplicates simultaneous polls from multiple tablets. Set to 0 to disable.
+    DASHBOARD_CACHE_TTL_SECONDS: float = float(os.getenv("DASHBOARD_CACHE_TTL_SECONDS", "5"))
+
     class Config:
         case_sensitive = True
         env_file = ".env"

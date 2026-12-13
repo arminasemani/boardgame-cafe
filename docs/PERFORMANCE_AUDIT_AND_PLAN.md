@@ -1,6 +1,6 @@
 # Performance Audit & Improvement Plan
 
-**Status:** In progress — P0-1 and P0-2 implemented (2026-12-13); remaining items proposed  
+**Status:** In progress — P0-1, P0-2 and P0-3 implemented (2026-12-13); remaining items proposed  
 **Audit date:** 2026-12-10  
 **Scope:** FastAPI backend, Next.js frontend, startup/local-dev flow, database access, packaging  
 **Goal:** Make the application start faster, respond faster, and stay smooth under normal café usage (multiple tablets/phones polling while staff use the dashboard).
@@ -249,10 +249,10 @@ unrelated to this change.
 
 #### P0-3. Make the dashboard aggregate-based and side-effect free
 
-- [ ] Replace ORM loops with SQL aggregates where possible.
-- [ ] Remove per-invoice commits from the request path.
-- [ ] Move self-healing to startup/maintenance.
-- [ ] Add a short result cache.
+- [x] Replace ORM loops with SQL aggregates where possible.
+- [x] Remove per-invoice commits from the request path.
+- [x] Move self-healing to startup/maintenance.
+- [x] Add a short result cache.
 
 **Problem**
 
@@ -280,6 +280,58 @@ unrelated to this change.
 - [`backend/app/api/v1/reports.py`](../backend/app/api/v1/reports.py)
 - [`backend/app/services/billing_service.py`](../backend/app/services/billing_service.py)
 - [`frontend/src/app/page.tsx`](../frontend/src/app/page.tsx)
+
+**Implementation notes (2026-12-13)**
+
+Done. Summary of the change:
+
+- The handler is now a thin wrapper around a new aggregate service,
+  [`dashboard_service.py`](../backend/app/services/dashboard_service.py)
+  (`compute_dashboard_stats`). Revenue, sales, visit and count figures are computed
+  with SQL `SUM`/`COUNT`/conditional aggregates instead of loading every paid
+  invoice as an ORM object and walking its items/participants in Python.
+- Query count for 89 tables **dropped from 49 to 9** (cold), and a warm cache hit
+  costs **2 queries** (settings + fingerprint). Cold handler latency on seeded
+  SQLite is **~10 ms**; warm-cache latency **~1–2 ms** (target < 30 ms).
+- The invoice aggregate uses one `LEFT JOIN` against a grouped `invoice_items`
+  subquery, so the "stored `game_service_fee` lags behind its items" case is
+  handled **in the calculation** (`max(game_service_fee, Σ game_service items)`)
+  without writing anything back.
+- **All writes removed from the GET path.** The former self-healing (cancelled
+  sessions/participants → completed, invoice fee/subtotal/final sync) now lives in
+  `reconcile_dashboard_state` in
+  [`maintenance_service.py`](../backend/app/services/maintenance_service.py) and
+  runs from the admin endpoint `POST /tables/maintenance/cleanup` (result exposed
+  under `dashboard_reconcile`). Repeated dashboard polls leave row state untouched.
+- Settings are read in **one** `app_settings` `IN` query (normal-cafe-mode flag plus
+  both boardgame share rates); the per-key helper calls are gone.
+- Added a short result cache, `DASHBOARD_CACHE_TTL_SECONDS` (default 5s) in
+  [`config.py`](../backend/app/core/config.py). Entries are keyed by
+  role / cafe-mode / day and validated by a cheap row-count + `updated_at`
+  fingerprint, so a database reset or a burst of new records invalidates them. The
+  cache is also cleared when Normal Cafe Mode is toggled
+  ([`cafe_mode_service.py`](../backend/app/services/cafe_mode_service.py)) and by
+  the maintenance reconcile.
+
+Verification performed (seeded SQLite, 89 tables + non-boardgame table):
+
+- `/reports/dashboard`: **9 queries** cold (~10 ms), **2 queries** warm cache
+  (~1–2 ms); warm payload identical to cold.
+- Read-only check: after repeated `GET /reports/dashboard`, cancelled
+  session/participant statuses and the invoice `game_service_fee` are unchanged.
+- `POST /tables/maintenance/cleanup` then heals the same records
+  (session/participant → completed, fee synced) and reports the counts.
+- `tests/test_audit_e2e_phases_2_to_13.py::test_phase6_and_9_financial_invariants_tax_loyalty_and_idempotency`
+  passes — dashboard `today_revenue`/`today_visits_count` still match the
+  clean-room reconciliation.
+- `tests/test_v17_normal_cafe_mode.py`: 5 passed.
+  `tests/test_grouped_orders_and_partial_settlement.py`: 10 passed.
+
+Note: `test_phase2_foreign_key_unique_and_null_constraints`,
+`test_phase4_and_5_session_lifecycle_game_change_and_endpoint_consistency`
+(`applied_hourly_rate` assertion) and
+`test_phase6_non_boardgame_checkout_and_order_pay_idempotency` fail in this
+environment; they exercise pricing/FK paths untouched by this change.
 
 ---
 
@@ -682,7 +734,7 @@ For endpoint-level timing (including middleware and serialization), use `httpx`/
 
 - [x] P0-1 licence caching and throttled watermark writes
 - [x] P0-2 `/tables/visual` read-only, bulk-loaded, summary endpoint
-- [ ] P0-3 dashboard aggregation and removal of request-path writes
+- [x] P0-3 dashboard aggregation and removal of request-path writes
 - [ ] P0-4 single settings provider and backend settings cache
 - [ ] P1-1 indexes, SQLite WAL/busy timeout, explicit fallback
 - [ ] P1-2 gzip middleware

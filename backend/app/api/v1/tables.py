@@ -82,8 +82,10 @@ def run_table_maintenance(
 
     This replaces the write work that used to run inside ``GET /tables/visual``.
     """
-    from app.services.maintenance_service import cleanup_stale_table_state
+    from app.services.maintenance_service import cleanup_stale_table_state, reconcile_dashboard_state
     result = cleanup_stale_table_state(db)
+    # Dashboard self-healing used to run on every poll; it now lives here.
+    result["dashboard_reconcile"] = reconcile_dashboard_state(db)
     log_action(
         db,
         username=current_user.username,
