@@ -9,6 +9,7 @@ import { groupDisplayInvoiceItems } from '@/lib/orderGrouping';
 import ShamsiDateFilter from '@/components/ShamsiDateFilter';
 import { showToast } from '@/components/Toast';
 import { useNormalCafeMode } from '@/lib/cafeMode';
+import { useSettingsContext } from '@/lib/settingsContext';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 
 function calculatePlayerFinalAmount(p: {
@@ -159,6 +160,7 @@ async function fetchAllInvoices(params: Record<string, any> = {}): Promise<Invoi
 export default function InvoicesPage() {
   useCurrencyMode();
   const normalCafeMode = useNormalCafeMode();
+  const settingsContext = useSettingsContext();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [settings, setSettings] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -388,7 +390,7 @@ export default function InvoicesPage() {
     try {
       const [data, sett, tList, bgList, pList, pmList, cList, gsList] = await Promise.all([
         fetchAllInvoices(mode === 'DELETED' ? { only_deleted: true } : {}),
-        api.settings.get().catch(() => null),
+        (settingsContext?.getSettings() ?? Promise.resolve(null)).catch(() => null),
         api.tables.list().catch(() => []),
         normalCafeMode ? Promise.resolve([]) : api.boardgames.list().catch(() => []),
         api.products.list().catch(() => []),

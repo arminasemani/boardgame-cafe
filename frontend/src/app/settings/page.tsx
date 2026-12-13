@@ -18,9 +18,11 @@ import LicenseSettingsSection from '@/components/LicenseSettingsSection';
 import PrintTemplateSettingsSection from '@/components/PrintTemplateSettingsSection';
 import NormalCafeModeSettingsSection from '@/components/NormalCafeModeSettingsSection';
 import { setStoredNormalCafeMode } from '@/lib/cafeMode';
+import { useSettingsContext } from '@/lib/settingsContext';
 import { isSuperAdmin, getStoredUser } from '@/lib/auth';
 
 export default function SettingsPage() {
+  const settingsContext = useSettingsContext();
   const [levels, setLevels] = useState<MembershipLevel[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [printers, setPrinters] = useState<KitchenPrinter[]>([]);
@@ -152,7 +154,7 @@ export default function SettingsPage() {
     try {
       const [lvlsData, settingsData, pmsData, printersData] = await Promise.all([
         api.customers.getMembershipLevels().catch(() => []),
-        api.settings.get().catch(() => null),
+        (settingsContext?.getSettings(true) ?? Promise.resolve(null)).catch(() => null),
         api.paymentMethods.list().catch(() => []),
         api.printers.list().catch(() => []),
       ]);
@@ -210,6 +212,7 @@ export default function SettingsPage() {
     setSavingCafeName(true);
     try {
       const updated = await api.settings.update({ cafe_name: cafeName.trim() });
+      settingsContext?.refresh();
       setCafeName(updated.cafe_name || cafeName);
       try {
         localStorage.setItem('cafe_name', updated.cafe_name || cafeName);
@@ -241,6 +244,7 @@ export default function SettingsPage() {
         max_game_service_hours: maxBillableHours !== '' && Number(maxBillableHours) > 0 ? Number(maxBillableHours) : null,
       };
       await api.settings.update(payload);
+      settingsContext?.refresh();
       showToast('تنظیمات نرخ ساعتی و سقف زمان با موفقیت ذخیره شد', 'success');
     } catch (err: any) {
       showToast(err.message || 'خطا در ذخیره تنظیمات', 'error');
@@ -259,6 +263,7 @@ export default function SettingsPage() {
         tax_rate: Number(taxPercent),
         tax_label: taxLabel.trim() || "مالیات ارزش افزوده",
       });
+      settingsContext?.refresh();
       showToast("تنظیمات مالیات با موفقیت ذخیره شد", "success");
     } catch (err: any) {
       showToast(err.message || "خطا در ذخیره تنظیمات مالیات", "error");
@@ -275,6 +280,7 @@ export default function SettingsPage() {
         boardgame_team_cafe_share_rate: Number(cafeShareRate),
         boardgame_team_game_share_rate: Number(gameShareRate),
       });
+      settingsContext?.refresh();
       showToast('ضرایب سهم تیم بردگیم با موفقیت ذخیره شد', 'success');
     } catch (err: any) {
       showToast(err.message || 'خطا در ذخیره ضرایب', 'error');
@@ -292,6 +298,7 @@ export default function SettingsPage() {
     setGlobalCurrencyMode(mode);
     try {
       await api.settings.update({ currency_mode: mode });
+      settingsContext?.refresh();
       showToast(
         mode === 'rial' ? 'واحد پول نمایش مبالغ به ریال تغییر یافت' : 'واحد پول نمایش مبالغ به تومان تغییر یافت',
         'success'
@@ -656,6 +663,7 @@ export default function SettingsPage() {
     try {
       const targetId = defaultInvoicePrinterId ? Number(defaultInvoicePrinterId) : null;
       await api.settings.update({ default_invoice_printer_id: targetId });
+      settingsContext?.refresh();
       const prs = await api.printers.list().catch(() => printers);
       setPrinters(prs || []);
       showToast(

@@ -16,9 +16,11 @@ import QrScannerModal from '@/components/QrScannerModal';
 import TableCafeOrdersModal from '@/components/TableCafeOrdersModal';
 import TableGameServicesModal from '@/components/TableGameServicesModal';
 import { Boardgame } from '@/types';
+import { useSettingsContext } from '@/lib/settingsContext';
 
 export default function TablesPage() {
   useCurrencyMode();
+  const settingsContext = useSettingsContext();
   const [tables, setTables] = useState<TableVisual[]>([]);
   const [tableGroups, setTableGroups] = useState<TableGroup[]>([]);
   const [activeGroupTab, setActiveGroupTab] = useState<number | 'ALL' | 'UNASSIGNED'>('ALL');
@@ -118,7 +120,7 @@ export default function TablesPage() {
     try {
       const [data, settingsData, groupsData] = await Promise.all([
         api.tables.getVisual(),
-        api.settings.get().catch(() => null),
+        (settingsContext?.getSettings() ?? Promise.resolve(null)).catch(() => null),
         api.tableGroups.list().catch(() => []),
       ]);
       setTables(data);

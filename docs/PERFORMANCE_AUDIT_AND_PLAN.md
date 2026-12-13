@@ -1,6 +1,6 @@
 # Performance Audit & Improvement Plan
 
-**Status:** In progress — P0-1, P0-2 and P0-3 implemented (2026-12-13); remaining items proposed  
+**Status:** In progress — P0-1, P0-2, P0-3 and P0-4 implemented (2026-12-13); remaining items proposed  
 **Audit date:** 2026-12-10  
 **Scope:** FastAPI backend, Next.js frontend, startup/local-dev flow, database access, packaging  
 **Goal:** Make the application start faster, respond faster, and stay smooth under normal café usage (multiple tablets/phones polling while staff use the dashboard).
@@ -337,9 +337,9 @@ environment; they exercise pricing/FK paths untouched by this change.
 
 #### P0-4. Fetch `/settings` once per page, not once per component
 
-- [ ] Add a root settings/cafe-mode/currency provider.
-- [ ] Remove duplicate `api.settings.get()` calls from individual components.
-- [ ] Add a backend settings cache and single-query loader.
+- [x] Add a root settings/cafe-mode/currency provider.
+- [x] Remove duplicate `api.settings.get()` calls from individual components.
+- [x] Add a backend settings cache and single-query loader.
 
 **Problem**
 
@@ -378,13 +378,67 @@ The same duplication exists for currency bootstrapping in [`CurrencyProvider.tsx
 **Files**
 
 - [`frontend/src/lib/cafeMode.ts`](../frontend/src/lib/cafeMode.ts)
-- [`frontend/src/components/CurrencyProvider.tsx`](../frontend/src/components/CurrencyProvider.tsx)
+- [`frontend/src/components/SettingsProvider.tsx`](../frontend/src/components/SettingsProvider.tsx)
+- [`frontend/src/lib/settingsContext.ts`](../frontend/src/lib/settingsContext.ts)
 - [`frontend/src/components/Header.tsx`](../frontend/src/components/Header.tsx)
 - [`frontend/src/components/AppGuard.tsx`](../frontend/src/components/AppGuard.tsx)
 - [`frontend/src/app/layout.tsx`](../frontend/src/app/layout.tsx)
 - [`frontend/src/app/page.tsx`](../frontend/src/app/page.tsx)
 - [`backend/app/api/v1/settings.py`](../backend/app/api/v1/settings.py)
+- [`backend/app/services/settings_service.py`](../backend/app/services/settings_service.py)
 - [`backend/app/services/billing_service.py`](../backend/app/services/billing_service.py)
+
+**Implementation notes (2026-12-13)**
+
+Done. Summary of the change:
+
+- **Backend:** added [`settings_service.py`](../backend/app/services/settings_service.py)
+  with `get_ui_settings(db)`, which assembles the whole `SettingsOut` payload
+  from **one** `app_settings` `IN` query (plus one printer fallback query only
+  when the stored printer id is empty). The assembled payload is cached
+  in-process for `SETTINGS_CACHE_TTL_SECONDS` (default 30s, new knob in
+  [`config.py`](../backend/app/core/config.py)). `GET /settings` and the
+  response of `PUT /settings` now both use it.
+- The cache is keyed by the bound database URL (so tests using separate SQLite
+  files never share an entry) and invalidated by `invalidate_settings_cache()`
+  on every settings write: `PUT /settings`, `set_normal_cafe_mode`
+  ([`cafe_mode_service.py`](../backend/app/services/cafe_mode_service.py)) and
+  backup restore ([`backup.py`](../backend/app/api/v1/backup.py)).
+- **Frontend:** replaced `CurrencyProvider` with
+  [`SettingsProvider.tsx`](../frontend/src/components/SettingsProvider.tsx)
+  mounted once in [`layout.tsx`](../frontend/src/app/layout.tsx). It fetches
+  `GET /settings` a single time, deduplicates concurrent callers via an
+  in-flight promise, caches for 30s, and exposes
+  `settings` / `normalCafeMode` / `currencyMode` / `getSettings()` / `refresh()`
+  through [`settingsContext.ts`](../frontend/src/lib/settingsContext.ts).
+- `useNormalCafeMode()` ([`cafeMode.ts`](../frontend/src/lib/cafeMode.ts)) now
+  reads the context flag instead of fetching; the localStorage-backed fallback
+  only remains for components rendered outside the provider.
+- Removed every direct `api.settings.get()` from components/pages: `Header`,
+  dashboard, tables, invoices, settings, `CheckoutModal`, and the QR catalogue
+  now use the context (or `getSettings()`), so a page mount makes **one**
+  `/settings` request instead of 5–9+.
+- The settings page uses `getSettings(true)` on load and calls `refresh()` after
+  each successful save, so rate/cafe-name/currency changes propagate to the
+  header and other pages immediately. Normal Cafe Mode and currency changes
+  still broadcast through the existing `cafe_mode_updated` /
+  `currency_mode_updated` events.
+
+Verification performed:
+
+- Direct handler measurement on a seeded SQLite DB: `GET /settings` cold =
+  **2 queries** (settings `IN` + printer fallback; target ≤ 3), warm cache hit =
+  **0 queries**. Values (rates, interval, grace, tax, max hours, normal-cafe
+  mode, currency) round-trip correctly, and `invalidate_settings_cache()`
+  restores the cold path.
+- `tests/test_v17_normal_cafe_mode.py` and
+  `tests/test_grouped_orders_and_partial_settlement.py`: **15 passed**.
+- `tests/test_audit_workflows_fuzz_concurrency_perf_reconcile.py` fails in this
+  environment with `TypeError: 'permissions' is an invalid keyword argument for
+  User` during fixture setup — pre-existing and unrelated to this change.
+- Frontend type-check/build could not be run here because `frontend/node_modules`
+  is absent and the sandbox has no network access; the changed files were
+  reviewed manually.
 
 ---
 
@@ -735,7 +789,7 @@ For endpoint-level timing (including middleware and serialization), use `httpx`/
 - [x] P0-1 licence caching and throttled watermark writes
 - [x] P0-2 `/tables/visual` read-only, bulk-loaded, summary endpoint
 - [x] P0-3 dashboard aggregation and removal of request-path writes
-- [ ] P0-4 single settings provider and backend settings cache
+- [x] P0-4 single settings provider and backend settings cache
 - [ ] P1-1 indexes, SQLite WAL/busy timeout, explicit fallback
 - [ ] P1-2 gzip middleware
 - [ ] P1-3 self-hosted font, dynamic imports, page splitting, request caching, visibility-aware polling

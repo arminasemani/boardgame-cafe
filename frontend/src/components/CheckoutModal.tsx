@@ -6,6 +6,7 @@ import { CheckoutPreview, Customer, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
 import { getStoredUser, canRemoveTableItems, canAccessManagement } from '@/lib/auth';
 import { useNormalCafeMode } from '@/lib/cafeMode';
+import { useSettingsContext } from '@/lib/settingsContext';
 import { toPersianDigits, formatPrice, formatNumber, formatDateTime, toJalaliDisplay, useCurrencyMode, currencyLabel, toDisplay, toBase } from '@/lib/utils';
 import { groupDisplayInvoiceItems, clampSettlementQuantity } from '@/lib/orderGrouping';
 
@@ -31,6 +32,7 @@ export default function CheckoutModal({
   const canRemoveItems = canRemoveTableItems(currentUser?.role);
   const canUseStaffAccount = canAccessManagement(currentUser?.role);
   const normalCafeMode = useNormalCafeMode();
+  const settingsContext = useSettingsContext();
   const effectiveSessionId = sessionId && sessionId > 0 ? sessionId : (table?.current_session_id || 0);
   const effectiveTableId = table?.id || tableId || 0;
   const [preview, setPreview] = useState<CheckoutPreview | null>(null);
@@ -63,13 +65,6 @@ export default function CheckoutModal({
       if (cached) setCafeName(cached);
     } catch (_) {}
 
-    api.settings.get().then((s: any) => {
-      if (s?.cafe_name) {
-        setCafeName(s.cafe_name);
-        try { localStorage.setItem('cafe_name', s.cafe_name); } catch (_) {}
-      }
-    }).catch(() => {});
-
     api.paymentMethods.list({ active_only: true }).then((list) => {
       const activeList = (list && list.length > 0) ? list : [
         { id: 1, name: 'کارت‌خوان', code: 'card', display_order: 1, is_active: true },
@@ -96,6 +91,11 @@ export default function CheckoutModal({
       setPaymentMethod((prev) => prev || 'card');
     });
   }, [isOpen]);
+
+  useEffect(() => {
+    const name = settingsContext?.settings?.cafe_name;
+    if (name) setCafeName(name);
+  }, [settingsContext?.settings?.cafe_name]);
 
   // Requirement 1: Auto-trigger window.print() once checkout is complete and receipt is rendered
   useEffect(() => {

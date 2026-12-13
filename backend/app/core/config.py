@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     # Deduplicates simultaneous polls from multiple tablets. Set to 0 to disable.
     DASHBOARD_CACHE_TTL_SECONDS: float = float(os.getenv("DASHBOARD_CACHE_TTL_SECONDS", "5"))
 
+    # Short-lived in-process cache for the assembled UI settings payload (seconds).
+    # Invalidated on every settings write. Set to 0 to disable.
+    SETTINGS_CACHE_TTL_SECONDS: float = float(os.getenv("SETTINGS_CACHE_TTL_SECONDS", "30"))
+
     class Config:
         case_sensitive = True
         env_file = ".env"

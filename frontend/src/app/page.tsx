@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { getStoredUser, canRemoveTableItems, isSalonRole, isSuperAdmin } from '@/lib/auth';
 import { useNormalCafeMode } from '@/lib/cafeMode';
+import { useSettingsContext } from '@/lib/settingsContext';
 import { DashboardStats, TableVisual, TableGroup } from '@/types';
 import { toPersianDigits, formatPrice, tableStatusLabels, getTableStatusConfig, useCurrencyMode } from '@/lib/utils';
 import LiveTimer from '@/components/LiveTimer';
@@ -36,6 +37,7 @@ export default function DashboardPage() {
     printing: boolean;
   }>({ isOpen: false, table: null, printers: [], printing: false });
   const [cafeName, setCafeName] = useState<string>("کافه بردگیم");
+  const settingsContext = useSettingsContext();
   const [loading, setLoading] = useState(true);
 
   // Modals state
@@ -264,12 +266,6 @@ export default function DashboardPage() {
       if (cached) setCafeName(cached);
     } catch (_) {}
 
-    api.settings.get().then((s: any) => {
-      if (s?.cafe_name) {
-        setCafeName(s.cafe_name);
-        try { localStorage.setItem('cafe_name', s.cafe_name); } catch (_) {}
-      }
-    }).catch(() => {});
     try {
       const [statsData, tablesData, groupsData] = await Promise.all([
         api.reports.getDashboard(),
@@ -285,6 +281,11 @@ export default function DashboardPage() {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    const name = settingsContext?.settings?.cafe_name;
+    if (name) setCafeName(name);
+  }, [settingsContext?.settings?.cafe_name]);
 
   const cafeRate = stats?.boardgame_team_cafe_share_rate ?? 0.15;
   const gameRate = stats?.boardgame_team_game_share_rate ?? 0.80;

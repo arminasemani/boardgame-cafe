@@ -683,6 +683,12 @@ def restore_all_data(db: Session, raw_bundle: Any, wipe_existing: bool = True) -
 
         db.commit()
 
+        try:
+            from app.services.settings_service import invalidate_settings_cache
+            invalidate_settings_cache()
+        except Exception:
+            pass
+
         for tbl_name, _ in MODELS_IN_ORDER:
             try:
                 seq_query = text(f"""

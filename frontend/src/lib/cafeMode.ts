@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { api } from '@/lib/api';
+import { useSettingsContext } from '@/lib/settingsContext';
 
 const STORAGE_KEY = 'normal_cafe_mode';
 
@@ -42,35 +42,25 @@ export function setStoredNormalCafeMode(enabled: boolean): void {
 }
 
 export function useNormalCafeMode(): boolean {
-  const [enabled, setEnabled] = useState<boolean>(false);
+  // Read from the single settings provider when available. The local state is
+  // only a fallback for the (rare) case a component renders outside the
+  // provider, and it still tracks the localStorage flag without fetching.
+  const context = useSettingsContext();
+  const [storedEnabled, setStoredEnabled] = useState<boolean>(false);
 
   useEffect(() => {
-    setEnabled(getStoredNormalCafeMode());
-
-    let active = true;
-    api.settings
-      .get()
-      .then((s: any) => {
-        if (!active || s === null || s === undefined) return;
-        const flag = Boolean(s?.normal_cafe_mode);
-        setEnabled(flag);
-        try {
-          localStorage.setItem(STORAGE_KEY, flag ? 'true' : 'false');
-        } catch {}
-      })
-      .catch(() => {});
+    setStoredEnabled(getStoredNormalCafeMode());
 
     const onUpdated = () => {
-      setEnabled(getStoredNormalCafeMode());
+      setStoredEnabled(getStoredNormalCafeMode());
     };
     window.addEventListener('cafe_mode_updated', onUpdated);
     window.addEventListener('storage', onUpdated);
     return () => {
-      active = false;
       window.removeEventListener('cafe_mode_updated', onUpdated);
       window.removeEventListener('storage', onUpdated);
     };
   }, []);
 
-  return enabled;
+  return context ? context.normalCafeMode : storedEnabled;
 }
