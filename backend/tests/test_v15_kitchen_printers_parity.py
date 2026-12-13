@@ -73,11 +73,13 @@ from app.services.receipt_renderer import (
     sanitize_item_note,
 )
 from app.services.invoice_renderer import (
+    build_invoice_data_from_preview,
     build_sample_invoice_data,
+    render_invoice_receipt_to_image,
     render_unified_invoice_html,
 )
 from app.services.print_template_service import render_print_preview_html
-from app.services.kitchen_printer_service import discover_os_printers
+from app.services.kitchen_printer_service import discover_os_printers, image_to_escpos_raster
 
 
 class TestV15KitchenPrintersParity(unittest.TestCase):
@@ -219,8 +221,8 @@ class TestV15KitchenPrintersParity(unittest.TestCase):
         # Both share identical table structure, CSS, items, and totals
         self.assertIn("table.inv-table", final_html)
         self.assertIn("table.inv-table", pre_html)
-        self.assertIn("۹۲۳,۵۰۰ تومان", final_html)
-        self.assertIn("۹۲۳,۵۰۰ تومان", pre_html)
+        self.assertIn("۹۲۳٬۵۰۰ تومان", final_html)
+        self.assertIn("۹۲۳٬۵۰۰ تومان", pre_html)
         # Provisional badge only on pre-invoice
         self.assertNotIn("پیش‌فاکتور موقت", final_html)
         self.assertIn("پیش‌فاکتور موقت", pre_html)
@@ -230,6 +232,46 @@ class TestV15KitchenPrintersParity(unittest.TestCase):
         tbl_src = (BACKEND_DIR / "app/api/v1/tables.py").read_text(encoding="utf-8")
         self.assertIn("render_unified_invoice_html", inv_src)
         self.assertIn("render_unified_invoice_html", tbl_src)
+
+    # 8. Network/OS/USB raster output uses the exact same POS template as browser print
+    def test_pre_invoice_raster_matches_shared_pos_template(self):
+        preview = {
+            "table_name": "میز ۶",
+            "table_number": 6,
+            "game_fee": 370000.0,
+            "game_services_items": [
+                {"title": "مافیا", "quantity": 1, "total_price": 50000.0, "is_paid": False},
+            ],
+            "orders_items": [
+                {"title": "گاتوآفو", "quantity": 2, "unit_price": 319000.0, "total_price": 638000.0},
+            ],
+            "subtotal": 1008000.0,
+            "discount_amount": 0.0,
+            "tax_enabled": False,
+            "tax_amount": 0.0,
+            "final_amount": 1008000.0,
+            "participants": [
+                {"name": "بازیکن ۱", "billable_minutes": 120, "total_charge": 80000.0, "is_club_member": False},
+            ],
+            "customers": [],
+        }
+        data = build_invoice_data_from_preview(preview, cafe_name="کافه تست")
+        # game_fee already includes unpaid game services; it must not be double-counted.
+        self.assertEqual(data["game_service_fee"], 370000.0)
+        self.assertEqual(data["orders_total"], 638000.0)
+
+        html = render_unified_invoice_html(data, font_family="Vazirmatn", font_size=10)
+        self.assertIn("table.inv-table", html)
+        self.assertIn("شرح کالا/خدمات", html)
+        self.assertIn("جمع خدمات بازی:", html)
+        self.assertIn("۳۷۰٬۰۰۰ تومان", html)
+        self.assertIn("۶۳۸٬۰۰۰ تومان", html)
+
+        img = render_invoice_receipt_to_image(data, paper_width="80mm", font_size=20)
+        self.assertEqual(img.size[0], 576)
+        self.assertGreater(sum(1 for px in img.getdata() if px == 0), 1000)
+        raster = image_to_escpos_raster(img)
+        self.assertGreater(len(raster), 1000)
 
 
 if __name__ == "__main__":

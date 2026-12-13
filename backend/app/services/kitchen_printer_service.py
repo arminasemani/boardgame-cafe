@@ -386,7 +386,12 @@ def _get_font(size: int = 22, font_family: Optional[str] = None):
         except Exception:
             preferred = []
 
-    font_candidates = preferred + [
+    _here = os.path.dirname(os.path.abspath(__file__))
+    bundled_candidates = [
+        os.path.join(_here, "..", "assets", "fonts", "Vazirmatn-Variable.ttf"),
+        os.path.join(_here, "..", "..", "..", "frontend", "src", "fonts", "Vazirmatn-Variable.ttf"),
+    ]
+    font_candidates = preferred + bundled_candidates + [
         "/usr/share/fonts/truetype/vazirmatn/Vazirmatn-Bold.ttf",
         "/usr/share/fonts/truetype/vazirmatn/Vazirmatn-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -682,38 +687,21 @@ def discover_usb_printers() -> Dict[str, Any]:
     }
 
 
-def send_to_usb_printer(
-    text_content: str,
+def send_raw_payload_to_usb_printer(
+    raw_payload: bytes,
     *,
     usb_device_path: Optional[str] = None,
     usb_vendor_id: Optional[str] = None,
     usb_product_id: Optional[str] = None,
     usb_interface: int = 0,
     usb_out_endpoint: Optional[str] = None,
-    paper_width: str = "80mm",
-    font_family: Optional[str] = None,
-    font_size: Optional[int] = None,
 ) -> Tuple[bool, Optional[str]]:
-    """
-    Sends ESC/POS Persian raster payload to a USB thermal printer via:
-    1. Direct OS printer device path (e.g. /dev/usb/lp0 or USB001 (Windows) or /dev/usb/lp0 (Linux))
-    2. PyUSB Vendor/Product ID (VID/PID) if pyusb is installed
-    """
-    try:
-        full_payload = _build_escpos_payload(
-            text_content,
-            paper_width=paper_width,
-            font_family=font_family,
-            font_size=font_size,
-        )
-    except Exception as exc:
-        return False, f"خطا در تولید تصویر چاپ فارسی برای پرینتر USB: {exc}"
-
+    """Sends an already-built ESC/POS byte payload to a USB thermal printer."""
     dev_path = (usb_device_path or "").strip()
     if dev_path:
         try:
             with open(dev_path, "wb") as fp:
-                fp.write(full_payload)
+                fp.write(raw_payload)
                 fp.flush()
             return True, None
         except FileNotFoundError:
@@ -761,12 +749,48 @@ def send_to_usb_printer(
                 )
             if ep_out is None:
                 return False, "کانال خروجی (OUT Endpoint) در چاپگر USB یافت نشد."
-            ep_out.write(full_payload, timeout=5000)
+            ep_out.write(raw_payload, timeout=5000)
             return True, None
         except Exception as exc:
             return False, f"خطا در ارتباط USB با چاپگر ({usb_vendor_id}:{usb_product_id}): {exc}"
 
     return False, "مشخصات اتصال USB (مسیر دستگاه یا VID/PID) برای این چاپگر تنظیم نشده است."
+
+
+def send_to_usb_printer(
+    text_content: str,
+    *,
+    usb_device_path: Optional[str] = None,
+    usb_vendor_id: Optional[str] = None,
+    usb_product_id: Optional[str] = None,
+    usb_interface: int = 0,
+    usb_out_endpoint: Optional[str] = None,
+    paper_width: str = "80mm",
+    font_family: Optional[str] = None,
+    font_size: Optional[int] = None,
+) -> Tuple[bool, Optional[str]]:
+    """
+    Sends ESC/POS Persian raster payload to a USB thermal printer via:
+    1. Direct OS printer device path (e.g. /dev/usb/lp0 or USB001 (Windows) or /dev/usb/lp0 (Linux))
+    2. PyUSB Vendor/Product ID (VID/PID) if pyusb is installed
+    """
+    try:
+        full_payload = _build_escpos_payload(
+            text_content,
+            paper_width=paper_width,
+            font_family=font_family,
+            font_size=font_size,
+        )
+    except Exception as exc:
+        return False, f"خطا در تولید تصویر چاپ فارسی برای پرینتر USB: {exc}"
+    return send_raw_payload_to_usb_printer(
+        full_payload,
+        usb_device_path=usb_device_path,
+        usb_vendor_id=usb_vendor_id,
+        usb_product_id=usb_product_id,
+        usb_interface=usb_interface,
+        usb_out_endpoint=usb_out_endpoint,
+    )
 
 
 def send_to_network_printer(
@@ -806,6 +830,51 @@ def send_to_network_printer(
         return False, f"پورت {port} در آدرس {ip_address} باز نیست یا توسط پرینتر رد شد"
     except Exception as e:
         return False, f"خطای اتصال به پرینتر {ip_address}:{port} - {str(e)}"
+
+
+def send_raw_payload_to_network_printer(
+    ip_address: str,
+    port: int,
+    raw_payload: bytes,
+    timeout: int = 4,
+) -> Tuple[bool, Optional[str]]:
+    """Sends an already-built ESC/POS byte payload to a network thermal printer."""
+    if not ip_address:
+        return False, "آدرس IP پرینتر وارد نشده است"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect((ip_address.strip(), int(port or 9100)))
+            sock.sendall(raw_payload)
+        return True, None
+    except socket.timeout:
+        return False, f"تایم‌اوت اتصال به پرینتر در {ip_address}:{port} (عدم پاسخگویی در {timeout} ثانیه)"
+    except ConnectionRefusedError:
+        return False, f"پورت {port} در آدرس {ip_address} باز نیست یا توسط پرینتر رد شد"
+    except Exception as e:
+        return False, f"خطای اتصال به پرینتر {ip_address}:{port} - {str(e)}"
+
+
+def send_raw_payload_to_printer(printer: Any, raw_payload: bytes, timeout: int = 4) -> Tuple[bool, Optional[str]]:
+    """Routes an already-built ESC/POS payload to the printer's configured transport."""
+    ct = (getattr(printer, "connection_type", "network") or "network").strip().lower()
+    if ct == "os":
+        return send_raw_payload_to_os_printer(getattr(printer, "os_printer_name", "") or "", raw_payload)
+    if ct == "usb":
+        return send_raw_payload_to_usb_printer(
+            raw_payload,
+            usb_device_path=getattr(printer, "usb_device_path", None),
+            usb_vendor_id=getattr(printer, "usb_vendor_id", None),
+            usb_product_id=getattr(printer, "usb_product_id", None),
+            usb_interface=int(getattr(printer, "usb_interface", 0) or 0),
+            usb_out_endpoint=getattr(printer, "usb_out_endpoint", None),
+        )
+    return send_raw_payload_to_network_printer(
+        getattr(printer, "ip_address", "") or "",
+        int(getattr(printer, "port", 9100) or 9100),
+        raw_payload,
+        timeout=timeout,
+    )
 
 
 def test_printer_connection(printer: Any, db: Optional[Any] = None) -> Dict[str, Any]:
@@ -1244,14 +1313,34 @@ def get_default_invoice_printer(db: Any) -> Tuple[Optional[Any], Optional[str]]:
     return None, "چاپگر پیش‌فرض فاکتور تنظیم نشده است؛ چاپ از طریق دیالوگ پرینت مرورگر انجام می‌شود."
 
 
+def _build_invoice_escpos_payload(
+    invoice_data: Dict[str, Any],
+    *,
+    paper_width: str,
+    font_family: Optional[str],
+    font_size: Optional[int],
+    currency_mode: str,
+) -> bytes:
+    """Rasterizes the shared POS invoice template into an ESC/POS print job."""
+    from app.services.invoice_renderer import render_invoice_receipt_to_image
+
+    img = render_invoice_receipt_to_image(
+        invoice_data,
+        paper_width=paper_width,
+        font_family=font_family,
+        font_size=font_size,
+        currency_mode=currency_mode,
+    )
+    raster_bytes = image_to_escpos_raster(img)
+    return b"\x1b@" + raster_bytes + b"\x1b\x64\x04" + b"\x1d\x56\x42\x00"
+
+
 def dispatch_invoice_to_default_printer(db: Any, invoice: Any) -> Dict[str, Any]:
     """
     Sends a settled invoice directly to the configured default invoice printer.
     Handles missing/inactive/offline/unconfigured printers gracefully with clear
     Persian error messages and browser print fallback.
     """
-    from app.models.setting import AppSetting
-
     printer, config_err = get_default_invoice_printer(db)
     if not printer:
         return {
@@ -1273,12 +1362,10 @@ def dispatch_invoice_to_default_printer(db: Any, invoice: Any) -> Dict[str, Any]
             "message": f"چاپگر پیش‌فرض فاکتور «{printer.name}» (مرورگر) برای چاپ انتخاب شد.",
         }
 
-    cafe_name_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
-    cafe_name = cafe_name_row.value if cafe_name_row and cafe_name_row.value else "کافه بردگیم"
     from app.services.billing_service import get_currency_mode
-    receipt_text = format_invoice_receipt_text(
-        invoice, cafe_name=cafe_name, currency_mode=get_currency_mode(db)
-    )
+    from app.services.invoice_renderer import build_invoice_data_from_invoice
+    currency_mode = get_currency_mode(db)
+    invoice_data = build_invoice_data_from_invoice(db, invoice)
     p_width = getattr(printer, "paper_width", "80mm") or "80mm"
 
     inv_font_family, inv_font_size = None, None
@@ -1290,35 +1377,17 @@ def dispatch_invoice_to_default_printer(db: Any, invoice: Any) -> Dict[str, Any]
     except Exception:
         pass
 
-    if printer.connection_type == "os":
-        ok, err = send_to_os_printer(
-            getattr(printer, "os_printer_name", "") or "",
-            receipt_text,
+    try:
+        raw_payload = _build_invoice_escpos_payload(
+            invoice_data,
             paper_width=p_width,
             font_family=inv_font_family,
             font_size=inv_font_size,
+            currency_mode=currency_mode,
         )
-    elif printer.connection_type == "usb":
-        ok, err = send_to_usb_printer(
-            receipt_text,
-            usb_device_path=getattr(printer, "usb_device_path", None),
-            usb_vendor_id=getattr(printer, "usb_vendor_id", None),
-            usb_product_id=getattr(printer, "usb_product_id", None),
-            usb_interface=int(getattr(printer, "usb_interface", 0) or 0),
-            usb_out_endpoint=getattr(printer, "usb_out_endpoint", None),
-            paper_width=p_width,
-            font_family=inv_font_family,
-            font_size=inv_font_size,
-        )
-    else:
-        ok, err = send_to_network_printer(
-            printer.ip_address or "",
-            printer.port or 9100,
-            receipt_text,
-            paper_width=p_width,
-            font_family=inv_font_family,
-            font_size=inv_font_size,
-        )
+        ok, err = send_raw_payload_to_printer(printer, raw_payload)
+    except Exception as exc:
+        ok, err = False, f"خطا در رندر قالب فاکتور برای چاپگر: {exc}"
     if ok:
         return {
             "mode": f"invoice_printer_{printer.connection_type}",
@@ -1481,8 +1550,13 @@ def dispatch_provisional_invoice_to_default_printer(db: Any, preview: Dict[str, 
     cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
     cafe_name = cafe_row.value if cafe_row and cafe_row.value else "کافه بردگیم"
     from app.services.billing_service import get_currency_mode
-    receipt_text = format_provisional_invoice_receipt_text(
-        preview, cafe_name=cafe_name, currency_mode=get_currency_mode(db)
+    from app.services.cafe_mode_service import is_normal_cafe_mode
+    from app.services.invoice_renderer import build_invoice_data_from_preview
+    currency_mode = get_currency_mode(db)
+    invoice_data = build_invoice_data_from_preview(
+        preview,
+        cafe_name=cafe_name,
+        normal_cafe_mode=is_normal_cafe_mode(db),
     )
     p_width = getattr(printer, "paper_width", "80mm") or "80mm"
 
@@ -1495,35 +1569,17 @@ def dispatch_provisional_invoice_to_default_printer(db: Any, preview: Dict[str, 
     except Exception:
         pass
 
-    if printer.connection_type == "os":
-        ok, err = send_to_os_printer(
-            getattr(printer, "os_printer_name", "") or "",
-            receipt_text,
+    try:
+        raw_payload = _build_invoice_escpos_payload(
+            invoice_data,
             paper_width=p_width,
             font_family=inv_font_family,
             font_size=inv_font_size,
+            currency_mode=currency_mode,
         )
-    elif printer.connection_type == "usb":
-        ok, err = send_to_usb_printer(
-            receipt_text,
-            usb_device_path=getattr(printer, "usb_device_path", None),
-            usb_vendor_id=getattr(printer, "usb_vendor_id", None),
-            usb_product_id=getattr(printer, "usb_product_id", None),
-            usb_interface=int(getattr(printer, "usb_interface", 0) or 0),
-            usb_out_endpoint=getattr(printer, "usb_out_endpoint", None),
-            paper_width=p_width,
-            font_family=inv_font_family,
-            font_size=inv_font_size,
-        )
-    else:
-        ok, err = send_to_network_printer(
-            printer.ip_address or "",
-            printer.port or 9100,
-            receipt_text,
-            paper_width=p_width,
-            font_family=inv_font_family,
-            font_size=inv_font_size,
-        )
+        ok, err = send_raw_payload_to_printer(printer, raw_payload)
+    except Exception as exc:
+        ok, err = False, f"خطا در رندر قالب پیش‌فاکتور برای چاپگر: {exc}"
 
     if ok:
         return {

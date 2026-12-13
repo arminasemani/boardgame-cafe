@@ -32,6 +32,7 @@ try {
   # a temp directory and far less antivirus scanning (performance audit P1-4).
   & $Python -m PyInstaller --noconfirm --clean --onedir --name backend `
     --paths . --collect-submodules app --collect-submodules uvicorn `
+    --add-data "app/assets;app/assets" `
     --collect-all passlib --collect-all bcrypt --collect-all qrcode `
     --collect-all openpyxl --collect-all PIL --collect-all pywin32 `
     --hidden-import win32print --hidden-import win32api --hidden-import pywintypes `

@@ -244,7 +244,7 @@ export const api = {
         doc.open();
         doc.write(htmlText);
         doc.close();
-        setTimeout(() => {
+        const triggerPrint = () => {
           try {
             iframe.contentWindow?.focus();
             iframe.contentWindow?.print();
@@ -252,7 +252,18 @@ export const api = {
           setTimeout(() => {
             try { iframe.remove(); } catch {}
           }, 1500);
-        }, 250);
+        };
+        // Wait for the embedded Vazirmatn @font-face to load so the printed
+        // slip uses the exact same font as the invoice, never a fallback.
+        const fontsReady = iframe.contentWindow?.document?.fonts?.ready;
+        if (fontsReady && typeof fontsReady.then === 'function') {
+          Promise.race([
+            fontsReady,
+            new Promise((resolve) => setTimeout(resolve, 1200)),
+          ]).then(() => setTimeout(triggerPrint, 60));
+        } else {
+          setTimeout(triggerPrint, 300);
+        }
       } else {
         iframe.remove();
       }

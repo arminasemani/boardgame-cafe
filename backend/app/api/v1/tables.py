@@ -1698,81 +1698,21 @@ def print_provisional_table_invoice_html(
     from fastapi.responses import HTMLResponse
     from app.models.setting import AppSetting
     from app.services.print_template_service import get_print_template_settings
-    from app.services.invoice_renderer import render_unified_invoice_html
-    from app.core.jalali import format_datetime_shamsi
+    from app.services.invoice_renderer import (
+        build_invoice_data_from_preview,
+        render_unified_invoice_html,
+    )
 
     preview = _build_provisional_preview_for_table(db, table_id)
     cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
     cafe_name = (cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or ("کافه" if is_normal_cafe_mode(db) else "کافه بردگیم")
     tpl_cfg = get_print_template_settings(db)
 
-    customers_list = preview.get("customers") or []
-    cust_name = "، ".join(c.get("name", "") for c in customers_list if c.get("name")) or "مشتری مهمان"
-    cust_phone = customers_list[0].get("phone", "") if customers_list else ""
-
-    players_payload = []
-    for p in (preview.get("participants") or []):
-        if p.get("is_settled"):
-            continue
-        players_payload.append({
-            "name": p.get("name") or "بازیکن",
-            "membershipStatus": "member" if p.get("is_club_member") else "guest",
-            "duration": p.get("billable_minutes") or p.get("actual_minutes") or 0,
-            "durationUnit": "minutes",
-            "finalAmount": float(p.get("total_charge") or p.get("fee") or 0.0),
-        })
-
-    items_payload = []
-    for gs in (preview.get("game_services_items") or []):
-        if gs.get("is_paid"):
-            continue
-        items_payload.append({
-            "title": gs.get("title") or gs.get("name") or "خدمت بازی",
-            "quantity": gs.get("quantity") or 1,
-            "unit_price": gs.get("unit_price") or gs.get("total_price") or 0,
-            "total_price": gs.get("total_price") or 0,
-        })
-    from app.services.order_grouping_service import group_invoice_items_for_display
-    raw_order_payload = []
-    for it in (preview.get("orders_items") or preview.get("orders") or []):
-        if it.get("is_paid"):
-            continue
-        raw_order_payload.append({
-            "item_type": "product",
-            "product_id": it.get("product_id"),
-            "title": it.get("product_name") or it.get("persian_name") or it.get("title") or "آیتم کافه",
-            "quantity": it.get("quantity") or 1,
-            "unit_price": it.get("unit_price") or it.get("total_price") or 0,
-            "total_price": it.get("total_price") or 0,
-            "notes": it.get("notes"),
-        })
-    items_payload.extend(group_invoice_items_for_display(raw_order_payload))
-
-    invoice_data = {
-        "cafe_name": cafe_name,
-        "invoice_number": "",
-        "table_display": preview.get("table_name") or f"میز {preview.get('table_number', table_id)}",
-        "customer_name": cust_name,
-        "customer_phone": cust_phone,
-        "date_fa": format_datetime_shamsi(datetime.now()),
-        "payment_method_display": "",
-        "is_voided": False,
-        "normal_cafe_mode": __import__("app.services.cafe_mode_service", fromlist=["is_normal_cafe_mode"]).is_normal_cafe_mode(db),
-        "is_provisional": True,
-        "players": players_payload,
-        "game_service_fee": float(preview.get("game_fee") or 0.0),
-        "items": items_payload,
-        "subtotal": float(preview.get("subtotal") or 0.0),
-        "discount_amount": float(preview.get("discount_amount") or 0.0),
-        "membership_discount_amount": float(preview.get("discount_amount") or 0.0),
-        "custom_discount_amount": 0.0,
-        "tax_enabled": bool(preview.get("tax_enabled")),
-        "tax_rate": float(preview.get("tax_rate") or 0.0),
-        "tax_amount": float(preview.get("tax_amount") or 0.0),
-        "tax_label": preview.get("tax_label") or "مالیات ارزش افزوده",
-        "final_amount": float(preview.get("final_amount") or 0.0),
-        "show_print_button": True,
-    }
+    invoice_data = build_invoice_data_from_preview(
+        preview,
+        cafe_name=cafe_name,
+        normal_cafe_mode=is_normal_cafe_mode(db),
+    )
     html_doc = render_unified_invoice_html(
         invoice_data,
         font_family=tpl_cfg["invoice_font_family"],

@@ -1786,80 +1786,19 @@ def print_invoice_html(
     """
     چاپ فاکتور نهایی تسویه‌شده با همان قالب واحد پیش‌فاکتور و پیش‌نمایش تنظیمات (render_unified_invoice_html).
     """
-    from app.models.setting import AppSetting
-    from app.models.payment_method import PaymentMethod
     from app.services.print_template_service import get_print_template_settings
-    from app.services.invoice_renderer import render_unified_invoice_html
-    from app.core.jalali import format_datetime_shamsi
+    from app.services.invoice_renderer import (
+        build_invoice_data_from_invoice,
+        render_unified_invoice_html,
+    )
 
     invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if not invoice:
         raise HTTPException(status_code=404, detail="فاکتور یافت نشد")
 
-    cafe_row = db.query(AppSetting).filter(AppSetting.key == "cafe_name").first()
-    cafe_name = (cafe_row.value.strip() if (cafe_row and cafe_row.value) else "") or ("کافه" if is_normal_cafe_mode(db) else "کافه بردگیم")
     tpl_cfg = get_print_template_settings(db)
 
-    pm_obj = db.query(PaymentMethod).filter(
-        (PaymentMethod.code == invoice.payment_method) |
-        (func.lower(PaymentMethod.code) == (invoice.payment_method or "").lower())
-    ).first()
-    from app.services.payment_allocation_service import resolve_payment_method_label, format_payment_breakdown_fa
-    pm_allocs = format_payment_breakdown_fa(db, invoice)
-    pm_display = pm_obj.name if pm_obj else resolve_payment_method_label(db, invoice.payment_method)
-
-    table_str = (
-        f"{invoice.table.name} (میز {invoice.table.table_number})"
-        if (invoice.table and getattr(invoice.table, "name", None))
-        else (f"میز {invoice.table.table_number}" if invoice.table else "سفارش خارج از میز")
-    )
-    from app.services.order_grouping_service import group_invoice_items_for_display
-    prod_items = group_invoice_items_for_display([
-        {
-            "item_type": "product",
-            "product_id": getattr(it, "product_id", None),
-            "title": str(it.title or "آیتم"),
-            "quantity": float(it.quantity or 1),
-            "unit_price": float(it.unit_price or 0.0),
-            "total_price": float(it.total_price or 0.0),
-            "notes": getattr(it, "notes", None),
-        }
-        for it in (invoice.items or [])
-        if it.item_type != "game_service"
-    ])
-    gs_items = [it for it in (invoice.items or []) if it.item_type == "game_service"]
-    total_gs_fee = sum(float(it.total_price or 0.0) for it in gs_items) if gs_items else float(invoice.game_service_fee or 0.0)
-
-    invoice_data = {
-        "cafe_name": cafe_name,
-        "invoice_number": str(invoice.invoice_number or ""),
-        "table_display": table_str,
-        "customer_name": invoice.customer.name if invoice.customer else "مشتری مهمان",
-        "customer_phone": invoice.customer.phone if (invoice.customer and invoice.customer.phone) else "",
-        "date_fa": format_datetime_shamsi(invoice.checkout_time or invoice.created_at),
-        "payment_method_display": pm_display,
-        "payment_allocations": pm_allocs,
-        "is_voided": str(invoice.status or "").upper() in ("VOIDED", "CANCELLED"),
-        "void_reason": getattr(invoice, "void_reason", None),
-        "normal_cafe_mode": __import__("app.services.cafe_mode_service", fromlist=["is_normal_cafe_mode"]).is_normal_cafe_mode(db),
-        "is_provisional": False,
-        "players": invoice.players or [],
-        "game_service_fee": total_gs_fee,
-        "items": prod_items,
-        "subtotal": float(invoice.subtotal or 0.0),
-        "discount_amount": float(invoice.discount_amount or 0.0),
-        "membership_discount_amount": float(getattr(invoice, "membership_discount_amount", 0.0) or 0.0),
-        "custom_discount_amount": float(getattr(invoice, "custom_discount_amount", 0.0) or 0.0),
-        "discount_target": getattr(invoice, "discount_target", "invoice") or "invoice",
-        "discount_type": getattr(invoice, "discount_type", "fixed") or "fixed",
-        "discount_value": float(getattr(invoice, "discount_value", 0.0) or 0.0),
-        "tax_enabled": bool(getattr(invoice, "tax_enabled", False)),
-        "tax_rate": float(getattr(invoice, "tax_rate", 0.0) or 0.0),
-        "tax_amount": float(getattr(invoice, "tax_amount", 0.0) or 0.0),
-        "tax_label": getattr(invoice, "tax_label", None) or "مالیات ارزش افزوده",
-        "final_amount": float(invoice.final_amount or 0.0),
-        "show_print_button": True,
-    }
+    invoice_data = build_invoice_data_from_invoice(db, invoice)
     html_doc = render_unified_invoice_html(
         invoice_data,
         font_family=tpl_cfg["invoice_font_family"],
