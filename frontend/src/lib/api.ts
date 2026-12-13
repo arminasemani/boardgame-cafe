@@ -848,6 +848,7 @@ export const api = {
   },
 
   backup: {
+    status: () => request<any>('/backup/status'),
     export: (filePath?: string) =>
       request<any>('/backup/export', {
         method: 'POST',
@@ -882,6 +883,11 @@ export const api = {
     },
     import: (data: { file_path?: string; backup_data?: any; wipe_existing?: boolean }) =>
       request<any>('/backup/import', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+    validate: (data: { file_path?: string; backup_data?: any; wipe_existing?: boolean }) =>
+      request<any>('/backup/validate', {
         method: 'POST',
         body: JSON.stringify(data),
       }),

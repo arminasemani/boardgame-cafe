@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { showToast } from '@/components/Toast';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
@@ -11,6 +11,7 @@ export default function BackupPage() {
   const isMgmt = canAccessManagement(user?.role);
 
   const [activeTab, setActiveTab] = useState<'export' | 'import'>('export');
+  const [backupDir, setBackupDir] = useState('');
 
   // Export State
   const [exportPath, setExportPath] = useState('');
@@ -26,6 +27,18 @@ export default function BackupPage() {
   // Upload State
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+
+  // Dry-run / validation preview
+  const [validating, setValidating] = useState(false);
+  const [previewResult, setPreviewResult] = useState<any>(null);
+
+  useEffect(() => {
+    if (!isMgmt) return;
+    api.backup
+      .status()
+      .then((res) => setBackupDir(res.backup_dir || ''))
+      .catch(() => {});
+  }, [isMgmt]);
 
   // 1. Handle Export to Server Path
   async function handleExportToServer(e: React.FormEvent) {
@@ -148,6 +161,45 @@ export default function BackupPage() {
     }
   }
 
+  // 5. Dry-run validation (no data is written)
+  async function handleValidateFromServer() {
+    if (!importPath.trim()) {
+      showToast('لطفاً مسیر فایل پشتیبان در سرور را وارد کنید', 'error');
+      return;
+    }
+    setValidating(true);
+    setPreviewResult(null);
+    try {
+      const res = await api.backup.validate({ file_path: importPath.trim(), wipe_existing: wipeExisting });
+      setPreviewResult(res.restore_report);
+      showToast(res.message || 'فایل پشتیبان معتبر است', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'فایل پشتیبان معتبر نیست', 'error');
+    } finally {
+      setValidating(false);
+    }
+  }
+
+  async function handleValidateUpload() {
+    if (!selectedFile) {
+      showToast('لطفاً یک فایل پشتیبان با پسوند .json انتخاب کنید', 'error');
+      return;
+    }
+    setValidating(true);
+    setPreviewResult(null);
+    try {
+      const fileContent = await selectedFile.text();
+      const backupData = JSON.parse(fileContent);
+      const res = await api.backup.validate({ backup_data: backupData, wipe_existing: wipeExisting });
+      setPreviewResult(res.restore_report);
+      showToast(res.message || 'فایل پشتیبان معتبر است', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'فایل پشتیبان معتبر نیست', 'error');
+    } finally {
+      setValidating(false);
+    }
+  }
+
   const tableLabels: Record<string, string> = {
     users: 'کاربران سیستم',
     employees: 'پرسنل و کارمندان',
@@ -161,6 +213,8 @@ export default function BackupPage() {
     shelves: 'قفسه‌های سالن',
     shelf_positions: 'جایگاه‌های بازی‌ها',
     boardgames: 'آرشیو بردگیم‌ها',
+    boardgame_personnel: 'پرسنل آموزش‌دهنده بردگیم‌ها',
+    google_sheets_sync_queue: 'صف همگام‌سازی گوگل شیت',
     game_sessions: 'نشست‌های بازی',
     game_session_segments: 'سگمنت‌های بازی در نشست‌ها',
     session_participants: 'بازیکنان و مراجعین نشست‌ها',
@@ -186,9 +240,13 @@ export default function BackupPage() {
     payments: 'پرداخت‌ها و تراکنش‌ها',
     payment_methods: 'روش‌ها و شیوه‌های پرداخت',
     kitchen_printers: 'چاپگرهای متصل آشپزخانه',
+    product_printers: 'مسیریابی محصول به چاپگر',
     kitchen_tickets: 'فیش‌های سفارش آشپزخانه',
     kitchen_ticket_dispatches: 'ارسال‌های فیش به چاپگرها',
     inventory_transactions: 'تراکنش‌های کاردکس انبار',
+    staff_account_transactions: 'تراکنش‌های حساب پرسنلی',
+    license_state: 'وضعیت لایسنس نصب',
+    license_audit_logs: 'لاگ ممیزی لایسنس',
     settings: 'تنظیمات پایه و عمومی سامانه',
     audit_logs: 'لاگ‌های امنیتی و رویدادها',
   };
@@ -258,12 +316,12 @@ export default function BackupPage() {
                     type="text"
                     value={exportPath}
                     onChange={(e) => setExportPath(e.target.value)}
-                    placeholder="/tmp/cafe_backup_2026.json یا /data/backups/backup.json"
+                    placeholder={backupDir ? `${backupDir}/cafe_backup_2026.json` : '/tmp/cafe_backup_2026.json'}
                     className="w-full px-4 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-amber-500 font-mono text-left"
                     dir="ltr"
                   />
                   <span className="text-[11px] text-slate-400 mt-1 block">
-                    نمونه: <code className="text-amber-800">/tmp/boardgame_cafe_backup.json</code>
+                    پوشه مجاز سرور: <code className="text-amber-800" dir="ltr">{backupDir || 'backups/'}</code>
                   </span>
                 </div>
 
@@ -388,20 +446,31 @@ export default function BackupPage() {
                       type="text"
                       value={importPath}
                       onChange={(e) => setImportPath(e.target.value)}
-                      placeholder="/tmp/cafe_backup_2026.json"
+                      placeholder={backupDir ? `${backupDir}/cafe_backup_2026.json` : '/tmp/cafe_backup_2026.json'}
                       className="w-full px-4 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-rose-500 font-mono text-left"
                       dir="ltr"
                     />
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={importing || !isMgmt}
-                    className="py-2.5 px-5 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
-                  >
-                    <span>{importing ? '⏳' : '📥'}</span>
-                    {importing ? 'در حال بازیابی اطلاعات...' : 'بازیابی از مسیر سرور'}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="submit"
+                      disabled={importing || validating || !isMgmt}
+                      className="py-2.5 px-5 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
+                    >
+                      <span>{importing ? '⏳' : '📥'}</span>
+                      {importing ? 'در حال بازیابی اطلاعات...' : 'بازیابی از مسیر سرور'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleValidateFromServer}
+                      disabled={importing || validating || !isMgmt}
+                      className="py-2.5 px-4 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-2 disabled:opacity-50"
+                    >
+                      <span>{validating ? '⏳' : '🔍'}</span>
+                      پیش‌نمایش و اعتبارسنجی
+                    </button>
+                  </div>
                 </form>
               </div>
 
@@ -426,17 +495,72 @@ export default function BackupPage() {
                     />
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={uploading || !selectedFile || !isMgmt}
-                    className="py-2.5 px-5 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
-                  >
-                    <span>{uploading ? '⏳' : '📤'}</span>
-                    {uploading ? 'در حال بارگذاری و بازیابی...' : 'بارگذاری و بازیابی دیتابیس'}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="submit"
+                      disabled={uploading || validating || !selectedFile || !isMgmt}
+                      className="py-2.5 px-5 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
+                    >
+                      <span>{uploading ? '⏳' : '📤'}</span>
+                      {uploading ? 'در حال بارگذاری و بازیابی...' : 'بارگذاری و بازیابی دیتابیس'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleValidateUpload}
+                      disabled={uploading || validating || !selectedFile || !isMgmt}
+                      className="py-2.5 px-4 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-2 disabled:opacity-50"
+                    >
+                      <span>{validating ? '⏳' : '🔍'}</span>
+                      پیش‌نمایش و اعتبارسنجی
+                    </button>
+                  </div>
                 </form>
               </div>
             </div>
+
+            {/* Dry-run Preview Result */}
+            {previewResult && (
+              <div className="bg-sky-50 border border-sky-200 rounded-2xl p-5 space-y-2 text-xs">
+                <div className="font-bold text-sky-900 flex items-center gap-2">
+                  <span>🔍</span> پیش‌نمایش بازیابی (بدون تغییر داده‌ها)
+                </div>
+                <div className="text-sky-800">
+                  نسخه فرمت: <b>{previewResult.bundle_format_version}</b> · وضعیت checksum:{' '}
+                  <b>{previewResult.checksum_verified ? 'تأیید شد' : 'ندارد / تأیید نشد'}</b>
+                </div>
+                {previewResult.absent_in_bundle?.length > 0 && (
+                  <div className="text-sky-800">
+                    جداول غایب در فایل (خالی بازیابی می‌شوند): {previewResult.absent_in_bundle.length} جدول
+                  </div>
+                )}
+                {previewResult.ignored_unknown_tables?.length > 0 && (
+                  <div className="text-amber-800">
+                    جداول ناشناخته نادیده گرفته می‌شوند: {previewResult.ignored_unknown_tables.join('، ')}
+                  </div>
+                )}
+                {(() => {
+                  const tables = previewResult.tables || {};
+                  const skipped = Object.entries(tables).filter(([, s]: any) => s.skipped > 0);
+                  const nullified = Object.entries(tables).filter(([, s]: any) => s.nullified_fk > 0);
+                  const inserted = Object.values(tables).reduce((acc: number, s: any) => acc + (s.inserted || 0), 0);
+                  return (
+                    <>
+                      <div className="text-sky-900 font-bold">رکوردهای قابل بازیابی: {toPersianDigits(inserted)}</div>
+                      {skipped.length > 0 && (
+                        <div className="text-amber-800">
+                          ردیف‌های ردشده: {skipped.map(([t, s]: any) => `${tableLabels[t] || t} (${s.skipped})`).join('، ')}
+                        </div>
+                      )}
+                      {nullified.length > 0 && (
+                        <div className="text-amber-800">
+                          ارجاع‌های خالی‌شده: {nullified.map(([t, s]: any) => `${tableLabels[t] || t} (${s.nullified_fk})`).join('، ')}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            )}
 
             {/* Last Import Result */}
             {lastImportResult && (
@@ -458,6 +582,29 @@ export default function BackupPage() {
                     </div>
                   </div>
                 )}
+
+                {lastImportResult.restore_report?.pre_restore_backup && (
+                  <div className="text-[11px] text-emerald-800 font-mono bg-white/80 p-2.5 rounded-xl border border-emerald-100" dir="ltr">
+                    نسخه پشتیبان ایمنی پیش از بازیابی: {lastImportResult.restore_report.pre_restore_backup}
+                  </div>
+                )}
+
+                {(() => {
+                  const tables = lastImportResult.restore_report?.tables || {};
+                  const skipped = Object.entries(tables).filter(([, s]: any) => s.skipped > 0);
+                  const nullified = Object.entries(tables).filter(([, s]: any) => s.nullified_fk > 0);
+                  if (skipped.length === 0 && nullified.length === 0) return null;
+                  return (
+                    <div className="text-[11px] text-amber-800 space-y-1 pt-1">
+                      {skipped.length > 0 && (
+                        <div>ردشده: {skipped.map(([t, s]: any) => `${tableLabels[t] || t} (${s.skipped})`).join('، ')}</div>
+                      )}
+                      {nullified.length > 0 && (
+                        <div>ارجاع خالی‌شده: {nullified.map(([t, s]: any) => `${tableLabels[t] || t} (${s.nullified_fk})`).join('، ')}</div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>

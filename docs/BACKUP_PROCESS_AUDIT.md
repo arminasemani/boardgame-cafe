@@ -129,6 +129,59 @@ Produced by `dump_all_data()` (`backend/app/api/v1/backup.py:183`):
 
 It also detects accidental "Not authenticated" error JSON and raises a clear error. This is a good defensive feature.
 
+### 3.4 Backward Compatibility — Reading Older Bundle Files
+
+This section answers a specific question: **can the current/updated backup system read backup JSON files produced by older versions?**
+
+**Short answer:** the current reader can, but only because it ignores `version` and tolerates missing tables/columns. There is no formal compatibility contract, no version policy, and no fixture-based test with real old bundles. This must be made explicit before introducing bundle v2.
+
+#### 3.4.1 Verified current behavior
+
+| Old-file characteristic | Current behavior | Evidence |
+|---|---|---|
+| `version` is `"1.0"` | Accepted; value is never read | `dump_all_data()` writes it; `restore_all_data()` never checks it |
+| `version` is missing | Accepted | No version lookup anywhere in the restore path |
+| Wrapper is `data`, `backup_bundle`, `backup_data`, `tables`, or flat table keys | Accepted | `extract_data_section()` (`backup.py:226`) |
+| Bundle predates a table (e.g. `boardgame_personnel`, `google_sheets_sync_queue`, `inventory_batches`, `payment_methods`, `kitchen_printers`) | Missing key becomes an empty list; restore continues | `records = data_section.get(tbl_name, [])` (`backup.py:379`) |
+| Bundle predates a column added later | Column is omitted from the INSERT; SQLAlchemy model default applies | `dict_to_row()` only passes keys present in the row (`backup.py:176`) |
+| Bundle has no `boardgame_personnel` rows | Personnel reconstructed from `boardgames.personnel`, `personnel_ids`, `personnel_json` | `backup.py:540-650` |
+| Historical rows stored `employee_id` in a `users` FK column | Remapped to the employee's `user_id` | `emp_id_to_user_id` map (`backup.py:350`) |
+| Table key names | Stable since the first commit; only ordering and table additions changed | `git log -p -- backend/app/api/v1/backup.py` |
+
+The first committed version of `MODELS_IN_ORDER` had ~33 tables. A bundle from that era restores today because every table added since then is simply absent from the file and therefore restored as zero rows.
+
+#### 3.4.2 Why this is not yet a guarantee
+
+The compatibility above is **emergent, not designed**:
+
+- No code rejects unknown `version` values, so a future v2 reader could accidentally treat v1 data as v2.
+- A new **NOT NULL column without a Python-side default** would break old bundles. Current additions are safe (`employees.account_balance` default `0.0`, `order_items.version` default `1`, `kitchen_printers.is_invoice_selected` default `False`, `payments.notes`/`payment_methods.pos_port` nullable), but nothing enforces this rule.
+- Old bundles can contain duplicate values that newer unique constraints reject (BK-10).
+- Old bundles lacking `boardgame_personnel` trigger reconstruction, which can fabricate rows (BK-23).
+- There are no checked-in fixture files representing real v1 bundles, and the test plan only says "legacy bundle" without defining the fixtures.
+
+#### 3.4.3 Compatibility matrix (current reader vs. required v2 reader)
+
+| Input bundle | Current reader | Required behavior for bundle v2 reader |
+|---|---|---|
+| v1 with `data` wrapper | ✅ restores | ✅ accept and normalize in memory |
+| v1 with `backup_bundle` / `backup_data` / `tables` / flat keys | ✅ restores | ✅ accept |
+| v1 without `version` | ✅ restores | ✅ treat as `1.0` |
+| v1 missing tables added later | ✅ empty tables | ✅ empty tables + report them |
+| v1 missing columns added later | ✅ model defaults | ✅ model defaults + report them |
+| v1 with duplicate unique values | ⚠️ may abort restore | ✅ deterministic dedupe or explicit failure report |
+| v2 bundle read by old v1 code | ⚠️ version ignored; unknown keys dropped | Out of scope (old code cannot be changed) |
+| Truncated/corrupted JSON | ⚠️ only JSON parse error | ❌ reject before writing (checksum) |
+
+#### 3.4.4 Required version policy for bundle v2
+
+1. Reader accepts `bundle_format_version` values **absent**, `"1.0"`, and `"2.0"`; unknown major versions are rejected with a clear message.
+2. v1 bundles are normalized into the internal v2 model in memory (no checksum required; `schema_version` marked `"legacy"`).
+3. The reader must **never require** tables or columns that did not exist in the bundle's era.
+4. Any new NOT NULL column must have a Python-side default or be nullable; add a CI check that fails when a new NOT NULL no-default column is introduced without a backup migration rule.
+5. New exports are written as v2 only; the v1 reader remains supported until an explicit deprecation date documented here.
+6. Check in fixture files: `tests/fixtures/backup_v1_minimal.json`, `tests/fixtures/backup_v1_full.json`, and `tests/fixtures/backup_v2_full.json`.
+
 ---
 
 ## 4. Table Coverage Matrix
@@ -543,6 +596,28 @@ Add a startup assertion (or test) that `{t.name for t in BACKUP_TABLES if t.incl
 8. Commit, invalidate caches, write audit log with the report.
 9. Return the report to the UI.
 
+### 8.5 Version Migration Policy (v1 → v2)
+
+Bundle v2 must remain able to read every v1 file. Implement this as an explicit in-memory migration, not as implicit tolerance:
+
+```text
+raw JSON
+  └─ detect wrapper (data / backup_bundle / backup_data / tables / flat)
+      └─ detect version (absent | "1.0" | "2.0")
+          ├─ v1 → normalize: add defaults for new columns, mark schema_version="legacy"
+          └─ v2 → validate checksum + alembic_revision
+              └─ unified internal model → validate → dry-run report → restore
+```
+
+Rules:
+
+- A v1 bundle has no checksum and no `alembic_revision`; do not reject it for that reason.
+- Missing tables are restored as empty and listed in the report as `absent_in_bundle`.
+- Missing columns are filled from model defaults and listed as `defaulted`.
+- Unknown tables in a v1 file are ignored but reported as `ignored_unknown_table`.
+- Unknown tables in a v2 file are a validation warning (or error in strict mode).
+- Never write v1 again; exports always emit v2.
+
 ---
 
 ## 9. Implementation Checklist
@@ -561,6 +636,9 @@ Add a startup assertion (or test) that `{t.name for t in BACKUP_TABLES if t.incl
 - [ ] Serialize `Decimal` as strings; update `deserialize_val()`.
 - [ ] Add `bundle_format_version`, `app_version`, `alembic_revision`, `checksum`.
 - [ ] Validate bundle before restore; refuse incompatible versions.
+- [ ] Accept v1 bundles (absent/`"1.0"` version) and normalize them in memory.
+- [ ] Add checked-in v1 fixture bundles and a v1→current restore test.
+- [ ] Enforce "new NOT NULL columns need a default/nullable" in CI.
 - [ ] Return a structured restore report and show it in the UI.
 - [ ] Create an automatic pre-restore backup.
 - [ ] Generic unique-constraint handling derived from metadata.
@@ -597,6 +675,11 @@ Add a startup assertion (or test) that `{t.name for t in BACKUP_TABLES if t.incl
 | Sequence continuation | integration | Insert after restore does not collide (PostgreSQL and SQLite) |
 | Checksum mismatch | unit | Corrupted bundle rejected before any write |
 | Version mismatch | unit | Newer `alembic_revision` rejected with clear error |
+| v1 bundle (`version: "1.0"`) | integration | Restores successfully into the current schema |
+| v1 bundle without `version` | integration | Treated as v1 and restores |
+| v1 bundle missing later tables | integration | Missing tables restored empty and reported |
+| v1 bundle missing later columns | integration | Model defaults applied and reported |
+| v2 reader on v1 file | integration | Normalizes in memory; no v1 rejection |
 | Restore report | integration | Skipped/nullified rows are reported |
 | Pre-restore backup | integration | Safety file created before wipe |
 | Legacy bundle | integration | `backup_bundle`/`backup_data`/`tables` shapes still restore |
@@ -690,3 +773,41 @@ Add a startup assertion (or test) that `{t.name for t in BACKUP_TABLES if t.incl
 | Date | Change |
 |---|---|
 | 2026-12-13 | Initial audit: 44/48 table coverage, 40 identified gaps, target design, checklist, test plan |
+| 2026-12-13 | Added §3.4 and §8.5: explicit backward-compatibility analysis and v1→v2 version migration policy |
+
+---
+
+## 11. Implementation Status (2026-12-13)
+
+The following audit items were implemented in `backend/app/api/v1/backup.py` and related files.
+
+### 11.1 Resolved
+
+| ID | Item | Implementation |
+|---|---|---|
+| BK-01/02/03 | 4 missing tables | `staff_account_transactions`, `product_printers`, `license_state`, `license_audit_logs` added to `MODELS_IN_ORDER` (48/48 coverage) |
+| BK-04/05 | Wipe + sequence reset coverage | Both now iterate the same `MODELS_IN_ORDER` registry |
+| BK-06 | Decimal precision | `serialize_val()` emits `Decimal` as string; `deserialize_val()` uses SQLAlchemy type classes |
+| BK-07 | Version contract | Bundle v2 with `bundle_format_version`, `app_version`, `alembic_revision`; unknown major versions rejected; v1 accepted and normalized |
+| BK-08 | Integrity | SHA-256 `checksum` over canonicalized `data`; declared `counts` verified on restore |
+| BK-09 | Silent data loss | Structured `restore_report` with per-table `inserted`/`skipped`/`nullified_fk`/`remapped_fk` |
+| BK-10 | Unique constraints | Generic handling derived from SQLAlchemy metadata (single + composite, merge-mode preloading) |
+| BK-11 | Pre-restore safety backup | Automatic `pre_restore_<timestamp>.json` written before a wiping restore |
+| BK-12 | Dry-run | New `POST /api/v1/backup/validate` returns the report without writing |
+| BK-15 | Atomic file write | `tmp` + `fsync` + `os.replace()` |
+| BK-16 | CWD-dependent dir | `SAFE_BACKUP_DIR` resolved from `BACKUP_DIR` env or `<backend>/backups` |
+| BK-20 | Fragile type detection | `isinstance` checks against `Float`/`Numeric`/`DateTime`/`Date`/`Boolean` |
+| BK-24 | Timestamp consistency | UTC `...Z` via `datetime.now(timezone.utc)` |
+| BK-26 | SQLite sequences | Dialect-aware branch; no-op when `sqlite_sequence` is absent |
+| BK-27/BK-40 | Payload amplification | Export no longer returns `data` twice; download uses `StreamingResponse` |
+| BK-28/BK-29 | Status/UI | `/status` exposes table count + registry coverage; frontend labels completed and `backup_dir` shown |
+| BK-30 | Coverage test | `backend/tests/test_backup_registry_coverage.py` asserts registry == metadata |
+
+### 11.2 Still open
+
+- BK-13/BK-14: full streaming export and a `REPEATABLE READ` snapshot.
+- BK-17: header-only download auth (query `token` still supported for direct links).
+- BK-18/BK-19: bundle encryption and retention/rotation policy.
+- BK-21/BK-25: strict schema-drift errors and superuser-free topological insert order.
+- BK-31–BK-33/BK-39: upload size limits, streaming upload, gzip.
+- BK-35: explicit merge-mode semantics.

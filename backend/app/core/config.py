@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     SECRET_KEY: str = os.getenv("SECRET_KEY", "boardgame_cafe_super_secret_jwt_key_2026_change_in_production")
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
+
+    # Directory where application-level JSON backups are written. When empty, the
+    # backend resolves `<backend>/backups` relative to this file (CWD-independent).
+    BACKUP_DIR: str = os.getenv("BACKUP_DIR", "")
     
     # Database - explicitly use postgresql+psycopg2 driver
     DATABASE_URL: str = os.getenv(
