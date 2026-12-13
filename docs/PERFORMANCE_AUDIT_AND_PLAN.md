@@ -1,6 +1,6 @@
 # Performance Audit & Improvement Plan
 
-**Status:** In progress — P0-1, P0-2, P0-3, P0-4, P1-1, P1-2, P1-3 and P1-4 implemented (2026-12-13); remaining items proposed  
+**Status:** In progress — P0-1, P0-2, P0-3, P0-4, P1-1, P1-2, P1-3, P1-4 and P2-1 implemented (2026-12-13); remaining items proposed  
 **Audit date:** 2026-12-10  
 **Scope:** FastAPI backend, Next.js frontend, startup/local-dev flow, database access, packaging  
 **Goal:** Make the application start faster, respond faster, and stay smooth under normal café usage (multiple tablets/phones polling while staff use the dashboard).
@@ -824,9 +824,9 @@ Behaviour changes to be aware of:
 
 #### P2-1. Fix repository hygiene
 
-- [ ] Add a proper `.gitignore`.
-- [ ] Remove tracked `node_modules`, `__pycache__`, `.DS_Store`, database files, and local licence files from Git.
-- [ ] Remove the unused root-level Next.js dependency tree, or convert the repo to a workspace.
+- [x] Add a proper `.gitignore`.
+- [x] Remove tracked `node_modules`, `__pycache__`, `.DS_Store`, database files, and local licence files from Git.
+- [x] Remove the unused root-level Next.js dependency tree, or convert the repo to a workspace.
 
 **Evidence**
 
@@ -848,6 +848,53 @@ Behaviour changes to be aware of:
 - A fresh clone is small and does not include build artifacts or secrets.
 - `git status` is clean after a normal build/test run.
 - Running frontend commands always uses the frontend's Next version.
+
+**Implementation notes (2026-12-13)**
+
+Done. Summary of the change:
+
+- Added a root [`.gitignore`](../.gitignore) covering OS noise (`.DS_Store`,
+  `Thumbs.db`), Python (`__pycache__/`, `*.py[cod]`, `venv/`, `.pytest_cache/`,
+  `.mypy_cache/`, coverage output), local data (`*.db`, `*.sqlite`, `*.lic`,
+  `.backups/`, `backups/`), env files (`.env`, `.env.local`, `.env.*.local`, with
+  `!.env.example` kept), Node/Next (`node_modules/`, `.next/`, `out/`,
+  `*.tsbuildinfo`, npm debug logs), build output (`dist/`, `build/`, `*.spec`)
+  and `*.log`.
+- Untracked (with `git rm -r --cached`, **local copies kept**) everything that
+  matched: both `node_modules` trees, all `__pycache__` directories and `.pyc`
+  files, every `.DS_Store`, `backend/boardgame_cafe.db`, `cafe-001.lic`,
+  `kaafe-keyghobad.lic`, the root `.env`, `frontend/.env.local`, and
+  `.backups/`. Two ~10 MB runtime dumps under `backend/backups/`
+  (`pre_restore_*.json`) were untracked as well.
+- Removed the unused root-level npm toolchain: deleted `package.json` and
+  `package-lock.json` (Next 16 / React 19, referenced by no script — `local.sh`
+  and the packaging scripts all run inside `frontend/`, which pins Next 14 /
+  React 18). Root `node_modules/` is now ignored and can be deleted locally; it
+  is no longer part of the repository.
+- Tracked file count dropped from **20,590 to 255** (≈4.4M lines of vendored
+  code/artifacts removed from the index). The working tree keeps every local
+  file, so nothing breaks for the current checkout.
+
+Verification performed:
+
+- `git ls-files` reports **0** remaining tracked paths matching
+  `node_modules`, `__pycache__`, `.pyc`, `.DS_Store`, `*.db`, `*.lic`, `.env`
+  or `.backups/`.
+- `git check-ignore -v` confirms each ignored category resolves to the expected
+  `.gitignore` rule.
+- Source is intact: `frontend/src` (69 files), `backend/app` (98 files),
+  `frontend/package.json`, `frontend/package-lock.json`, `backend/requirements.txt`,
+  `.env.example` and `frontend/.env.example` are all still tracked.
+- `git status` shows only the staged deletions plus the new `.gitignore`; no
+  unstaged or untracked leftovers.
+
+Fresh-clone behaviour to be aware of:
+
+- A new clone no longer ships `.env`, `frontend/.env.local`, the dev SQLite
+  database or licence files. Setup already covers this: `README.md` documents
+  `cp ../.env.example .env` (and `frontend/.env.example`), `init_db.py` creates
+  the database, and [`docs/LICENSE_SETUP.md`](LICENSE_SETUP.md) documents
+  generating a licence with `tools/license_generator.py`.
 
 ---
 
@@ -1014,7 +1061,7 @@ For endpoint-level timing (including middleware and serialization), use `httpx`/
 - [x] P1-2 gzip middleware
 - [x] P1-3 self-hosted font, dynamic imports, page splitting, request caching, visibility-aware polling
 - [x] P1-4 startup/packaging cleanup (`--onedir`, migrations only when needed, `npm ci`)
-- [ ] P2-1 repository hygiene
+- [x] P2-1 repository hygiene
 - [ ] P2-2 dependency pinning and driver cleanup
 - [ ] Add query-count/latency regression tests
 - [ ] Re-run baseline on the real deployment target
