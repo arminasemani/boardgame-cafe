@@ -20,7 +20,7 @@ import time
 from datetime import datetime
 from typing import Dict, Tuple
 
-from sqlalchemy import and_, case, func, or_, select, union
+from sqlalchemy import and_, case, func, select, union
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -153,14 +153,13 @@ def _invoice_totals(db: Session, today_start: datetime) -> Dict[str, float]:
     diff = case((game_item_sum > Invoice.game_service_fee, game_item_sum - Invoice.game_service_fee), else_=0.0)
     eff_game_fee = Invoice.game_service_fee + diff
     eff_final = Invoice.final_amount + diff
-    non_boardgame = or_(
-        Invoice.session_id.is_(None),
-        Invoice.notes.like("%غیر بردگیم%"),
-        Invoice.notes.like("%non_boardgame%"),
-    )
+    # Single persisted source of truth. The same predicate filters both the
+    # café-share base and the game-share base so an edited invoice can never
+    # contribute to one component but not the other.
+    non_boardgame = Invoice.is_non_boardgame.is_(True)
     stmt = (
         select(
-            func.coalesce(func.sum(eff_game_fee), 0.0),
+            func.coalesce(func.sum(case((non_boardgame, 0.0), else_=eff_game_fee)), 0.0),
             func.coalesce(func.sum(Invoice.orders_fee), 0.0),
             func.coalesce(
                 func.sum(
@@ -192,7 +191,11 @@ def _visitor_counts(db: Session, today_start: datetime) -> Tuple[int, int]:
     """Distinct club members and guests counted from today's paid invoices."""
     paid = _paid_invoice_filter(today_start)
     paid_invoice_ids = select(Invoice.id).where(paid)
-    paid_session_ids = select(Invoice.session_id).where(paid, Invoice.session_id.isnot(None))
+    paid_session_ids = select(Invoice.session_id).where(
+        paid,
+        Invoice.session_id.isnot(None),
+        Invoice.is_non_boardgame.is_(False),
+    )
 
     participants_from_items = select(InvoiceItem.participant_id).where(
         InvoiceItem.invoice_id.in_(paid_invoice_ids),

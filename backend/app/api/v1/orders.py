@@ -363,6 +363,7 @@ def pay_order(
         payment_method=payment_method,
         subtotal=unpaid_total,
         orders_fee=unpaid_total,
+        is_non_boardgame=(order.session_id is None),
         tax_rate=inv_tax_rate,
         tax_amount=inv_tax_amount,
         tax_label=inv_tax_label,

@@ -49,6 +49,10 @@ class Invoice(Base):
     # Historical / Manual Invoice Fields
     is_manual = Column(Boolean, default=False, nullable=False, index=True)
     is_historical = Column(Boolean, default=False, nullable=False, index=True)
+    # Canonical café-only flag. True means the invoice has no boardgame activity:
+    # its café sales are excluded from the boardgame team share and its game fee
+    # must be zero. Never derive this from session_id / notes at read time.
+    is_non_boardgame = Column(Boolean, default=False, nullable=False, index=True)
     checkout_time = Column(DateTime, nullable=True)
 
     is_voided = Column(Boolean, default=False, nullable=False, index=True)
@@ -76,23 +80,19 @@ class Invoice(Base):
 
     @property
     def boardgame_id(self):
+        if self.is_non_boardgame:
+            return None
         if self.session and self.session.boardgame_id:
             return self.session.boardgame_id
         return None
 
     @property
     def boardgame_name(self):
+        if self.is_non_boardgame:
+            return ""
         if self.session and self.session.boardgame:
             return self.session.boardgame.persian_name or self.session.boardgame.name or ""
         return ""
-
-    @property
-    def is_non_boardgame(self) -> bool:
-        if self.session_id is None and float(self.game_service_fee or 0.0) <= 0.0:
-            return True
-        if self.notes and ("غیر بردگیم" in self.notes or "non_boardgame" in self.notes):
-            return True
-        return False
 
     @property
     def players(self) -> List[Dict[str, Any]]:

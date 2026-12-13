@@ -1514,6 +1514,7 @@ def checkout_table_logic(
         subtotal=orders_fee,
         game_service_fee=0.0,
         orders_fee=orders_fee,
+        is_non_boardgame=True,
         discount_amount=discount,
         discount_target=disc_calc["discount_target"],
         discount_type=disc_calc["discount_type"],

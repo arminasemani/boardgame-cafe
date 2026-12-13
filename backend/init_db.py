@@ -33,6 +33,7 @@ import app.models  # ensure all models are registered with Base.metadata
 _ADDED_COLUMNS = [
     ("invoices", "is_manual", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
     ("invoices", "is_historical", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("invoices", "is_non_boardgame", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
     ("invoices", "checkout_time", "TIMESTAMP WITHOUT TIME ZONE", "DATETIME"),
     ("invoice_items", "price_at_time_of_invoice", "DOUBLE PRECISION", "FLOAT"),
     ("order_items", "price_at_time_of_invoice", "DOUBLE PRECISION", "FLOAT"),
@@ -123,6 +124,39 @@ def ensure_schema_columns(inspector=None):
     return added
 
 
+def backfill_invoice_non_boardgame() -> None:
+    """Derive the canonical café-only flag for invoices created before it existed.
+
+    An invoice is café-only when it carries the legacy note marker, or when it has
+    no game-service item at all (covers both session-less café settlements and
+    invoices whose players were deleted through the legacy update fields).
+    """
+    is_postgres = engine.dialect.name == "postgresql"
+    true_lit = "TRUE" if is_postgres else "1"
+    false_lit = "FALSE" if is_postgres else "0"
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_invoices_is_non_boardgame "
+                "ON invoices (is_non_boardgame)"
+            ))
+            conn.execute(text(f"""
+                UPDATE invoices
+                SET is_non_boardgame = CASE
+                    WHEN notes LIKE '%غیر بردگیم%' OR notes LIKE '%non_boardgame%' THEN {true_lit}
+                    WHEN session_id IS NULL AND COALESCE(game_service_fee, 0) <= 0 THEN {true_lit}
+                    WHEN COALESCE(game_service_fee, 0) <= 0 AND NOT EXISTS (
+                        SELECT 1 FROM invoice_items
+                        WHERE invoice_items.invoice_id = invoices.id
+                          AND invoice_items.item_type = 'game_service'
+                    ) THEN {true_lit}
+                    ELSE {false_lit}
+                END
+            """))
+    except Exception as exc:  # never block startup on a best-effort backfill
+        print(f"⚠️ پرکردن وضعیت غیربردگیم فاکتورها ناقص ماند: {exc}")
+
+
 def _seed_data_present(db) -> bool:
     """Cheap check: has the baseline seed already been applied?"""
     from app.models.payment_method import PaymentMethod
@@ -169,6 +203,8 @@ def init_db():
         # Refresh the inspector so the column check sees the new tables.
         inspector = sa.inspect(engine)
     added_columns = ensure_schema_columns(inspector)
+    if "invoices.is_non_boardgame" in added_columns:
+        backfill_invoice_non_boardgame()
     db = SessionLocal()
 
     try:

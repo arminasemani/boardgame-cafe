@@ -1108,6 +1108,16 @@ function safeIsoString(val?: any): string {
   }
 
   function handleRemovePlayerRow(index: number) {
+    if (
+      editPlayers.length === 1 &&
+      editInvoice &&
+      !editInvoice.is_non_boardgame &&
+      !confirm(
+        'با حذف آخرین بازیکن، این فاکتور به «غیر بردگیم» تبدیل می‌شود و فروش کافه آن از سهم تیم بردگیم خارج خواهد شد. ادامه می‌دهید؟'
+      )
+    ) {
+      return;
+    }
     setEditPlayers((prev) => prev.filter((_, idx) => idx !== index));
   }
 
@@ -1138,8 +1148,8 @@ function safeIsoString(val?: any): string {
 
   function validateEditPlayers(): boolean {
     if (!editInvoice) return false;
-    if (!editInvoice.is_non_boardgame && editPlayers.length === 0) {
-      showToast('حداقل یک بازیکن باید برای محاسبه ورودی بردگیم تعریف شده باشد', 'error');
+    if (editPlayers.length === 0 && editCafeItems.length === 0 && editGameServices.length === 0) {
+      showToast('فاکتور باید حداقل شامل یک بازیکن، یک قلم کافه یا یک خدمت بازی باشد', 'error');
       return false;
     }
     for (let i = 0; i < editPlayers.length; i++) {
@@ -1431,16 +1441,18 @@ function safeIsoString(val?: any): string {
     (inv) => !inv.is_voided && inv.status !== 'VOID' && inv.status !== 'CANCELLED'
   );
   const totalFilteredNetRevenue = validInvoices.reduce((sum, inv) => sum + (inv.final_amount || 0), 0);
-  const totalFilteredGameFees = validInvoices.reduce((sum, inv) => sum + (inv.game_service_fee || 0), 0);
+  const totalFilteredGameFees = validInvoices
+    .filter((inv) => !inv.is_non_boardgame)
+    .reduce((sum, inv) => sum + (inv.game_service_fee || 0), 0);
   const totalFilteredOrdersFees = validInvoices.reduce((sum, inv) => sum + (inv.orders_fee || 0), 0);
   const totalFilteredDiscounts = validInvoices.reduce((sum, inv) => sum + (inv.discount_amount || 0), 0);
 
   // Non-boardgame cafe sales are strictly excluded from boardgame team share
   const totalFilteredBoardgameCafeFees = validInvoices
-    .filter((inv) => !inv.is_non_boardgame && inv.session_id)
+    .filter((inv) => !inv.is_non_boardgame)
     .reduce((sum, inv) => sum + (inv.orders_fee || 0), 0);
   const totalFilteredNonBoardgameCafeFees = validInvoices
-    .filter((inv) => inv.is_non_boardgame || !inv.session_id)
+    .filter((inv) => inv.is_non_boardgame)
     .reduce((sum, inv) => sum + (inv.orders_fee || 0), 0);
 
   // Requirement 4: Boardgame team share = (boardgame cafe sales * cafe share rate) + (game sales * game share rate)

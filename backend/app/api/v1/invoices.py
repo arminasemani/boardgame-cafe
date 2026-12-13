@@ -64,6 +64,93 @@ def _reverse_invoice_loyalty_points(db: Session, invoice: Invoice, reason_text: 
         ))
 
 
+def _apply_invoice_cancellation_session_effects(db: Session, invoice: Invoice, now: datetime) -> set:
+    """Reverse session/participant state when an invoice is voided or soft-deleted.
+
+    Only a genuine **full-session close** invoice may tear the session down
+    (cancel it, free the table/boardgame, cancel players and delete the café
+    orders). Early settlements - a single participant's invoice, or a
+    session-level invoice that settled only a subset of players while the table
+    stayed active - must leave the session, table, boardgame and the other
+    players' outstanding orders untouched.
+
+    Returns the set of customer ids whose stats need recalculation.
+    """
+    affected_customer_ids = set()
+
+    # Per-participant settlement invoice: only reopen/cancel that one player,
+    # never the whole session.
+    if invoice.participant_id:
+        participant = db.query(SessionParticipant).filter(
+            SessionParticipant.id == invoice.participant_id
+        ).first()
+        if participant:
+            if participant.customer_id:
+                affected_customer_ids.add(participant.customer_id)
+            other_part_inv = db.query(Invoice).filter(
+                Invoice.participant_id == participant.id,
+                Invoice.id != invoice.id,
+                Invoice.is_deleted == False,
+                Invoice.is_voided == False,
+                Invoice.status.notin_(["VOID", "CANCELLED"]),
+                Invoice.payment_status.in_(["paid", "PAID"])
+            ).first()
+            if not other_part_inv:
+                participant.status = "cancelled"
+        return affected_customer_ids
+
+    sess = invoice.session
+    if not sess:
+        return affected_customer_ids
+
+    for p in sess.participants:
+        if p.customer_id:
+            affected_customer_ids.add(p.customer_id)
+
+    other_paid_sess_inv = db.query(Invoice).filter(
+        Invoice.session_id == sess.id,
+        Invoice.id != invoice.id,
+        Invoice.is_deleted == False,
+        Invoice.is_voided == False,
+        Invoice.status.notin_(["VOID", "CANCELLED"]),
+        Invoice.payment_status.in_(["paid", "PAID"])
+    ).first()
+
+    # A session-level invoice only closed the session if the session is no
+    # longer active and no players are left to bill. An early/partial
+    # settlement leaves the session active with players still on the table.
+    active_participants = [p for p in sess.participants if p.status in ("active", "paused")]
+    is_full_close = sess.status != "active" and not active_participants
+
+    if is_full_close and not other_paid_sess_inv:
+        sess.status = "cancelled"
+        if not sess.end_time:
+            sess.end_time = now
+        if sess.table and sess.table.current_session_id == sess.id:
+            sess.table.status = "Available"
+            sess.table.current_session_id = None
+        if sess.boardgame and sess.boardgame.status == "In Use":
+            sess.boardgame.status = "Available"
+        for seg in sess.segments:
+            if seg.end_time is None:
+                seg.end_time = now
+            bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
+            if bg and bg.status == "In Use":
+                bg.status = "Available"
+        for p in sess.participants:
+            if p.status != "completed":
+                p.status = "cancelled"
+
+        orders_to_delete = db.query(Order).filter(
+            (Order.session_id == sess.id) |
+            ((Order.table_id == sess.table_id) & (Order.payment_status.in_(["unpaid", "cancelled"])))
+        ).all()
+        for ord_obj in orders_to_delete:
+            db.delete(ord_obj)
+
+    return affected_customer_ids
+
+
 @router.get("", response_model=List[InvoiceOut])
 def list_invoices(
     invoice_number: Optional[str] = None,
@@ -473,7 +560,11 @@ def create_manual_invoice(
         if p_cust and p_cust.is_club_member and p_cust.id not in attached_club_customer_ids:
             attached_club_customer_ids.append(p_cust.id)
 
-    is_non_bg = bool(payload.is_non_boardgame or (len(normalized_players) == 0 and len(processed_game_services) == 0))
+    # The persisted flag must agree with the actual items. An explicit
+    # ``is_non_boardgame`` request is only meaningful when there is no game
+    # activity; if players or game services exist the invoice is a boardgame
+    # invoice regardless of the checkbox.
+    is_non_bg = len(normalized_players) == 0 and len(processed_game_services) == 0
     session_obj: Optional[GameSession] = None
 
     if not is_non_bg:
@@ -645,6 +736,7 @@ def create_manual_invoice(
         tax_label=inv_tax_label if inv_tax_enabled else None,
         is_manual=True,
         is_historical=True,
+        is_non_boardgame=is_non_bg,
         checkout_time=inv_checkout_time,
         created_at=inv_created_at,
         notes=eff_notes,
@@ -843,6 +935,7 @@ def update_invoice(
     old_game_fee = invoice.game_service_fee
     old_orders_fee = invoice.orders_fee
     old_points = int(invoice.points_earned or 0)
+    old_non_boardgame = bool(invoice.is_non_boardgame)
 
     update_data = inv_in.dict(exclude_unset=True)
 
@@ -940,9 +1033,6 @@ def update_invoice(
             get_member_hourly_rate,
             get_non_member_hourly_rate,
         )
-        if len(inv_in.players) == 0 and not invoice.is_non_boardgame:
-            raise HTTPException(status_code=400, detail="حداقل یک بازیکن باید تعریف شده باشد")
-
         existing_gs = [
             it for it in invoice.items
             if it.item_type == "game_service" and not (it.notes and "[EXTRA_SERVICE]" in it.notes)
@@ -1184,6 +1274,12 @@ def update_invoice(
     recalc_game_fee = sum(float(it.total_price or 0.0) for it in curr_items if it.item_type == "game_service")
     recalc_orders_fee = sum(float(it.total_price or 0.0) for it in curr_items if it.item_type == "product")
 
+    # Keep the persisted café-only flag in sync with the actual items. This is
+    # the single source of truth used by the dashboard, reports and the UI, so
+    # adding/removing players can no longer leave the two payout components
+    # classified differently.
+    invoice.is_non_boardgame = not any(it.item_type == "game_service" for it in curr_items)
+
     invoice.game_service_fee = recalc_game_fee
     invoice.orders_fee = recalc_orders_fee
     invoice.subtotal = recalc_game_fee + recalc_orders_fee
@@ -1237,6 +1333,20 @@ def update_invoice(
         invoice.subtotal = invoice.game_service_fee + invoice.orders_fee
         taxable_base = max(0.0, invoice.subtotal - invoice.discount_amount)
         invoice.taxable_base = taxable_base
+        invoice.is_non_boardgame = not any(it.item_type == "game_service" for it in curr_items)
+
+    # Keep the legacy human-readable note marker aligned with the flag. The
+    # marker is no longer used for classification, but operators still read it.
+    if old_non_boardgame != bool(invoice.is_non_boardgame):
+        if invoice.is_non_boardgame:
+            if invoice.notes and "غیر بردگیم" not in invoice.notes:
+                invoice.notes = f"{invoice.notes} (غیر بردگیم)".strip()
+        elif invoice.notes:
+            invoice.notes = (
+                invoice.notes.replace(" (غیر بردگیم)", "")
+                .replace("(غیر بردگیم)", "")
+                .rstrip()
+            )
 
     if "tax_enabled" in update_data and update_data["tax_enabled"] is not None:
         invoice.tax_enabled = bool(update_data["tax_enabled"])
@@ -1371,61 +1481,9 @@ def void_or_cancel_invoice(
     if invoice.customer_id:
         affected_customer_ids.add(invoice.customer_id)
 
-    # 2. Release table & boardgame & cancel session only if no other paid invoice exists
-    if invoice.participant_id:
-        p = db.query(SessionParticipant).filter(SessionParticipant.id == invoice.participant_id).first()
-        if p:
-            if p.customer_id:
-                affected_customer_ids.add(p.customer_id)
-            other_part_inv = db.query(Invoice).filter(
-                Invoice.participant_id == p.id,
-                Invoice.id != invoice.id,
-                Invoice.is_deleted == False,
-                Invoice.is_voided == False,
-                Invoice.status.notin_(["VOID", "CANCELLED"]),
-                Invoice.payment_status.in_(["paid", "PAID"])
-            ).first()
-            if not other_part_inv:
-                p.status = "cancelled"
-
-    if invoice.session:
-        sess = invoice.session
-        for p in sess.participants:
-            if p.customer_id:
-                affected_customer_ids.add(p.customer_id)
-        other_paid_sess_inv = db.query(Invoice).filter(
-            Invoice.session_id == sess.id,
-            Invoice.id != invoice.id,
-            Invoice.is_deleted == False,
-            Invoice.is_voided == False,
-            Invoice.status.notin_(["VOID", "CANCELLED"]),
-            Invoice.payment_status.in_(["paid", "PAID"])
-        ).first()
-
-        if not other_paid_sess_inv and (invoice.payment_status in ["paid", "PAID", "voided"] or float(invoice.final_amount or 0.0) > 0):
-            sess.status = "cancelled"
-            if not sess.end_time:
-                sess.end_time = now
-            if sess.table and sess.table.current_session_id == sess.id:
-                sess.table.status = "Available"
-                sess.table.current_session_id = None
-            if sess.boardgame and sess.boardgame.status == "In Use":
-                sess.boardgame.status = "Available"
-            for seg in sess.segments:
-                if seg.end_time is None:
-                    seg.end_time = now
-                    bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
-                    if bg and bg.status == "In Use":
-                        bg.status = "Available"
-            for p in sess.participants:
-                p.status = "cancelled"
-
-            orders_to_delete = db.query(Order).filter(
-                (Order.session_id == sess.id) |
-                ((Order.table_id == sess.table_id) & (Order.payment_status.in_(["unpaid", "cancelled"])))
-            ).all()
-            for ord_obj in orders_to_delete:
-                db.delete(ord_obj)
+    # 2. Reverse table/boardgame/session state. Only a full-session close tears
+    #    the session down; early settlements leave the session and other players intact.
+    affected_customer_ids |= _apply_invoice_cancellation_session_effects(db, invoice, now)
 
     # 2.5 If standalone order invoice, mark linked order(s) as cancelled/voided so reports do not count them
     if invoice.session_id is None:
@@ -1500,60 +1558,9 @@ def delete_invoice(
     if invoice.customer_id:
         affected_customer_ids.add(invoice.customer_id)
 
-    if invoice.participant_id:
-        p = db.query(SessionParticipant).filter(SessionParticipant.id == invoice.participant_id).first()
-        if p:
-            if p.customer_id:
-                affected_customer_ids.add(p.customer_id)
-            other_part_inv = db.query(Invoice).filter(
-                Invoice.participant_id == p.id,
-                Invoice.id != invoice.id,
-                Invoice.is_deleted == False,
-                Invoice.is_voided == False,
-                Invoice.status.notin_(["VOID", "CANCELLED"]),
-                Invoice.payment_status.in_(["paid", "PAID"])
-            ).first()
-            if not other_part_inv:
-                p.status = "cancelled"
-
-    if invoice.session:
-        sess = invoice.session
-        for p in sess.participants:
-            if p.customer_id:
-                affected_customer_ids.add(p.customer_id)
-        other_paid_sess_inv = db.query(Invoice).filter(
-            Invoice.session_id == sess.id,
-            Invoice.id != invoice.id,
-            Invoice.is_deleted == False,
-            Invoice.is_voided == False,
-            Invoice.status.notin_(["VOID", "CANCELLED"]),
-            Invoice.payment_status.in_(["paid", "PAID"])
-        ).first()
-
-        if not other_paid_sess_inv and (invoice.payment_status in ["paid", "PAID"] or float(invoice.final_amount or 0.0) > 0):
-            sess.status = "cancelled"
-            if not sess.end_time:
-                sess.end_time = now
-            if sess.table and sess.table.current_session_id == sess.id:
-                sess.table.status = "Available"
-                sess.table.current_session_id = None
-            if sess.boardgame and sess.boardgame.status == "In Use":
-                sess.boardgame.status = "Available"
-            for seg in sess.segments:
-                if seg.end_time is None:
-                    seg.end_time = now
-                bg = db.query(Boardgame).filter(Boardgame.id == seg.boardgame_id).first()
-                if bg and bg.status == "In Use":
-                    bg.status = "Available"
-            for p in sess.participants:
-                if p.status != "completed":
-                    p.status = "cancelled"
-            orders_to_delete = db.query(Order).filter(
-                (Order.session_id == sess.id) |
-                ((Order.table_id == sess.table_id) & (Order.payment_status.in_(["unpaid", "cancelled"])))
-            ).all()
-            for ord_obj in orders_to_delete:
-                db.delete(ord_obj)
+    # Reverse table/boardgame/session state. Only a full-session close tears the
+    # session down; early settlements leave the session and other players intact.
+    affected_customer_ids |= _apply_invoice_cancellation_session_effects(db, invoice, now)
 
     if invoice.session_id:
         co = db.query(Checkout).filter(Checkout.session_id == invoice.session_id).first()
