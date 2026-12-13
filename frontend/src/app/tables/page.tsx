@@ -1,22 +1,25 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { api } from '@/lib/api';
 import { TableVisual, TableGroup } from '@/types';
 import { toPersianDigits, formatPrice, formatDateTime, tableStatusLabels, useCurrencyMode, currencyLabel, toDisplay, toBase, formatNumber } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import { canAccessManagement, getStoredUser } from '@/lib/auth';
 import LiveTimer from '@/components/LiveTimer';
-import StartSessionModal from '@/components/StartSessionModal';
-import ResumeGameModal from '@/components/ResumeGameModal';
-import CheckoutModal from '@/components/CheckoutModal';
-import TablePlayersModal from '@/components/TablePlayersModal';
-import ChangeGameModal from '@/components/ChangeGameModal';
-import QrScannerModal from '@/components/QrScannerModal';
-import TableCafeOrdersModal from '@/components/TableCafeOrdersModal';
-import TableGameServicesModal from '@/components/TableGameServicesModal';
 import { Boardgame } from '@/types';
 import { useSettingsContext } from '@/lib/settingsContext';
+
+// Loaded on first open instead of in the initial tables-page bundle.
+const StartSessionModal = dynamic(() => import('@/components/StartSessionModal'), { ssr: false });
+const ResumeGameModal = dynamic(() => import('@/components/ResumeGameModal'), { ssr: false });
+const CheckoutModal = dynamic(() => import('@/components/CheckoutModal'), { ssr: false });
+const TablePlayersModal = dynamic(() => import('@/components/TablePlayersModal'), { ssr: false });
+const ChangeGameModal = dynamic(() => import('@/components/ChangeGameModal'), { ssr: false });
+const QrScannerModal = dynamic(() => import('@/components/QrScannerModal'), { ssr: false });
+const TableCafeOrdersModal = dynamic(() => import('@/components/TableCafeOrdersModal'), { ssr: false });
+const TableGameServicesModal = dynamic(() => import('@/components/TableGameServicesModal'), { ssr: false });
 
 export default function TablesPage() {
   useCurrencyMode();

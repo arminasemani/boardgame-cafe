@@ -2,22 +2,27 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
 import { api } from '@/lib/api';
 import { getStoredUser, canRemoveTableItems, isSalonRole, isSuperAdmin } from '@/lib/auth';
 import { useNormalCafeMode } from '@/lib/cafeMode';
 import { useSettingsContext } from '@/lib/settingsContext';
+import { useVisibilityPolling } from '@/lib/useVisibilityPolling';
 import { DashboardStats, TableVisual, TableGroup } from '@/types';
 import { toPersianDigits, formatPrice, tableStatusLabels, getTableStatusConfig, useCurrencyMode } from '@/lib/utils';
 import LiveTimer from '@/components/LiveTimer';
-import StartSessionModal from '@/components/StartSessionModal';
-import ResumeGameModal from '@/components/ResumeGameModal';
-import CheckoutModal from '@/components/CheckoutModal';
 import Link from 'next/link';
-import QrScannerModal from '@/components/QrScannerModal';
-import TableCafeOrdersModal from '@/components/TableCafeOrdersModal';
-import TableGameServicesModal from '@/components/TableGameServicesModal';
 import { Boardgame } from '@/types';
 import { showToast } from '@/components/Toast';
+
+// Modals are only needed after a user action, so keep them out of the initial
+// dashboard chunk (the QR scanner drags in the whole decoder).
+const StartSessionModal = dynamic(() => import('@/components/StartSessionModal'), { ssr: false });
+const ResumeGameModal = dynamic(() => import('@/components/ResumeGameModal'), { ssr: false });
+const CheckoutModal = dynamic(() => import('@/components/CheckoutModal'), { ssr: false });
+const QrScannerModal = dynamic(() => import('@/components/QrScannerModal'), { ssr: false });
+const TableCafeOrdersModal = dynamic(() => import('@/components/TableCafeOrdersModal'), { ssr: false });
+const TableGameServicesModal = dynamic(() => import('@/components/TableGameServicesModal'), { ssr: false });
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -255,10 +260,11 @@ export default function DashboardPage() {
     }
     loadData();
     api.customers.list({ limit: 500 }).then((c) => setClubCustomers(c || [])).catch(() => {});
-    const interval = setInterval(loadData, 20000); // Polling every 20s
-    const clockInterval = setInterval(() => setNowTick(Date.now()), 15000);
-    return () => { clearInterval(interval); clearInterval(clockInterval); };
   }, []);
+
+  // Poll only while the dashboard tab is visible; resume immediately on focus.
+  useVisibilityPolling(loadData, 20000);
+  useVisibilityPolling(() => setNowTick(Date.now()), 15000);
 
   async function loadData() {
     try {

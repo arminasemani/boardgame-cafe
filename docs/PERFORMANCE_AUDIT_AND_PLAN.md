@@ -1,6 +1,6 @@
 # Performance Audit & Improvement Plan
 
-**Status:** In progress — P0-1, P0-2, P0-3, P0-4, P1-1 and P1-2 implemented (2026-12-13); remaining items proposed  
+**Status:** In progress — P0-1, P0-2, P0-3, P0-4, P1-1, P1-2 and P1-3 implemented (2026-12-13); remaining items proposed  
 **Audit date:** 2026-12-10  
 **Scope:** FastAPI backend, Next.js frontend, startup/local-dev flow, database access, packaging  
 **Goal:** Make the application start faster, respond faster, and stay smooth under normal café usage (multiple tablets/phones polling while staff use the dashboard).
@@ -592,12 +592,12 @@ bytes):
 
 #### P1-3. Improve frontend delivery and rendering
 
-- [ ] Self-host Vazirmatn and remove the external font import.
-- [ ] Dynamically import the QR scanner and heavy modals.
-- [ ] Split the largest page files into components.
-- [ ] Add request caching/deduplication.
-- [ ] Pause polling when the tab is hidden.
-- [ ] Consider virtualization for large table lists.
+- [x] Self-host Vazirmatn and remove the external font import.
+- [x] Dynamically import the QR scanner and heavy modals.
+- [x] Split the largest page files into components.
+- [x] Add request caching/deduplication.
+- [x] Pause polling when the tab is hidden.
+- [x] Consider virtualization for large table lists (evaluated; deferred, see notes).
 
 **Details**
 
@@ -640,6 +640,60 @@ bytes):
 - [`frontend/src/app/invoices/page.tsx`](../frontend/src/app/invoices/page.tsx)
 - [`frontend/src/app/settings/page.tsx`](../frontend/src/app/settings/page.tsx)
 - [`frontend/next.config.js`](../frontend/next.config.js)
+
+**Implementation notes (2026-12-13)**
+
+Done. Summary of the change:
+
+- **Self-hosted font.** Removed the render-blocking
+  `@import url('https://fonts.googleapis.com/...')` from
+  [`globals.css`](../frontend/src/app/globals.css). The Vazirmatn variable font
+  (with its OFL licence) now lives in [`frontend/src/fonts`](../frontend/src/fonts)
+  and is loaded with `next/font/local` in
+  [`layout.tsx`](../frontend/src/app/layout.tsx): `display: 'optional'`,
+  `preload: true`, exposed as `--font-vazirmatn`. Tailwind's `font-vazir` /
+  `mono` families and the global/print `font-family` rules use that variable, so
+  there is no Google Fonts request and no Tahoma→Vazirmatn swap flash.
+- **Lazy modals.** The dashboard ([`page.tsx`](../frontend/src/app/page.tsx)) and
+  tables page ([`tables/page.tsx`](../frontend/src/app/tables/page.tsx)) now load
+  `CheckoutModal`, `TablePlayersModal`, `ChangeGameModal`, `QrScannerModal`,
+  `TableCafeOrdersModal`, `TableGameServicesModal`, `StartSessionModal` and
+  `ResumeGameModal` with `next/dynamic` (`ssr: false`). The three session/game
+  modals also lazy-load `QrScannerModal`, so the pure-TS decoder
+  ([`qrDecoder.ts`](../frontend/src/lib/qrDecoder.ts)) is no longer in the
+  initial route chunks.
+- **Page splitting.** The three print/preview modals (~630 lines) moved out of
+  the ~4.4k-line invoices page into
+  [`components/invoices/InvoicePrintModals.tsx`](../frontend/src/components/invoices/InvoicePrintModals.tsx);
+  the three add/edit modals (~630 lines) moved out of the settings page into
+  [`components/settings/SettingsModals.tsx`](../frontend/src/components/settings/SettingsModals.tsx).
+  Both are pure prop-driven components; the pages keep data loading/filtering.
+- **Request cache + dedupe.** [`lib/api.ts`](../frontend/src/lib/api.ts) now has a
+  short-lived GET cache (default 2s, configurable per call via `cacheTtlMs`),
+  in-flight deduplication for identical GETs, a bounded cache, and automatic
+  invalidation after any mutation (non-GET). This removes duplicate mounts'
+  requests without making mutation results stale.
+- **Visibility-aware polling.** New
+  [`useVisibilityPolling`](../frontend/src/lib/useVisibilityPolling.ts) hook.
+  The dashboard's 20s data poll and 15s clock tick stop while the tab is hidden
+  and fire immediately when it becomes visible again.
+- **Virtualization.** Evaluated but not implemented: 89 tables render fine and
+  the new `/tables/summary` payload is small. Revisit only if the real café
+  dataset (hundreds of tables, many active sessions) shows scroll/jank issues;
+  measure on the deployment target first.
+
+Verification performed:
+
+- `npm ci --offline` in `frontend/`, then `npx tsc --noEmit`: no new errors in
+  the changed/new files (pre-existing type errors elsewhere are unchanged).
+- `npx next build` succeeds. The font is emitted to `_next/static/media` and
+  preloaded in the HTML; the built CSS contains the local `@font-face` and no
+  app chunk requests Google Fonts.
+- Chunk inspection: the QR decoder (`padStart(3` marker) lives in a separate
+  lazy chunk, not in `app/page-*.js` or `app/tables/page-*.js`; `CheckoutModal`
+  receipt code is likewise absent from the dashboard chunk.
+- Dashboard first-load JS is 119 kB; tables 110 kB; invoices 129 kB; settings
+  125 kB (build summary).
 
 ---
 
@@ -875,7 +929,7 @@ For endpoint-level timing (including middleware and serialization), use `httpx`/
 - [x] P0-4 single settings provider and backend settings cache
 - [x] P1-1 indexes, SQLite WAL/busy timeout, explicit fallback
 - [x] P1-2 gzip middleware
-- [ ] P1-3 self-hosted font, dynamic imports, page splitting, request caching, visibility-aware polling
+- [x] P1-3 self-hosted font, dynamic imports, page splitting, request caching, visibility-aware polling
 - [ ] P1-4 startup/packaging cleanup (`--onedir`, migrations only when needed, `npm ci`)
 - [ ] P2-1 repository hygiene
 - [ ] P2-2 dependency pinning and driver cleanup

@@ -23,10 +23,21 @@ const BASE_URL = getBaseUrl();
 
 interface RequestOptions extends RequestInit {
   requiresAuth?: boolean;
+  /** Short-lived GET cache window. 0 disables reading/writing the cache. */
+  cacheTtlMs?: number;
+}
+
+const DEFAULT_GET_CACHE_TTL_MS = 2000;
+const getResponseCache = new Map<string, { at: number; data: unknown }>();
+const inFlightGets = new Map<string, Promise<unknown>>();
+
+/** Drop cached GET responses after a mutation so the next read is fresh. */
+function clearGetResponseCache(): void {
+  getResponseCache.clear();
 }
 
 async function request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
-  const { requiresAuth = true, headers = {}, ...rest } = options;
+  const { requiresAuth = true, headers = {}, cacheTtlMs = DEFAULT_GET_CACHE_TTL_MS, ...rest } = options;
   const token = getToken();
 
   const reqHeaders: Record<string, string> = {
@@ -40,80 +51,125 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 
   const resolvedBase = getBaseUrl();
   const url = `${resolvedBase}${endpoint}`;
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      headers: reqHeaders,
-      ...rest,
-    });
-    // If Next.js proxy returns 502/504 on HTTP LAN when accessed from mobile phone, try direct LAN port 8000
-    if (
-      (response.status === 502 || response.status === 504) &&
-      typeof window !== 'undefined' &&
-      resolvedBase === '/api/v1' &&
-      window.location.protocol === 'http:' &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1'
-    ) {
-      response = await fetch(`http://${window.location.hostname}:8000/api/v1${endpoint}`, {
-        headers: reqHeaders,
-        ...rest,
-      });
+  const method = (rest.method || 'GET').toUpperCase();
+  const isGet = method === 'GET';
+  const cacheKey = isGet ? `${url}|${requiresAuth ? token || '' : 'anon'}` : '';
+
+  if (isGet && cacheTtlMs > 0) {
+    const cached = getResponseCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < cacheTtlMs) {
+      return cached.data as T;
     }
-  } catch (networkErr) {
-    // Fallback for mobile phones on Wi-Fi LAN if relative proxy or localhost failed
-    if (
-      typeof window !== 'undefined' &&
-      window.location.protocol === 'http:' &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1'
-    ) {
-      response = await fetch(`http://${window.location.hostname}:8000/api/v1${endpoint}`, {
-        headers: reqHeaders,
-        ...rest,
-      });
-    } else {
-      throw new Error('عدم برقراری ارتباط با سرور. لطفاً اتصال شبکه موبایل یا وای‌فای خود را بررسی نمایید.');
+  }
+  if (isGet) {
+    const pending = inFlightGets.get(cacheKey);
+    if (pending) {
+      return pending as Promise<T>;
     }
   }
 
-  if (response.status === 401) {
-    if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
-      clearAuth();
-      window.location.href = '/login';
-    }
-    throw new Error('نشست شما منقضی شده است. لطفاً مجدداً وارد شوید.');
-  }
-
-  if (!response.ok) {
-    let errorDetail = 'خطایی در برقراری ارتباط با سرور رخ داد';
+  const perform = async (): Promise<T> => {
+    let response: Response;
     try {
-      const errJson = await response.json();
-      if (response.status === 403 && errJson?.code === 'LICENSE_INVALID' && typeof window !== 'undefined') {
-        try {
-          window.dispatchEvent(new Event('license_invalid'));
-        } catch {
-          // Ignored
-        }
+      response = await fetch(url, {
+        headers: reqHeaders,
+        ...rest,
+      });
+      // If Next.js proxy returns 502/504 on HTTP LAN when accessed from mobile phone, try direct LAN port 8000
+      if (
+        (response.status === 502 || response.status === 504) &&
+        typeof window !== 'undefined' &&
+        resolvedBase === '/api/v1' &&
+        window.location.protocol === 'http:' &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1'
+      ) {
+        response = await fetch(`http://${window.location.hostname}:8000/api/v1${endpoint}`, {
+          headers: reqHeaders,
+          ...rest,
+        });
       }
-      if (errJson.detail) {
-        if (typeof errJson.detail === 'string') {
-          errorDetail = errJson.detail;
-        } else if (Array.isArray(errJson.detail)) {
-          errorDetail = errJson.detail.map((e: any) => e.msg || e.message).join('، ');
-        }
+    } catch (networkErr) {
+      // Fallback for mobile phones on Wi-Fi LAN if relative proxy or localhost failed
+      if (
+        typeof window !== 'undefined' &&
+        window.location.protocol === 'http:' &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1'
+      ) {
+        response = await fetch(`http://${window.location.hostname}:8000/api/v1${endpoint}`, {
+          headers: reqHeaders,
+          ...rest,
+        });
+      } else {
+        throw new Error('عدم برقراری ارتباط با سرور. لطفاً اتصال شبکه موبایل یا وای‌فای خود را بررسی نمایید.');
       }
-    } catch {
-      // Ignored if not json
     }
-    throw new Error(errorDetail);
+
+    if (response.status === 401) {
+      if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+        clearAuth();
+        window.location.href = '/login';
+      }
+      throw new Error('نشست شما منقضی شده است. لطفاً مجدداً وارد شوید.');
+    }
+
+    if (!response.ok) {
+      let errorDetail = 'خطایی در برقراری ارتباط با سرور رخ داد';
+      try {
+        const errJson = await response.json();
+        if (response.status === 403 && errJson?.code === 'LICENSE_INVALID' && typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(new Event('license_invalid'));
+          } catch {
+            // Ignored
+          }
+        }
+        if (errJson.detail) {
+          if (typeof errJson.detail === 'string') {
+            errorDetail = errJson.detail;
+          } else if (Array.isArray(errJson.detail)) {
+            errorDetail = errJson.detail.map((e: any) => e.msg || e.message).join('، ');
+          }
+        }
+      } catch {
+        // Ignored if not json
+      }
+      throw new Error(errorDetail);
+    }
+
+    if (response.status === 204) {
+      return {} as T;
+    }
+
+    return response.json();
+  };
+
+  if (!isGet) {
+    const result = await perform();
+    clearGetResponseCache();
+    return result;
   }
 
-  if (response.status === 204) {
-    return {} as T;
-  }
-
-  return response.json();
+  const promise = perform()
+    .then((data) => {
+      if (cacheTtlMs > 0) {
+        if (getResponseCache.size > 100) {
+          const now = Date.now();
+          getResponseCache.forEach((entry, key) => {
+            if (now - entry.at >= cacheTtlMs) getResponseCache.delete(key);
+          });
+          if (getResponseCache.size > 200) getResponseCache.clear();
+        }
+        getResponseCache.set(cacheKey, { at: Date.now(), data });
+      }
+      return data;
+    })
+    .finally(() => {
+      inFlightGets.delete(cacheKey);
+    });
+  inFlightGets.set(cacheKey, promise);
+  return promise;
 }
 
 export const api = {

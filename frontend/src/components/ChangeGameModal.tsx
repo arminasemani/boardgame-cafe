@@ -1,11 +1,12 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { api } from '@/lib/api';
 import { Boardgame, GameSessionSegment, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
 import { toPersianDigits } from '@/lib/utils';
-import QrScannerModal from '@/components/QrScannerModal';
+const QrScannerModal = dynamic(() => import('@/components/QrScannerModal'), { ssr: false });
 
 interface ChangeGameModalProps {
   isOpen: boolean;
