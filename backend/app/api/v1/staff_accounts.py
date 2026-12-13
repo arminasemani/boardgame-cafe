@@ -8,7 +8,7 @@ Staff Accounts (`حساب پرسنلی`) API:
 import datetime
 from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
@@ -52,9 +52,7 @@ class StaffAccountTransactionOut(BaseModel):
     actor_username: str
     created_at: datetime.datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class StaffAccountAdjustRequest(BaseModel):

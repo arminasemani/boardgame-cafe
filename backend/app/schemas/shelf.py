@@ -1,6 +1,6 @@
 from typing import Optional, List
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 class ShelfPositionBase(BaseModel):
     level: int = Field(..., ge=0, description="Level/tier number on the shelf (e.g. 1, 2, 3)")
@@ -16,9 +16,7 @@ class ShelfPositionOut(ShelfPositionBase):
     label: str
     is_occupied: bool
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class ShelfBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=50)
@@ -33,9 +31,7 @@ class ShelfOut(ShelfBase):
     created_at: datetime
     positions: List[ShelfPositionOut] = []
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AddShelfSlotRequest(BaseModel):

@@ -1,6 +1,6 @@
 # Performance Audit & Improvement Plan
 
-**Status:** In progress — P0-1, P0-2, P0-3, P0-4, P1-1, P1-2, P1-3, P1-4 and P2-1 implemented (2026-12-13); remaining items proposed  
+**Status:** In progress — P0-1, P0-2, P0-3, P0-4, P1-1, P1-2, P1-3, P1-4, P2-1 and P2-2 implemented (2026-12-13); remaining items proposed  
 **Audit date:** 2026-12-10  
 **Scope:** FastAPI backend, Next.js frontend, startup/local-dev flow, database access, packaging  
 **Goal:** Make the application start faster, respond faster, and stay smooth under normal café usage (multiple tablets/phones polling while staff use the dashboard).
@@ -900,8 +900,8 @@ Fresh-clone behaviour to be aware of:
 
 #### P2-2. Pin dependencies and remove unused drivers
 
-- [ ] Lock backend and frontend dependency versions.
-- [ ] Remove duplicate Postgres drivers if only one is used.
+- [x] Lock backend and frontend dependency versions.
+- [x] Remove duplicate Postgres drivers if only one is used.
 
 **Details**
 
@@ -925,9 +925,74 @@ Also, both `psycopg2-binary` and `psycopg[binary]` are listed, but the app const
 **Files**
 
 - [`backend/requirements.txt`](../backend/requirements.txt)
+- [`backend/requirements.in`](../backend/requirements.in)
 - [`backend/app/core/database.py`](../backend/app/core/database.py)
 - [`frontend/package.json`](../frontend/package.json)
+- [`frontend/.nvmrc`](../frontend/.nvmrc)
+- [`.github/workflows/backend-smoke.yml`](../.github/workflows/backend-smoke.yml)
 - [`.github/workflows/build-windows-installer.yml`](../.github/workflows/build-windows-installer.yml)
+
+**Implementation notes (2026-12-13)**
+
+Done. Summary of the change:
+
+- **Backend lockfile.** Added [`requirements.in`](../backend/requirements.in)
+  as the human-edited source of direct dependencies. `requirements.txt` is now
+  a fully pinned, hash-checked **universal** lockfile generated with
+  `uv pip compile requirements.in --universal --python-version 3.11
+  --generate-hashes`. It pins every transitive dependency (`fastapi==0.168.0`,
+  `starlette==1.10.0`, `pydantic==2.14.4`, `pydantic-settings==2.16.4`,
+  `sqlalchemy==2.1.10`, `uvicorn==0.56.0`, `alembic==1.20.1`, …) with SHA-256
+  hashes for all platforms, so Docker, Render, `local.sh` and the Windows
+  packaging script install the exact same set.
+- **Duplicate driver removed.** Dropped `psycopg[binary]`; only
+  `psycopg2-binary` remains, matching the `postgresql+psycopg2` URLs the app
+  builds in [`database.py`](../backend/app/core/database.py) and
+  [`alembic.ini`](../backend/alembic.ini).
+- **Pydantic v1-style usage migrated.** Startup no longer emits
+  `PydanticDeprecatedSince20` / `MovedIn20Warning`: all schema `class Config`
+  blocks became `model_config = ConfigDict(from_attributes=True)`,
+  `@validator`/`@root_validator` became `@field_validator`/`@model_validator`
+  (preserving `always=True` via `validate_default=True` and the
+  `skip_on_failure` semantics), `min_items` became `min_length`, and
+  `sqlalchemy.ext.declarative.declarative_base` moved to `sqlalchemy.orm`.
+  `Settings` now uses `SettingsConfigDict`.
+- **Frontend pinned.** [`package.json`](../frontend/package.json) now pins
+  exact versions resolved in the committed lockfile (`next 14.2.35`,
+  `react`/`react-dom 18.3.1`, `typescript 5.9.3`, `tailwindcss 3.4.19`, …),
+  declares `engines.node >= 20`, and [`frontend/.nvmrc`](../frontend/.nvmrc)
+  pins the development Node major to 20 (matching CI and the Windows build).
+  The lockfile root entries were regenerated with
+  `npm install --package-lock-only`.
+- **CI smoke test.** New
+  [`backend-smoke.yml`](../.github/workflows/backend-smoke.yml) installs the
+  pinned requirements on Python 3.11, runs `pip check`, regenerates the
+  lockfile with the pinned `uv` version and diffs it against the committed
+  file, then imports `app.main` and fails if Pydantic/SQLAlchemy deprecation
+  warnings reappear.
+
+Verification performed:
+
+- `pip install -r requirements.txt` in a clean venv succeeds with hash
+  verification; `pip check` reports no broken requirements.
+- `python -W default -c "import app.main"` prints no
+  `PydanticDeprecatedSince20`, `MovedIn20Warning` or `orm_mode` warnings.
+- Full backend suite: **27 failed, 184 passed, 3 errors** — identical to the
+  pre-change baseline. The failures are pre-existing test/model drift (e.g.
+  tests still pass `is_active` to `CafeTable`, which no longer has that
+  column) and environment gaps, not caused by the pins.
+- Targeted schema checks: attendance membership levels still require
+  `min_visits >= 1` when omitted, reservation end-before-start is rejected,
+  nested login payloads parse, and `max_players < min_players` is rejected.
+- Frontend: `npm ci --dry-run` accepts the updated lockfile and
+  `npm run build` succeeds with Next 14.2.35.
+
+Notes:
+
+- Regenerate the lock after editing `requirements.in` with the command in its
+  header; do not hand-edit `requirements.txt`.
+- The lock was resolved for Python 3.11 (the Docker/CI target) from a 3.12
+  host using universal resolution; the new CI job validates it on 3.11.
 
 ---
 
@@ -1062,6 +1127,6 @@ For endpoint-level timing (including middleware and serialization), use `httpx`/
 - [x] P1-3 self-hosted font, dynamic imports, page splitting, request caching, visibility-aware polling
 - [x] P1-4 startup/packaging cleanup (`--onedir`, migrations only when needed, `npm ci`)
 - [x] P2-1 repository hygiene
-- [ ] P2-2 dependency pinning and driver cleanup
+- [x] P2-2 dependency pinning and driver cleanup
 - [ ] Add query-count/latency regression tests
 - [ ] Re-run baseline on the real deployment target

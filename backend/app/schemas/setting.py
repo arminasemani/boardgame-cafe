@@ -1,5 +1,5 @@
 from typing import Optional
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 class SettingsOut(BaseModel):
     cafe_name: str = "کافه بردگیم"
@@ -39,9 +39,7 @@ class SettingsOut(BaseModel):
     google_sheets_sync_enabled: bool = False
     google_sheets_sync_interval_seconds: int = 60
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class SettingsUpdate(BaseModel):
     cafe_name: Optional[str] = None
@@ -82,7 +80,8 @@ class SettingsUpdate(BaseModel):
     google_sheets_sync_interval_seconds: Optional[int] = Field(None, ge=10, le=3600)
     google_sheets_credentials_json: Optional[str] = None
 
-    @validator("cafe_name")
+    @field_validator("cafe_name")
+    @classmethod
     def validate_cafe_name(cls, v):
         if v is not None and not v.strip():
             raise ValueError("نام کافه نمی‌تواند خالی باشد")

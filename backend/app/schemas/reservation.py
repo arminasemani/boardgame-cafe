@@ -1,6 +1,6 @@
 from typing import Optional, Literal
 from datetime import datetime, date
-from pydantic import BaseModel, Field, root_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.boardgame import BoardgameOut
 from app.schemas.table import TableOut
 from app.schemas.customer import CustomerOut
@@ -18,13 +18,11 @@ class ReservationBase(BaseModel):
     end_time: datetime
     notes: Optional[str] = None
 
-    @root_validator(skip_on_failure=True)
-    def check_reservation_times(cls, values):
-        start = values.get("start_time")
-        end = values.get("end_time")
-        if start and end and end <= start:
+    @model_validator(mode="after")
+    def check_reservation_times(self):
+        if self.start_time and self.end_time and self.end_time <= self.start_time:
             raise ValueError("زمان پایان رزرو باید بعد از زمان شروع باشد")
-        return values
+        return self
 
 class ReservationCreate(ReservationBase):
     customer_id: Optional[int] = None
@@ -42,13 +40,11 @@ class ReservationUpdate(BaseModel):
     status: Optional[ReservationStatusLiteral] = None
     notes: Optional[str] = None
 
-    @root_validator(skip_on_failure=True)
-    def check_update_times(cls, values):
-        start = values.get("start_time")
-        end = values.get("end_time")
-        if start and end and end <= start:
+    @model_validator(mode="after")
+    def check_update_times(self):
+        if self.start_time and self.end_time and self.end_time <= self.start_time:
             raise ValueError("زمان پایان رزرو باید بعد از زمان شروع باشد")
-        return values
+        return self
 
 class ReservationOut(ReservationBase):
     id: int
@@ -60,6 +56,4 @@ class ReservationOut(ReservationBase):
     boardgame: Optional[BoardgameOut] = None
     customer: Optional[CustomerOut] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)

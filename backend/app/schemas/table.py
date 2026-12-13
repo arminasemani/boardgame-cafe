@@ -1,6 +1,6 @@
 from typing import Optional, Any, Literal, List, Dict
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 TableStatusLiteral = Literal["Available", "Occupied", "Non-boardgame", "غیر بردگیم", "Reserved", "Cleaning", "Out of service"]
 
@@ -21,9 +21,7 @@ class TableGroupOut(TableGroupBase):
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class TableGroupReorderItem(BaseModel):
     id: int
@@ -60,9 +58,7 @@ class TableOut(TableBase):
     display_name: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class TableVisualParticipant(BaseModel):
     id: int
@@ -113,9 +109,7 @@ class TableVisualOut(TableOut):
     upcoming_reservation: Optional[Dict[str, Any]] = None
     reservation_alert_state: Optional[str] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class TableSummaryParticipant(BaseModel):

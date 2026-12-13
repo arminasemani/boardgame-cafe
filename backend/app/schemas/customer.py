@@ -1,12 +1,14 @@
 from typing import Optional, List, Any, Literal
 from datetime import datetime
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 TierTypeLiteral = Literal["points", "attendance", "purchase"]
 VisitPeriodLiteral = Literal["week", "month"]
 
 
 class MembershipLevelBase(BaseModel):
+    model_config = ConfigDict(validate_default=True)
+
     name: str = Field(..., max_length=50)
     persian_name: str = Field(..., max_length=50)
     tier_type: TierTypeLiteral = Field(default="points")  # "points" | "attendance" | "purchase"
@@ -21,9 +23,10 @@ class MembershipLevelBase(BaseModel):
     display_order: int = Field(default=0)
     is_active: bool = True
 
-    @validator("min_visits", always=True)
-    def validate_attendance_visits(cls, v, values):
-        if values.get("tier_type") == "attendance" and (v is None or v < 1):
+    @field_validator("min_visits")
+    @classmethod
+    def validate_attendance_visits(cls, v, info: ValidationInfo):
+        if info.data.get("tier_type") == "attendance" and (v is None or v < 1):
             raise ValueError("برای سطح حضور محور، حداقل تعداد حضور باید حداقل ۱ باشد")
         return v or 0
 
@@ -65,9 +68,7 @@ class MembershipLevelOut(BaseModel):
     is_active: bool = True
     created_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class PointsTransactionOut(BaseModel):
@@ -79,9 +80,7 @@ class PointsTransactionOut(BaseModel):
     order_id: Optional[int] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CustomerVisitCreate(BaseModel):
@@ -101,9 +100,7 @@ class CustomerVisitOut(BaseModel):
     notes: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CustomerBase(BaseModel):
@@ -112,7 +109,8 @@ class CustomerBase(BaseModel):
     is_club_member: bool = True
     notes: Optional[str] = None
 
-    @validator("phone")
+    @field_validator("phone")
+    @classmethod
     def validate_phone(cls, v):
         if v is not None and v != "":
             cleaned = "".join([c for c in v if c.isdigit() or c == "+"])
@@ -136,7 +134,8 @@ class CustomerUpdate(BaseModel):
     points: Optional[int] = None
     notes: Optional[str] = None
 
-    @validator("phone")
+    @field_validator("phone")
+    @classmethod
     def validate_phone(cls, v):
         if v is not None and v != "":
             cleaned = "".join([c for c in v if c.isdigit() or c == "+"])
@@ -163,9 +162,7 @@ class CustomerOut(BaseModel):
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CustomerDetailOut(CustomerOut):
@@ -174,9 +171,7 @@ class CustomerDetailOut(CustomerOut):
     recent_sessions: List[Any] = []
     recent_orders: List[Any] = []
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CustomerPointsAdjust(BaseModel):

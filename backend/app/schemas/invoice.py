@@ -1,6 +1,6 @@
 from typing import Optional, List, Any, Literal
 from datetime import datetime
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.customer import CustomerOut
 from app.schemas.table import TableOut
 from app.schemas.user import UserOut
@@ -20,13 +20,15 @@ class InvoicePlayerEntry(BaseModel):
     discount: float = Field(0.0, ge=0.0, description="تخفیف عضویت (درصد یا مبلغ ثابت)")
     finalAmount: Optional[float] = None
 
-    @validator("duration")
+    @field_validator("duration")
+    @classmethod
     def validate_duration_positive(cls, v):
         if v is None or float(v) <= 0:
             raise ValueError("مدت بازی باید بزرگتر از صفر باشد")
         return float(v)
 
-    @validator("hourlyRate")
+    @field_validator("hourlyRate")
+    @classmethod
     def validate_hourly_rate_present(cls, v):
         if v is None or float(v) < 0:
             raise ValueError("نرخ ساعتی نمی‌تواند خالی یا منفی باشد")
@@ -47,9 +49,7 @@ class InvoiceItemOut(BaseModel):
     billable_minutes: Optional[float] = None
     notes: Optional[str] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class InvoicePaymentOut(BaseModel):
     id: int
@@ -61,9 +61,7 @@ class InvoicePaymentOut(BaseModel):
     notes: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class InvoiceOut(BaseModel):
     id: int
@@ -121,9 +119,7 @@ class InvoiceOut(BaseModel):
     payments: List[InvoicePaymentOut] = []
     players: List[Any] = []
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class InvoiceDetailOut(InvoiceOut):
     items: List[InvoiceItemOut] = []
@@ -132,9 +128,7 @@ class InvoiceDetailOut(InvoiceOut):
     participants: List[Any] = []
     players: List[Any] = []
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 class InvoiceItemInput(BaseModel):
     id: Optional[int] = None

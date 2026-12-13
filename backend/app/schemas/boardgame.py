@@ -1,6 +1,6 @@
 from typing import Optional, List, Literal, Any
 from datetime import datetime
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from app.schemas.shelf import ShelfPositionOut
 
 
@@ -13,9 +13,7 @@ class BoardgamePersonnelOut(BaseModel):
     role: Optional[str] = "staff"
     is_active: bool = True
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class BoardgameBase(BaseModel):
@@ -44,9 +42,11 @@ class BoardgameBase(BaseModel):
     )
     is_original: bool = Field(default=True, description="وضعیت اصالت بازی (Original: بله/خیر)")
 
-    @validator("max_players")
-    def validate_players(cls, v, values):
-        if "min_players" in values and values["min_players"] is not None and v < values["min_players"]:
+    @field_validator("max_players")
+    @classmethod
+    def validate_players(cls, v, info: ValidationInfo):
+        min_players = info.data.get("min_players")
+        if min_players is not None and v < min_players:
             raise ValueError("حداکثر بازیکنان نمی‌تواند کمتر از حداقل باشد")
         return v
 
@@ -98,9 +98,7 @@ class BoardgameOut(BoardgameBase):
     created_at: datetime
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class StaffProficiencyOut(BaseModel):
@@ -115,9 +113,7 @@ class BoardgameDetailOut(BoardgameOut):
     current_active_session_id: Optional[int] = None
     qr_svg: Optional[str] = None
 
-    class Config:
-        from_attributes = True
-        orm_mode = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class GoogleSheetsConfigUpdate(BaseModel):

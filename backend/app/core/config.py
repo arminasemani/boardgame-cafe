@@ -1,13 +1,7 @@
 import os
 from typing import List
 
-try:
-    from pydantic_settings import BaseSettings
-except ImportError:
-    try:
-        from pydantic.v1 import BaseSettings
-    except ImportError:
-        from pydantic import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "سامانه مدیریت کافه بردگیم (Boardgame Café System)"
@@ -78,9 +72,6 @@ class Settings(BaseSettings):
     GZIP_MINIMUM_SIZE: int = int(os.getenv("GZIP_MINIMUM_SIZE", "1000"))
     GZIP_COMPRESS_LEVEL: int = int(os.getenv("GZIP_COMPRESS_LEVEL", "6"))
 
-    class Config:
-        case_sensitive = True
-        env_file = ".env"
-        extra = "allow"
+    model_config = SettingsConfigDict(case_sensitive=True, env_file=".env", extra="allow")
 
 settings = Settings()

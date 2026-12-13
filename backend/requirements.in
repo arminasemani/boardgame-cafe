@@ -1,0 +1,29 @@
+# Direct backend dependencies (source of truth).
+#
+# `requirements.txt` is the fully pinned, hash-checked lockfile generated from
+# this file. Do not edit `requirements.txt` by hand; after changing this file,
+# regenerate the lock with:
+#
+#   uv pip compile requirements.in --universal --python-version 3.11 \
+#       --generate-hashes -o requirements.txt
+#
+# The application builds `postgresql+psycopg2` URLs, so psycopg2 is the only
+# PostgreSQL driver it needs. Do not add `psycopg`/`asyncpg` here.
+fastapi>=0.95.0
+uvicorn>=0.22.0
+pydantic>=1.10.4
+pydantic-settings>=2.0.0
+sqlalchemy>=2.0.0,<3.0.0
+psycopg2-binary>=2.9.6
+alembic>=1.11.1
+python-jose>=3.3.0
+passlib>=1.7.4
+bcrypt>=3.2.0,<=4.0.1
+cryptography>=41.0.0
+python-multipart>=0.0.6
+python-dotenv>=1.0.0
+httpx>=0.24.0
+qrcode>=7.4.2
+pillow>=9.5.0
+openpyxl>=3.1.0
+pywin32>=306; sys_platform == "win32"
