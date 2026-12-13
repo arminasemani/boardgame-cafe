@@ -118,7 +118,7 @@ export default function KitchenReceiptHistorySection() {
     switch (st) {
       case 'printed':
       case 'submitted':
-        return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+        return 'bg-teal-100 text-emerald-800 border-emerald-200';
       case 'partial_failed':
         return 'bg-amber-100 text-amber-800 border-amber-200';
       case 'failed':

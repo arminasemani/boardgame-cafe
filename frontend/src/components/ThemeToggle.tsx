@@ -33,7 +33,7 @@ export default function ThemeToggle() {
 
   if (!mounted) {
     return (
-      <div className="w-20 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
+      <div className="w-20 h-9 rounded-lg bg-[var(--bg-subtle)] animate-pulse" />
     );
   }
 
@@ -42,14 +42,14 @@ export default function ThemeToggle() {
       type="button"
       onClick={toggleTheme}
       aria-pressed={isDark}
-      className="px-3 py-1.5 rounded-xl bg-slate-100/90 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-amber-400 transition-all shadow-2xs flex items-center justify-center gap-1.5 text-xs font-bold active:scale-[0.98]"
+      className="px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] border border-[var(--border-default)] text-[var(--text-tertiary)] transition-all flex items-center justify-center gap-1.5 text-xs font-bold active:scale-[0.98]"
       title={isDark ? 'تغییر به حالت روشن (Light Mode)' : 'تغییر به حالت تاریک (Dark Mode)'}
       aria-label="تغییر تم تاریک و روشن"
     >
       <span className="text-base transform transition-transform duration-300 hover:rotate-12 leading-none">
         {isDark ? '☀️' : '🌙'}
       </span>
-      <span className="hidden sm:inline text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+      <span className="hidden sm:inline text-[11px] font-semibold text-[var(--text-tertiary)]">
         {isDark ? 'روشن' : 'تاریک'}
       </span>
     </button>

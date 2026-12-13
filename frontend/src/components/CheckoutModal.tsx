@@ -1001,7 +1001,7 @@ export default function CheckoutModal({
           <div className="space-y-4">
             {/* Session Summary Card */}
             {preview.is_non_boardgame ? (
-              <div className="bg-purple-50/80 rounded-xl p-3.5 border border-purple-200 text-xs space-y-2">
+              <div className="bg-indigo-50/80 rounded-xl p-3.5 border border-purple-200 text-xs space-y-2">
                 <div className="flex justify-between items-center">
                   <span className="text-slate-600 font-bold flex items-center gap-1">
                     <span>☕</span> نوع فاکتور:
@@ -1014,7 +1014,7 @@ export default function CheckoutModal({
                   <span>میز:</span>
                   <span className="font-bold text-slate-800">{table?.name || (preview as any)?.table_name || `میز شماره ${toPersianDigits(preview.table_number || "")}`}</span>
                 </div>
-                <div className="text-[11px] text-purple-900 bg-purple-100/60 p-2 rounded-lg font-medium">
+                <div className="text-[11px] text-purple-900 bg-indigo-100/60 p-2 rounded-lg font-medium">
                   در این حالت فروش سرویس بازی ۰ {currencyLabel()} محاسبه شده و فقط اقلام سفارش کافه تسویه می‌گردند.
                 </div>
               </div>
@@ -1134,7 +1134,7 @@ export default function CheckoutModal({
                               <button
                                 type="button"
                                 onClick={() => openJoinClubForPlayer(p)}
-                                className="py-1 px-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-[11px] font-bold shadow-2xs transition-all flex items-center gap-1"
+                                className="py-1 px-2.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-[11px] font-bold shadow-2xs transition-all flex items-center gap-1"
                               >
                                 <span>⭐</span> عضویت در باشگاه
                               </button>
@@ -1142,7 +1142,7 @@ export default function CheckoutModal({
                           </div>
 
                           {registeringPlayerId === p.id && (
-                            <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2.5 mt-2 animate-fadeIn">
+                            <div className="p-3 bg-teal-50/70 border border-emerald-200 rounded-xl space-y-2.5 mt-2 animate-fadeIn">
                               <div className="text-[11px] font-extrabold text-emerald-950">
                                 ثبت «{p.name}» در باشگاه مشتریان و تخصیص امتیازات:
                               </div>
@@ -1182,7 +1182,7 @@ export default function CheckoutModal({
                                   type="button"
                                   disabled={submittingGuestClub}
                                   onClick={() => handleRegisterGuestClub(p.id)}
-                                  className="py-1 px-3 bg-emerald-800 hover:bg-emerald-900 text-white rounded-lg text-[11px] font-bold shadow-2xs disabled:opacity-50"
+                                  className="py-1 px-3 bg-teal-800 hover:bg-teal-900 text-white rounded-lg text-[11px] font-bold shadow-2xs disabled:opacity-50"
                                 >
                                   {submittingGuestClub ? 'در حال ثبت...' : 'ثبت عضویت و پیوست به فاکتور'}
                                 </button>
@@ -1410,7 +1410,7 @@ export default function CheckoutModal({
             <div className="border-t border-slate-200/60 pt-3 space-y-3">
               <div className={`p-3 rounded-2xl border text-xs flex items-center justify-between transition-all ${
                 isFullSettlement
-                  ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950'
+                  ? 'bg-teal-50/80 border-emerald-300 text-emerald-950'
                   : 'bg-amber-50/80 border-amber-300 text-amber-950'
               }`}>
                 <div>
@@ -1482,7 +1482,7 @@ export default function CheckoutModal({
                                   {p.name || p.player_name}
                                 </span>
                                 {isSettled ? (
-                                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                  <span className="px-1.5 py-0.5 rounded bg-teal-100 text-emerald-800 text-[10px] font-bold">
                                     قبلاً تسویه شده
                                   </span>
                                 ) : (
@@ -1556,7 +1556,7 @@ export default function CheckoutModal({
                                 (فی: {formatPrice(unitP)})
                               </span>
                               {isPaid && (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                <span className="px-1.5 py-0.5 rounded bg-teal-100 text-emerald-800 text-[10px] font-bold">
                                   پرداخت شده
                                 </span>
                               )}
@@ -1632,7 +1632,7 @@ export default function CheckoutModal({
                       <span>🎭</span> خدمات مافیا و رویدادها ({toPersianDigits(selectedGameServiceIds.length)} از {toPersianDigits(allUnpaidGameServices.length)} قلم انتخاب‌شده):
                     </span>
                   </div>
-                  <div className="space-y-1.5 bg-purple-50/50 p-2.5 rounded-2xl border border-purple-200">
+                  <div className="space-y-1.5 bg-indigo-50/50 p-2.5 rounded-2xl border border-purple-200">
                     {preview.game_services_items.map((svc: any) => {
                       const isSelected = selectedGameServiceIds.includes(svc.id);
                       const isPaid = !!svc.is_paid;
@@ -1662,7 +1662,7 @@ export default function CheckoutModal({
                                 </span>
                                 <span className="text-purple-700 font-mono text-[10px]">({toPersianDigits(svc.quantity)} عدد)</span>
                                 {isPaid && (
-                                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                  <span className="px-1.5 py-0.5 rounded bg-teal-100 text-emerald-800 text-[10px] font-bold">
                                     پرداخت شده
                                   </span>
                                 )}
@@ -1745,7 +1745,7 @@ export default function CheckoutModal({
               )}
 
               {/* Targeted Settlement Discount (Boardgame / Cafe / Entire Invoice — Fixed or Percent) */}
-              <div className="p-3 bg-emerald-50/50 border border-emerald-200/80 rounded-xl space-y-2">
+              <div className="p-3 bg-teal-50/50 border border-emerald-200/80 rounded-xl space-y-2">
                 <div className="font-extrabold text-emerald-950 text-xs flex items-center justify-between">
                   <span>🏷️ تخفیف تسویه (مبلغ ثابت یا درصدی)</span>
                   {calculatedCustomDiscount > 0 && (
@@ -1827,7 +1827,7 @@ export default function CheckoutModal({
 
               {/* Points Split & Hours Announcement */}
               {preview.points_to_earn > 0 && (
-                <div className="text-[11px] text-emerald-800 bg-emerald-50 p-2.5 rounded-xl border border-emerald-200 space-y-1 text-center">
+                <div className="text-[11px] text-emerald-800 bg-teal-50 p-2.5 rounded-xl border border-emerald-200 space-y-1 text-center">
                   <div className="font-black">
                     🎉 مجموع امتیاز کسب‌شده فاکتور: {toPersianDigits(preview.points_to_earn)} امتیاز
                   </div>
@@ -2049,7 +2049,7 @@ export default function CheckoutModal({
                 type="button"
                 onClick={() => handleConfirmCheckout(true)}
                 disabled={submitting || (selectedParticipantIds.length === 0 && totalSelectedOrderUnits === 0 && selectedGameServiceIds.length === 0)}
-                className="flex-1 py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs sm:text-sm font-black shadow-md transition-all disabled:opacity-50 flex items-center justify-center gap-1.5 order-1 sm:order-3"
+                className="flex-1 py-2.5 px-4 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs sm:text-sm font-black shadow-md transition-all disabled:opacity-50 flex items-center justify-center gap-1.5 order-1 sm:order-3"
                 title="تسویه حساب و ارسال خودکار برای چاپ فاکتور"
               >
                 <span>🖨️</span>

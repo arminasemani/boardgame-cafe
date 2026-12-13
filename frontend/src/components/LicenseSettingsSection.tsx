@@ -83,14 +83,14 @@ export default function LicenseSettingsSection() {
 
   const statusTone =
     license?.status === 'active'
-      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+      ? 'bg-teal-50 border-emerald-200 text-emerald-800'
       : license?.status === 'clock_tampered'
       ? 'bg-rose-50 border-rose-300 text-rose-800'
       : 'bg-amber-50 border-amber-200 text-amber-800';
 
   const badgeTone =
     license?.status === 'active'
-      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+      ? 'bg-teal-100 text-emerald-800 border-emerald-300'
       : 'bg-rose-100 text-rose-800 border-rose-300';
 
   return (

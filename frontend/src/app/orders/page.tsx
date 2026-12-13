@@ -563,7 +563,7 @@ export default function OrdersPage() {
                     <span className="text-[11px] text-slate-400 font-mono">{formatDateTime(o.created_at)}</span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        o.payment_status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                        o.payment_status === 'paid' ? 'bg-teal-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
                       }`}
                     >
                       {o.payment_status === 'paid' ? 'تسویه‌شده' : 'تسویه‌نشده'}
@@ -704,7 +704,7 @@ export default function OrdersPage() {
               <button
                 type="button"
                 onClick={openAddProductModal}
-                className="py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center gap-1.5"
+                className="py-2.5 px-4 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center gap-1.5"
               >
                 <span>➕</span> افزودن آیتم جدید به منو
               </button>
@@ -989,7 +989,7 @@ export default function OrdersPage() {
               <button
                 type="submit"
                 disabled={addingProduct}
-                className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold disabled:opacity-50"
+                className="flex-1 py-2 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-bold disabled:opacity-50"
               >
                 {addingProduct ? 'در حال ثبت...' : 'ثبت آیتم در منو'}
               </button>

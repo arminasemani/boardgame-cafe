@@ -251,7 +251,7 @@ export default function CustomersPage() {
             type="button"
             onClick={handleExportCustomersExcel}
             disabled={exportingExcel}
-            className="py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 disabled:opacity-50"
+            className="py-2.5 px-4 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 disabled:opacity-50"
           >
             <span>📥</span> {exportingExcel ? 'در حال تولید اکسل...' : 'خروجی اکسل (.xlsx)'}
           </button>
@@ -676,7 +676,7 @@ export default function CustomersPage() {
                           onClick={() => setSelectedTierId(tier.id)}
                           className={`p-3 rounded-xl border text-right cursor-pointer transition-all space-y-1 ${
                             isSelected
-                              ? 'bg-purple-50/90 border-purple-400 text-purple-950 ring-2 ring-purple-400/30 shadow-2xs font-bold'
+                              ? 'bg-indigo-50/90 border-purple-400 text-purple-950 ring-2 ring-purple-400/30 shadow-2xs font-bold'
                               : 'bg-slate-50/60 border-slate-200 text-slate-700 hover:bg-slate-100'
                           }`}
                         >
@@ -762,7 +762,7 @@ export default function CustomersPage() {
                     onClick={() => setPointsAction("add")}
                     className={`py-2 px-3 rounded-xl border text-center font-bold flex items-center justify-center gap-1.5 transition-all ${
                       pointsAction === "add"
-                        ? "bg-emerald-600 text-white border-emerald-600 shadow-2xs"
+                        ? "bg-teal-600 text-white border-emerald-600 shadow-2xs"
                         : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
                     }`}
                   >
@@ -819,7 +819,7 @@ export default function CustomersPage() {
                   type="submit"
                   disabled={submittingPoints}
                   className={`flex-1 py-2 font-bold text-white rounded-xl shadow-2xs transition-all disabled:opacity-50 ${
-                    pointsAction === "add" ? "bg-emerald-600 hover:bg-emerald-700" : "bg-rose-600 hover:bg-rose-700"
+                    pointsAction === "add" ? "bg-teal-600 hover:bg-teal-700" : "bg-rose-600 hover:bg-rose-700"
                   }`}
                 >
                   {submittingPoints ? "در حال ثبت..." : `ثبت ${pointsAction === "add" ? "افزایش" : "کاهش"} امتیاز`}

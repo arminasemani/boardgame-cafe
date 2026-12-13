@@ -499,7 +499,7 @@ export default function ReportsPage() {
                               <td className="py-2 px-3">
                                 <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
                                   <div
-                                    className="bg-emerald-600 h-full rounded-full"
+                                    className="bg-teal-600 h-full rounded-full"
                                     style={{ width: `${rev > 0 ? Math.max(5, pct) : 0}%` }}
                                   />
                                 </div>
@@ -606,7 +606,7 @@ export default function ReportsPage() {
                     type="button"
                     onClick={handleExportCafeItemsExcel}
                     disabled={exportingCafeExcel}
-                    className="py-2 px-3.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                    className="py-2 px-3.5 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
                     title="دانلود فایل اکسل رتبه‌بندی کامل اقلام با تعداد سفارش، مجموع درآمد و سهم کل از فروش"
                   >
                     <span>📥</span>
@@ -650,7 +650,7 @@ export default function ReportsPage() {
                               <div className="flex items-center gap-2">
                                 <div className="w-16 bg-slate-100 h-2 rounded-full overflow-hidden">
                                   <div
-                                    className="bg-emerald-600 h-full rounded-full"
+                                    className="bg-teal-600 h-full rounded-full"
                                     style={{ width: `${Math.max(5, item.percentage_of_cafe_sales || 0)}%` }}
                                   />
                                 </div>
@@ -661,7 +661,7 @@ export default function ReportsPage() {
                             </td>
                             <td className="py-3 px-4 text-center">
                               {item.is_available ? (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-emerald-700 border border-emerald-200">
                                   موجود
                                 </span>
                               ) : (
@@ -724,7 +724,7 @@ export default function ReportsPage() {
                       type="button"
                       onClick={handleExportBoardgamesExcel}
                       disabled={exportingBgExcel}
-                      className="py-2 px-3.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                      className="py-2 px-3.5 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
                       title="دانلود فایل اکسل لیست کامل نشست‌ها و مجموع ساعات بازی شده تمام بردگیم‌ها"
                     >
                       <span>📥</span>
@@ -818,7 +818,7 @@ export default function ReportsPage() {
                     type="button"
                     onClick={handleExportTablesExcel}
                     disabled={exportingTablesExcel}
-                    className="py-2 px-3.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                    className="py-2 px-3.5 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
                     title={normalCafeMode ? "دانلود فایل اکسل کارکرد و فروش میزهای کافه" : "دانلود لیست اکسل تمام میزها به همراه نشست‌های تکمیل‌شده و مجموع ساعات بازی شده"}
                   >
                     <span>📥</span>
@@ -916,7 +916,7 @@ export default function ReportsPage() {
                   type="button"
                   onClick={handleExportBoardgamesExcel}
                   disabled={exportingBgExcel}
-                  className="py-1.5 px-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                  className="py-1.5 px-3 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
                   title="دانلود فایل اکسل لیست کامل نشست‌ها و مجموع ساعات بازی شده تمام بردگیم‌ها"
                 >
                   <span>📥</span>

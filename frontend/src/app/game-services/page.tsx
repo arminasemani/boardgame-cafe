@@ -235,7 +235,7 @@ export default function GameServicesManagementPage() {
                         {item.name}
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className="px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950 text-purple-900 dark:text-purple-300 font-bold text-[10px]">
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-purple-900 dark:text-purple-300 font-bold text-[10px]">
                           {item.category}
                         </span>
                       </td>
@@ -263,7 +263,7 @@ export default function GameServicesManagementPage() {
                           onClick={() => handleToggleActive(item)}
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all ${
                             item.is_active
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                              ? 'bg-teal-50 text-emerald-800 border-emerald-300 hover:bg-teal-100'
                               : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
                           }`}
                         >
@@ -286,7 +286,7 @@ export default function GameServicesManagementPage() {
                             className={`p-1.5 rounded-lg text-xs font-bold transition-all ${
                               item.is_active
                                 ? 'text-amber-600 hover:text-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/40'
-                                : 'text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                                : 'text-emerald-600 hover:text-emerald-800 hover:bg-teal-50 dark:hover:bg-teal-950/40'
                             }`}
                             title={item.is_active ? 'غیرفعال‌سازی این خدمت' : 'فعال‌سازی مجدد این خدمت'}
                           >

@@ -281,7 +281,7 @@ export default function StaffAccountsPage() {
                     <td className="py-3 px-3 font-mono text-slate-600" dir="ltr">{toPersianDigits(emp.phone)}</td>
                     <td className="py-3 px-3 text-slate-700">{getRoleLabel(emp.role)}</td>
                     <td className="py-3 px-3">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${emp.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'}`}>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${emp.is_active ? 'bg-teal-100 text-emerald-800' : 'bg-slate-100 text-slate-500'}`}>
                         {emp.is_active ? 'فعال' : 'غیرفعال'}
                       </span>
                     </td>
@@ -302,7 +302,7 @@ export default function StaffAccountsPage() {
                       <button
                         type="button"
                         onClick={() => openReport(emp)}
-                        className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 rounded-lg font-bold text-[11px]"
+                        className="px-2.5 py-1.5 bg-teal-50 hover:bg-teal-100 text-emerald-900 border border-emerald-200 rounded-lg font-bold text-[11px]"
                       >
                         🖨️ گزارش فاکتورها
                       </button>
@@ -341,7 +341,7 @@ export default function StaffAccountsPage() {
                 <button
                   type="button"
                   onClick={() => openReport(selectedEmp)}
-                  className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 rounded-lg text-xs font-bold"
+                  className="px-3 py-1.5 bg-teal-50 hover:bg-teal-100 text-emerald-900 border border-emerald-200 rounded-lg text-xs font-bold"
                 >
                   🖨️ گزارش دوره‌ای
                 </button>
@@ -393,7 +393,7 @@ export default function StaffAccountsPage() {
                         <td className="py-2 px-2.5">
                           <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                             tx.transaction_type === 'adjustment'
-                              ? 'bg-purple-100 text-purple-900'
+                              ? 'bg-indigo-100 text-purple-900'
                               : 'bg-amber-100 text-amber-900'
                           }`}>
                             {tx.transaction_type === 'adjustment' ? 'تعدیل مدیرکل' : 'تسویه فاکتور'}
@@ -515,7 +515,7 @@ export default function StaffAccountsPage() {
                 <button
                   type="button"
                   onClick={triggerReportPrint}
-                  className="py-2.5 px-5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shadow-md transition-all"
+                  className="py-2.5 px-5 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold shadow-md transition-all"
                 >
                   🖨️ چاپ گزارش (Print)
                 </button>
@@ -711,7 +711,7 @@ export default function StaffAccountsPage() {
                           </tr>
                         ) : (
                           reportData.activities.map((tx, idx) => (
-                            <tr key={tx.id} className={tx.is_edit ? 'bg-purple-50/50 print:bg-transparent' : idx % 2 === 1 ? 'bg-slate-50/60' : 'bg-white'}>
+                            <tr key={tx.id} className={tx.is_edit ? 'bg-indigo-50/50 print:bg-transparent' : idx % 2 === 1 ? 'bg-slate-50/60' : 'bg-white'}>
                               <td className="p-1.5 print:p-1 text-center font-mono border-l border-slate-200 print:border-black">{toPersianDigits(idx + 1)}</td>
                               <td className="p-1.5 print:p-1 text-center font-mono text-[10px] border-l border-slate-200 print:border-black whitespace-nowrap">{toJalaliDisplay(tx.created_at, true)}</td>
                               <td className="p-1.5 print:p-1 text-center border-l border-slate-200 print:border-black">

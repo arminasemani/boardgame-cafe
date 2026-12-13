@@ -43,12 +43,12 @@ export default function ToastContainer() {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className={`pointer-events-auto px-4 py-3 rounded-2xl shadow-elevated backdrop-blur-md border text-xs sm:text-sm font-bold transition-all transform animate-bounce-short flex items-center justify-between gap-3 ${
+          className={`pointer-events-auto px-4 py-3 rounded-lg shadow-elevated backdrop-blur-md border text-xs sm:text-sm font-semibold transition-all transform animate-bounce-short flex items-center justify-between gap-3 ${
             t.type === 'success'
-              ? 'bg-emerald-900/95 text-emerald-50 border-emerald-700/80'
+              ? 'bg-[var(--surface-dark-elevated)] text-[#9fe0c9] border-[rgba(93,184,166,0.45)]'
               : t.type === 'error'
-              ? 'bg-rose-900/95 text-rose-50 border-rose-700/80'
-              : 'bg-slate-900/95 text-slate-50 border-slate-700/80'
+              ? 'bg-[var(--surface-dark-elevated)] text-[#f2b8b8] border-[rgba(198,69,69,0.5)]'
+              : 'bg-[var(--surface-dark-elevated)] text-[#faf9f5] border-[var(--border-strong)]'
           }`}
         >
           <span className="leading-snug">{t.message}</span>

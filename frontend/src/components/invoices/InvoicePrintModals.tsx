@@ -221,7 +221,7 @@ export default function InvoicePrintModals(props: InvoicePrintModalsProps) {
                           <td className="p-1.5 print:p-1 text-center font-bold border-l border-slate-200 print:border-black">
                             {getTableDisplayName(inv.table)}
                             {inv.is_non_boardgame && !normalCafeMode && (
-                              <span className="mr-1 text-[9px] print:text-[6.5pt] px-1 py-0.5 rounded bg-purple-100 text-purple-800 font-bold print:border print:border-black print:bg-transparent print:text-black inline-block">
+                              <span className="mr-1 text-[9px] print:text-[6.5pt] px-1 py-0.5 rounded bg-indigo-100 text-purple-800 font-bold print:border print:border-black print:bg-transparent print:text-black inline-block">
                                 غیر بردگیم
                               </span>
                             )}
@@ -242,7 +242,7 @@ export default function InvoicePrintModals(props: InvoicePrintModalsProps) {
                             {isVoid ? (
                               <span className="px-1 py-0.5 rounded text-[10px] print:text-[7pt] font-bold bg-rose-100 text-rose-800 print:border print:border-black print:bg-transparent print:text-black">باطل</span>
                             ) : inv.status === 'PAID' || inv.payment_status === 'paid' ? (
-                              <span className="px-1 py-0.5 rounded text-[10px] print:text-[7pt] font-bold bg-emerald-100 text-emerald-800 print:border print:border-black print:bg-transparent print:text-black">تسویه</span>
+                              <span className="px-1 py-0.5 rounded text-[10px] print:text-[7pt] font-bold bg-teal-100 text-emerald-800 print:border print:border-black print:bg-transparent print:text-black">تسویه</span>
                             ) : (
                               <span className="px-1 py-0.5 rounded text-[10px] print:text-[7pt] font-bold bg-amber-100 text-amber-800 print:border print:border-black print:bg-transparent print:text-black">{inv.status}</span>
                             )}
@@ -698,7 +698,7 @@ export default function InvoicePrintModals(props: InvoicePrintModalsProps) {
               <button
                 type="button"
                 onClick={() => handleExportSingleInvoiceExcel(viewInvoice)}
-                className="py-2 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs"
+                className="py-2 px-4 bg-teal-700 hover:bg-teal-800 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs"
                 title="دانلود فایل اکسل این فاکتور شامل tblInvoices و tblItems"
               >
                 <span>📥</span> خروجی اکسل

@@ -192,7 +192,7 @@ export default function ShoppingListPage() {
             </button>
             <button
               onClick={() => window.print()}
-              className="py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
+              className="py-2.5 px-4 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
             >
               <span>🖨️</span> چاپ لیست خرید (A4)
             </button>

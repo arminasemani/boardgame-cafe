@@ -801,7 +801,7 @@ export default function SettingsPage() {
               required
               value={toDisplay(memberHourlyRate)}
               onChange={(e) => setMemberHourlyRate(toBase(Number(e.target.value)))}
-              className="w-full px-3 py-2 bg-emerald-50/50 border border-emerald-200 rounded-xl font-mono text-sm font-bold text-emerald-950 text-left"
+              className="w-full px-3 py-2 bg-teal-50/50 border border-emerald-200 rounded-xl font-mono text-sm font-bold text-emerald-950 text-left"
             />
           </div>
 
@@ -940,7 +940,7 @@ export default function SettingsPage() {
               </p>
             </div>
           </div>
-          <span className={`text-xs font-bold px-3 py-1 rounded-full ${taxEnabled ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-slate-100 text-slate-500"}`}>
+          <span className={`text-xs font-bold px-3 py-1 rounded-full ${taxEnabled ? "bg-teal-50 text-emerald-800 border border-emerald-200" : "bg-slate-100 text-slate-500"}`}>
             {taxEnabled ? `فعال (${toPersianDigits(taxPercent)}٪)` : "غیرفعال"}
           </span>
         </div>
@@ -1081,7 +1081,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => openCreatePrinter(true)}
-              className="py-2 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all"
+              className="py-2 px-4 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all"
             >
               <span>🧾</span> افزودن چاپگر حرارتی فاکتور
             </button>
@@ -1089,7 +1089,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Default Invoice Printer Selector */}
-        <div className="mb-4 p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="mb-4 p-4 rounded-2xl bg-teal-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
               <span>🧾</span> چاپگر پیش‌فرض فاکتور (ارسال مستقیم هنگام تسویه)
@@ -1115,7 +1115,7 @@ export default function SettingsPage() {
               type="button"
               onClick={handleSaveDefaultInvoicePrinter}
               disabled={savingDefaultInvoicePrinter}
-              className="py-2 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shadow-xs disabled:opacity-50"
+              className="py-2 px-4 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold shadow-xs disabled:opacity-50"
             >
               {savingDefaultInvoicePrinter ? 'در حال ذخیره...' : 'ذخیره چاپگر فاکتور'}
             </button>
@@ -1154,7 +1154,7 @@ export default function SettingsPage() {
                     </td>
                     <td className="py-2.5 px-3 font-medium">
                       {pr.connection_type === 'network' ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded font-bold">
+                        <span className="inline-flex items-center gap-1 text-emerald-800 bg-teal-50 px-2 py-0.5 rounded font-bold">
                           <span>🌐</span> شبکه (TCP)
                         </span>
                       ) : (
@@ -1189,7 +1189,7 @@ export default function SettingsPage() {
                         onClick={() => handleToggleInvoicePrinterSelected(pr)}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all border ${
                           pr.is_invoice_selected
-                            ? 'bg-emerald-100 text-emerald-950 border-emerald-300'
+                            ? 'bg-teal-100 text-emerald-950 border-emerald-300'
                             : 'bg-slate-100 text-slate-500 border-slate-200'
                         }`}
                         title="کلیک برای تنظیم به عنوان چاپگر حرارتی پیش‌فرض فاکتور"
@@ -1202,7 +1202,7 @@ export default function SettingsPage() {
                         type="button"
                         onClick={() => handleTogglePrinterActive(pr)}
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          pr.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                          pr.is_active ? 'bg-teal-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
                         }`}
                       >
                         {pr.is_active ? 'فعال' : 'غیرفعال'}
@@ -1313,7 +1313,7 @@ export default function SettingsPage() {
                         type="button"
                         onClick={() => handleToggleMethodActive(pm)}
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          pm.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                          pm.is_active ? 'bg-teal-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
                         }`}
                       >
                         {pm.is_active ? 'فعال' : 'غیرفعال'}
@@ -1426,9 +1426,9 @@ export default function SettingsPage() {
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                           isPurchase
-                            ? 'bg-purple-50 text-purple-800 border border-purple-200'
+                            ? 'bg-indigo-50 text-purple-800 border border-purple-200'
                             : isAttendance
-                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            ? 'bg-teal-50 text-emerald-800 border border-emerald-200'
                             : 'bg-blue-50 text-blue-800 border border-blue-200'
                         }`}
                       >
@@ -1438,7 +1438,7 @@ export default function SettingsPage() {
                         type="button"
                         onClick={() => handleToggleTierActive(lvl)}
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          lvl.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                          lvl.is_active ? 'bg-teal-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
                         }`}
                       >
                         {lvl.is_active ? 'فعال' : 'غیرفعال'}

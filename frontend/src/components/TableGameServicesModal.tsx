@@ -126,7 +126,7 @@ export default function TableGameServicesModal({
         {/* Content */}
         <div className="overflow-y-auto flex-1 py-4 space-y-4">
           {/* Add Service Form */}
-          <form onSubmit={handleAddService} className="p-3.5 bg-purple-50/70 border border-purple-200 rounded-xl space-y-3">
+          <form onSubmit={handleAddService} className="p-3.5 bg-indigo-50/70 border border-purple-200 rounded-xl space-y-3">
             <div className="font-bold text-xs text-purple-950 flex items-center gap-1.5">
               <span>➕</span> افزودن خدمت بازی / ورودی به میز:
             </div>
@@ -193,7 +193,7 @@ export default function TableGameServicesModal({
               <button
                 type="submit"
                 disabled={submitting || !selectedServiceId}
-                className="py-1.5 px-4 bg-purple-700 hover:bg-purple-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-2xs"
+                className="py-1.5 px-4 bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-2xs"
               >
                 {submitting ? 'در حال ثبت...' : 'ثبت روی میز'}
               </button>
@@ -206,7 +206,7 @@ export default function TableGameServicesModal({
               <span className="font-extrabold text-xs text-slate-800">
                 خدمات ثبت‌شده روی میز ({toPersianDigits(tableServices.length)} مورد):
               </span>
-              <span className="text-xs font-black text-purple-900 bg-purple-100 px-2 py-0.5 rounded-lg border border-purple-200">
+              <span className="text-xs font-black text-purple-900 bg-indigo-100 px-2 py-0.5 rounded-lg border border-purple-200">
                 جمع کل: {formatPrice(totalServicesPrice)}
               </span>
             </div>
@@ -227,7 +227,7 @@ export default function TableGameServicesModal({
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <span className="font-black text-slate-900">{s.game_service_name}</span>
-                        <span className="px-1.5 py-0.5 rounded-md bg-purple-100 text-purple-900 font-bold text-[10px]">
+                        <span className="px-1.5 py-0.5 rounded-md bg-indigo-100 text-purple-900 font-bold text-[10px]">
                           {toPersianDigits(s.quantity)} عدد
                         </span>
                         {s.participant_name && (

@@ -336,27 +336,27 @@ export default function DashboardPage() {
   return (
     <div className="space-y-6">
       {/* Top Welcome & Quick Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[var(--bg-surface)] p-4 sm:p-5 rounded-xl border border-[var(--border-default)]">
         <div>
-          <h2 className="text-xl font-extrabold text-slate-800">داشبورد زنده {cafeName}</h2>
-          <p className="text-xs text-slate-500 mt-0.5">وضعیت لحظه‌ای میزها، نشست‌های فعال و پذیرش مشتریان</p>
+          <h2 className="font-display font-bold text-2xl text-[var(--text-primary)] tracking-tight">داشبورد زنده {cafeName}</h2>
+          <p className="text-xs text-[var(--text-muted)] mt-1">وضعیت لحظه‌ای میزها، نشست‌های فعال و پذیرش مشتریان</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <Link
             href="/orders"
-            className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
+            className="px-3.5 py-2 bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] border border-[var(--border-default)] text-[var(--text-secondary)] rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5"
           >
             <span>☕</span> ثبت سفارش کافه
           </Link>
           <Link
             href="/reservations"
-            className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
+            className="px-3.5 py-2 bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] border border-[var(--border-default)] text-[var(--text-secondary)] rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5"
           >
             <span>📅</span> ثبت رزرو جدید
           </Link>
           <Link
             href="/customers"
-            className="px-3.5 py-2 bg-amber-800 hover:bg-amber-900 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
+            className="px-3.5 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white rounded-lg text-xs font-semibold transition-all shadow-2xs flex items-center gap-1.5"
           >
             <span>➕</span> عضویت مشتری
           </Link>
@@ -368,10 +368,10 @@ export default function DashboardPage() {
         {kpis.map((kpi, idx) => (
           <div
             key={idx}
-            className={`p-3.5 rounded-2xl border shadow-xs relative overflow-hidden flex flex-col justify-between transition-all ${
+            className={`p-3.5 rounded-xl border relative overflow-hidden flex flex-col justify-between transition-all ${
               (kpi as any).highlight
-                ? 'bg-gradient-to-b from-amber-50 to-orange-50/50 border-amber-300 ring-2 ring-amber-500/10'
-                : 'bg-white border-slate-200'
+                ? 'bg-[var(--brand-surface)] border-[var(--brand-border)] ring-1 ring-[var(--brand-border)]'
+                : 'bg-[var(--bg-surface)] border-[var(--border-default)]'
             }`}
           >
             <div className="flex items-center justify-between mb-2">
@@ -401,11 +401,11 @@ export default function DashboardPage() {
 
       {/* Today Sales & Boardgame Team Share Breakdown Bar */}
       {!isSalon && !normalCafeMode && (
-      <div className="bg-gradient-to-l from-slate-900 via-amber-950 to-slate-900 text-white rounded-2xl p-4 sm:p-5 shadow-sm border border-amber-900/30 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-[var(--surface-dark)] text-white rounded-xl p-4 sm:p-5 border border-[var(--border-strong)] flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <span className="text-xl">💰</span>
-            <span className="font-extrabold text-sm text-amber-200">{isAdmin ? 'تحلیل مالی فروش و سهم تیم بردگیم امروز' : 'خلاصه فروش امروز'}</span>
+            <span className="font-display font-medium text-base text-[#ecc8b8]">{isAdmin ? 'تحلیل مالی فروش و سهم تیم بردگیم امروز' : 'خلاصه فروش امروز'}</span>
           </div>
           <p className="text-xs text-slate-300">
             مجموع فروش امروز: <strong className="text-white font-mono">{formatPrice(stats?.today_revenue || 0)}</strong>
@@ -442,8 +442,8 @@ export default function DashboardPage() {
       <div>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
           <div className="flex items-center gap-2">
-            <h3 className="text-base font-extrabold text-slate-800">چیدمان سالن و وضعیت میزها</h3>
-            <span className="text-xs px-2 py-0.5 bg-slate-200/80 rounded-full font-bold text-slate-700">
+            <h3 className="font-display font-medium text-lg text-[var(--text-primary)]">چیدمان سالن و وضعیت میزها</h3>
+            <span className="text-xs px-2 py-0.5 bg-[var(--bg-muted)] rounded-full font-semibold text-[var(--text-tertiary)]">
               {toPersianDigits(tables.length)} میز
             </span>
           </div>
@@ -458,7 +458,7 @@ export default function DashboardPage() {
             )}
             <div className="hidden md:flex items-center gap-3 text-xs text-slate-500 font-medium">
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> خالی
+                <span className="w-2.5 h-2.5 rounded-full bg-teal-500" /> خالی
               </span>
               {!normalCafeMode && (
                 <span className="flex items-center gap-1">
@@ -466,7 +466,7 @@ export default function DashboardPage() {
                 </span>
               )}
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-purple-500" /> {normalCafeMode ? 'میز فعال' : 'غیر بردگیم'}
+                <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" /> {normalCafeMode ? 'میز فعال' : 'غیر بردگیم'}
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> رزرو
@@ -716,7 +716,7 @@ export default function DashboardPage() {
                           <button
                             type="button"
                             onClick={() => setGameServicesModalTable(t)}
-                            className="py-1 px-1 bg-purple-50 hover:bg-purple-100 text-purple-950 border border-purple-200 rounded-lg text-[9px] font-bold transition-all flex items-center justify-center gap-0.5 shadow-2xs"
+                            className="py-1 px-1 bg-indigo-50 hover:bg-indigo-100 text-purple-950 border border-purple-200 rounded-lg text-[9px] font-bold transition-all flex items-center justify-center gap-0.5 shadow-2xs"
                             title="ثبت خدمات بردگیم، ورودی مافیا یا ایونت"
                           >
                             <span>🎭</span> خدمات
@@ -732,7 +732,7 @@ export default function DashboardPage() {
                           <button
                             type="button"
                             onClick={() => openTransferModal(t)}
-                            className="py-1 px-1.5 bg-purple-50 hover:bg-purple-100 text-purple-950 border border-purple-300 rounded-lg text-[10px] font-bold transition-all flex items-center justify-center gap-0.5 shadow-2xs"
+                            className="py-1 px-1.5 bg-indigo-50 hover:bg-indigo-100 text-purple-950 border border-purple-300 rounded-lg text-[10px] font-bold transition-all flex items-center justify-center gap-0.5 shadow-2xs"
                             title="انتقال اطلاعات جاری نشست به یک میز آماده دیگر"
                           >
                             <span>🔄</span> انتقال
@@ -750,7 +750,7 @@ export default function DashboardPage() {
                             <button
                               type="button"
                               onClick={() => setResumeGameTable(t)}
-                              className="py-1 px-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-lg text-[10px] font-bold transition-all flex items-center justify-center gap-0.5 shadow-2xs"
+                              className="py-1 px-1.5 bg-teal-50 hover:bg-teal-100 text-emerald-900 border border-emerald-300 rounded-lg text-[10px] font-bold transition-all flex items-center justify-center gap-0.5 shadow-2xs"
                               title="ادامه بازی روی میز و از سرگیری تایمر"
                             >
                               <span>▶️</span> ادامه بازی
@@ -762,7 +762,7 @@ export default function DashboardPage() {
 
                     {/* Non-boardgame State Details */}
                     {isNonBoardgame && (
-                      <div className="mt-3 p-3 bg-purple-50/70 rounded-xl border border-purple-200 text-xs space-y-2">
+                      <div className="mt-3 p-3 bg-indigo-50/70 rounded-xl border border-purple-200 text-xs space-y-2">
                         <div className="flex justify-between items-center">
                           <span className="text-slate-600 font-semibold flex items-center gap-1">
                             <span>☕</span> وضعیت میز:
@@ -820,7 +820,7 @@ export default function DashboardPage() {
                           <button
                             type="button"
                             onClick={() => openTransferModal(t)}
-                            className="py-1.5 px-2 bg-white hover:bg-purple-100 text-purple-900 border border-purple-300 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 shadow-2xs"
+                            className="py-1.5 px-2 bg-white hover:bg-indigo-100 text-purple-900 border border-purple-300 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 shadow-2xs"
                             title="انتقال اطلاعات این میز به یک میز آماده دیگر"
                           >
                             <span>🔄</span> انتقال میز
@@ -844,7 +844,7 @@ export default function DashboardPage() {
                         {!normalCafeMode && (
                         <button
                           onClick={() => setStartSessionTable(t)}
-                          className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center justify-center gap-1.5"
+                          className="flex-1 py-2.5 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center justify-center gap-1.5"
                           title="شروع بازی جدید روی این میز"
                         >
                           <span>▶</span> شروع بازی
@@ -853,7 +853,7 @@ export default function DashboardPage() {
                         <button
                           type="button"
                           onClick={() => handleOccupyNonBoardgame(t)}
-                          className="py-2.5 px-3.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center justify-center gap-1.5 shrink-0"
+                          className="py-2.5 px-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center justify-center gap-1.5 shrink-0"
                           title={normalCafeMode ? "باز کردن میز و پذیرش سفارش کافه" : "اشغال میز در حالت غیر بردگیم (پذیرش کافه بدون بازی)"}
                         >
                           <span>☕</span> اشغال میز
@@ -891,7 +891,7 @@ export default function DashboardPage() {
                           <button
                             type="button"
                             onClick={() => setStartSessionTable(t)}
-                            className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center justify-center gap-1.5"
+                            className="flex-1 py-2.5 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center justify-center gap-1.5"
                             title="شروع بازی جدید روی این میز (اقلام کافه به عنوان سفارش مشترک حفظ می‌شوند)"
                           >
                             <span>▶</span> شروع بازی
@@ -903,7 +903,7 @@ export default function DashboardPage() {
                               setCheckoutTable(t);
                               setCheckoutSessionId(t.current_session_id || 0);
                             }}
-                            className="flex-1 py-2.5 px-3 bg-purple-700 hover:bg-purple-800 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center justify-center gap-1.5"
+                            className="flex-1 py-2.5 px-3 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl text-xs font-extrabold transition-all shadow-xs flex items-center justify-center gap-1.5"
                             title="تسویه فاکتور اقلام کافه و بستن میز"
                           >
                             <span>🧾</span> تسویه کافه
@@ -1113,7 +1113,7 @@ export default function DashboardPage() {
                       نوع اتصال: {pr.connection_type === 'os' ? `سیستم‌عامل (${pr.os_printer_name || ''})` : pr.connection_type === 'usb' ? 'USB' : `شبکه (${pr.ip_address || ''})`}
                     </div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                  <span className="px-2 py-0.5 rounded-full bg-teal-100 text-emerald-800 text-[10px] font-bold">
                     آماده چاپ
                   </span>
                 </button>
@@ -1148,7 +1148,7 @@ export default function DashboardPage() {
               </button>
             </div>
 
-            <div className="bg-purple-50/80 border border-purple-200/80 rounded-xl p-3 text-slate-700 space-y-1.5">
+            <div className="bg-indigo-50/80 border border-purple-200/80 rounded-xl p-3 text-slate-700 space-y-1.5">
               {!normalCafeMode && (
                 <div className="font-bold text-purple-950 flex items-center gap-1.5">
                   <span>🎲</span> بازی جاری: {transferSourceTable.current_boardgame_name || 'ثبت‌نشده'}
@@ -1231,7 +1231,7 @@ export default function DashboardPage() {
                   <button
                     type="submit"
                     disabled={submittingTransfer}
-                    className="flex-1 py-2 font-bold text-white bg-purple-700 hover:bg-purple-800 rounded-xl shadow-2xs transition-all disabled:opacity-50"
+                    className="flex-1 py-2 font-bold text-white bg-indigo-700 hover:bg-indigo-800 rounded-xl shadow-2xs transition-all disabled:opacity-50"
                   >
                     {submittingTransfer ? 'در حال انتقال...' : 'تایید و انتقال میز'}
                   </button>

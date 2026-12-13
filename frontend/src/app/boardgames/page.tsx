@@ -347,7 +347,7 @@ export default function BoardgamesPage() {
             }}
             className={`py-2.5 px-3.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${
               sheetsStatus?.sync_enabled
-                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300'
+                ? 'bg-teal-50 hover:bg-teal-100 text-emerald-900 border-emerald-300'
                 : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
             }`}
           >
@@ -539,7 +539,7 @@ export default function BoardgamesPage() {
                       <span
                         className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md ${
                           isOrig
-                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            ? 'bg-teal-50 text-emerald-800 border border-emerald-200'
                             : 'bg-amber-50 text-amber-800 border border-amber-200'
                         }`}
                       >
@@ -805,7 +805,7 @@ export default function BoardgamesPage() {
                         onClick={() => setFormIsOriginal(true)}
                         className={`py-1.5 px-2 rounded-lg font-extrabold text-[11px] transition-all ${
                           formIsOriginal
-                            ? 'bg-emerald-700 text-white shadow-2xs'
+                            ? 'bg-teal-700 text-white shadow-2xs'
                             : 'text-slate-600 hover:bg-slate-100'
                         }`}
                       >
@@ -1110,7 +1110,7 @@ export default function BoardgamesPage() {
 
             {/* Live Connection & Queue Status */}
             {sheetsStatus && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-emerald-50/60 p-3 rounded-xl border border-emerald-200 text-[11px]">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-teal-50/60 p-3 rounded-xl border border-emerald-200 text-[11px]">
                 <div>
                   <span className="text-slate-500 block text-[10px]">وضعیت اعتبارنامه:</span>
                   <strong className={sheetsStatus.has_credentials ? 'text-emerald-800' : 'text-rose-700'}>
@@ -1158,7 +1158,7 @@ export default function BoardgamesPage() {
                 type="button"
                 disabled={syncingSheets}
                 onClick={handlePushToSheets}
-                className="flex-1 py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50"
+                className="flex-1 py-2.5 px-4 bg-teal-700 hover:bg-teal-800 text-white rounded-xl font-bold flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50"
               >
                 <span>📤</span> ارسال فوری همه بازی‌ها به شیت (Push)
               </button>

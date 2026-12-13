@@ -359,7 +359,7 @@ export default function StartSessionModal({
                 </div>
               )}
               {selectedCustomer && (
-                <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex justify-between items-center">
+                <div className="p-2 bg-teal-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex justify-between items-center">
                   <span>
                     مشتری انتخاب‌شده: <strong>{selectedCustomer.name}</strong> ({selectedCustomer.membership_level?.persian_name || 'عادی'})
                   </span>
@@ -401,7 +401,7 @@ export default function StartSessionModal({
               <button
                 type="submit"
                 disabled={loading || !selectedGame}
-                className="flex-2 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-extrabold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                className="flex-2 py-3 px-4 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-sm font-extrabold shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {loading ? 'در حال ثبت...' : 'شروع بازی و فعال‌سازی میز'}
               </button>

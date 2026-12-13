@@ -72,7 +72,7 @@ export default function NormalCafeModeSettingsSection({
           <div
             className={`w-11 h-11 rounded-xl flex items-center justify-center text-2xl shrink-0 border ${
               normalCafeMode
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                ? 'bg-teal-50 border-emerald-200 text-emerald-700'
                 : 'bg-amber-50 border-amber-200 text-amber-700'
             }`}
           >
@@ -86,7 +86,7 @@ export default function NormalCafeModeSettingsSection({
               <span
                 className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${
                   normalCafeMode
-                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                    ? 'bg-teal-100 text-emerald-800 border-emerald-300'
                     : 'bg-slate-100 text-slate-600 border-slate-200'
                 }`}
               >
@@ -106,7 +106,7 @@ export default function NormalCafeModeSettingsSection({
           className={`px-5 py-2.5 rounded-xl text-xs font-extrabold transition-all shadow-xs shrink-0 disabled:opacity-50 ${
             normalCafeMode
               ? 'bg-amber-700 hover:bg-amber-800 text-white'
-              : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+              : 'bg-teal-700 hover:bg-teal-800 text-white'
           }`}
         >
           {checking
@@ -185,7 +185,7 @@ export default function NormalCafeModeSettingsSection({
                 type="button"
                 onClick={handleConfirmToggle}
                 disabled={saving || (targetMode && blockers.length > 0)}
-                className="flex-1 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-extrabold"
+                className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-extrabold"
               >
                 {saving ? 'در حال اعمال...' : 'تأیید و اعمال فوری'}
               </button>

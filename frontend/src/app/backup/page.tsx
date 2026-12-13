@@ -358,7 +358,7 @@ export default function BackupPage() {
 
             {/* Last Export Result */}
             {lastExportResult && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 space-y-3">
+              <div className="bg-teal-50 border border-emerald-200 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center gap-2 text-emerald-900 font-bold text-xs">
                   <span>✅</span> {lastExportResult.message}
                 </div>
@@ -564,7 +564,7 @@ export default function BackupPage() {
 
             {/* Last Import Result */}
             {lastImportResult && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 space-y-3">
+              <div className="bg-teal-50 border border-emerald-200 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center gap-2 text-emerald-900 font-bold text-xs">
                   <span>🎉</span> {lastImportResult.message}
                 </div>

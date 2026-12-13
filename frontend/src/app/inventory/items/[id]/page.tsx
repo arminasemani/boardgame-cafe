@@ -111,12 +111,12 @@ export default function ItemDetailPage() {
   }
 
   const txTypeLabels: Record<string, { label: string; color: string }> = {
-    RECEIPT: { label: 'ورود خرید', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
+    RECEIPT: { label: 'ورود خرید', color: 'bg-teal-100 text-emerald-800 dark:bg-teal-950/60 dark:text-emerald-300' },
     CONSUMPTION: { label: 'مصرف فاکتور کافه', color: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
     REVERSAL: { label: 'بازگشت به انبار (ابطال)', color: 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300' },
     MANUAL_INCREASE: { label: 'افزایش دستی', color: 'bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300' },
     MANUAL_DECREASE: { label: 'کاهش دستی', color: 'bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300' },
-    COUNT_CORRECTION: { label: 'انبارگردانی و اصلاح', color: 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300' },
+    COUNT_CORRECTION: { label: 'انبارگردانی و اصلاح', color: 'bg-indigo-100 text-purple-800 dark:bg-indigo-950/60 dark:text-purple-300' },
     WASTE_SPOILAGE: { label: 'ضایعات و خرابی', color: 'bg-rose-200 text-rose-900 dark:bg-rose-900/60 dark:text-rose-200' },
   };
 
@@ -213,7 +213,7 @@ export default function ItemDetailPage() {
                 ⚠️ کمبود موجودی
               </span>
             ) : (
-              <span className="bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full text-xs font-black">
+              <span className="bg-teal-100 text-emerald-800 px-3 py-1 rounded-full text-xs font-black">
                 ✓ موجودی کافی
               </span>
             )}

@@ -592,8 +592,8 @@ function safeIsoString(val?: any): string {
                     </td>
                     <td className="py-3.5 px-4">
                       {isClockedIn ? (
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 flex items-center gap-1.5 w-fit">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-emerald-800 flex items-center gap-1.5 w-fit">
+                          <span className="w-1.5 h-1.5 rounded-full bg-teal-600 animate-pulse" />
                           حاضر در شیفت
                         </span>
                       ) : (
@@ -621,7 +621,7 @@ function safeIsoString(val?: any): string {
                         ) : (
                           <button
                             onClick={() => handleClockIn(emp.id)}
-                            className="py-1 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-bold border border-emerald-200 transition-colors"
+                            className="py-1 px-2.5 bg-teal-50 hover:bg-teal-100 text-emerald-700 rounded-lg text-xs font-bold border border-emerald-200 transition-colors"
                           >
                             ثبت ورود
                           </button>
@@ -722,7 +722,7 @@ function safeIsoString(val?: any): string {
                             <button
                               type="button"
                               onClick={() => handleRestoreEmployee(emp.id, emp.name)}
-                              className="py-1 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg font-bold"
+                              className="py-1 px-2.5 bg-teal-50 hover:bg-teal-100 text-emerald-700 border border-emerald-200 rounded-lg font-bold"
                             >
                               ♻️ بازیابی
                             </button>
@@ -798,7 +798,7 @@ function safeIsoString(val?: any): string {
               type="button"
               onClick={handleExportShiftsExcel}
               disabled={exportingShifts}
-              className="py-1.5 px-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1 disabled:opacity-50"
+              className="py-1.5 px-3 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1 disabled:opacity-50"
             >
               <span>📥</span> {exportingShifts ? "در حال تولید..." : "خروجی اکسل (.xlsx)"}
             </button>
@@ -848,8 +848,8 @@ function safeIsoString(val?: any): string {
                       </td>
                       <td className="py-3 px-4 font-mono">
                         {isActive ? (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 flex items-center gap-1.5 w-fit">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-emerald-800 flex items-center gap-1.5 w-fit">
+                            <span className="w-1.5 h-1.5 rounded-full bg-teal-600 animate-pulse" />
                             در حال شیفت
                           </span>
                         ) : (

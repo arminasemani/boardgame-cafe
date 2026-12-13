@@ -615,7 +615,7 @@ export default function StockReceiptsPage() {
               </div>
 
               {/* Total & Submit */}
-              <div className="p-4 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="p-4 bg-teal-50 dark:bg-teal-950/30 border border-emerald-200 dark:border-emerald-900 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="text-xs font-bold text-emerald-900 dark:text-emerald-300">
                     مجموع کل فاکتور خرید:
@@ -636,7 +636,7 @@ export default function StockReceiptsPage() {
                   <button
                     type="submit"
                     disabled={savingReceipt}
-                    className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-xs flex items-center gap-1.5"
+                    className="px-6 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl font-bold shadow-xs flex items-center gap-1.5"
                   >
                     {savingReceipt ? 'در حال ثبت رسید...' : '✓ ثبت قطعی فاکتور خرید'}
                   </button>

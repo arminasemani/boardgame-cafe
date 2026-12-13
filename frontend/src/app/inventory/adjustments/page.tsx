@@ -121,9 +121,9 @@ export default function StockAdjustmentsPage() {
   }
 
   const txTypeLabels: Record<string, { label: string; color: string }> = {
-    MANUAL_INCREASE: { label: 'افزایش دستی', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
+    MANUAL_INCREASE: { label: 'افزایش دستی', color: 'bg-teal-100 text-emerald-800 dark:bg-teal-950/60 dark:text-emerald-300' },
     MANUAL_DECREASE: { label: 'کاهش دستی', color: 'bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300' },
-    COUNT_CORRECTION: { label: 'انبارگردانی و شمارش', color: 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300' },
+    COUNT_CORRECTION: { label: 'انبارگردانی و شمارش', color: 'bg-indigo-100 text-purple-800 dark:bg-indigo-950/60 dark:text-purple-300' },
     WASTE_SPOILAGE: { label: 'ضایعات و خرابی', color: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300' },
   };
 

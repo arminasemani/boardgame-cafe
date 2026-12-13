@@ -935,48 +935,56 @@ _POS_HTML = r"""<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>POS سبک کافه</title>
   <style>
-    * { box-sizing: border-box; -webkit-tap-highlight-color: rgba(0,0,0,0.08); }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: rgba(0,0,0,0.06); }
+    html, body { margin: 0; padding: 0; }
     body {
-      margin: 0;
-      padding: 0;
-      font-family: Tahoma, Arial, sans-serif;
-      font-size: 14px;
-      background: #f1f5f9;
-      color: #0f172a;
+      font-family: system-ui, -apple-system, "SF Pro Text", "SF Pro Display", "Segoe UI", Tahoma, Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.47;
+      letter-spacing: -0.01em;
+      background: #f5f5f7;
+      color: #1d1d1f;
       direction: rtl;
+      -webkit-font-smoothing: antialiased;
     }
     .topbar {
-      background: #78350f;
+      background: #000000;
       color: #ffffff;
-      padding: 10px 12px;
+      padding: 8px 16px;
       overflow: hidden;
     }
-    .topbar-title { font-size: 16px; font-weight: bold; float: right; }
+    .topbar-title { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; line-height: 44px; float: right; }
     .topbar-actions { float: left; }
+    .topbar-actions .btn { margin-right: 8px; vertical-align: middle; }
     .btn {
       display: inline-block;
       min-height: 44px;
-      padding: 10px 14px;
-      font-size: 14px;
-      font-weight: bold;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
+      padding: 10px 22px;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      border: 1px solid #d2d2d7;
+      border-radius: 9999px;
       background: #ffffff;
-      color: #0f172a;
+      color: #1d1d1f;
       cursor: pointer;
       text-align: center;
       vertical-align: middle;
       text-decoration: none;
+      transition: transform 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+      -webkit-appearance: none;
+      appearance: none;
     }
-    .btn:disabled { opacity: 0.45; }
-    .btn-primary { background: #92400e; color: #ffffff; border-color: #78350f; }
-    .btn-green { background: #047857; color: #ffffff; border-color: #065f46; }
-    .btn-red { background: #be123c; color: #ffffff; border-color: #9f1239; }
-    .btn-amber { background: #fef3c7; color: #78350f; border-color: #f59e0b; }
-    .btn-sm { min-height: 38px; padding: 6px 10px; font-size: 13px; }
+    .btn:active { transform: scale(0.96); }
+    .btn:disabled { opacity: 0.4; }
+    .btn-primary { background: #0066cc; color: #ffffff; border-color: #0066cc; }
+    .btn-green { background: #a9583e; color: #ffffff; border-color: #a9583e; }
+    .btn-red { background: #c4271f; color: #ffffff; border-color: #c4271f; }
+    .btn-amber { background: #ffffff; color: #0066cc; border-color: #0066cc; }
+    .btn-sm { min-height: 36px; padding: 6px 15px; font-size: 13px; }
     .pos-grid {
       font-size: 0;
-      margin: 0 -4px;
+      margin: 0 -6px;
       direction: rtl;
       text-align: right;
     }
@@ -984,145 +992,161 @@ _POS_HTML = r"""<!DOCTYPE html>
       display: inline-block;
       vertical-align: top;
       width: 48%;
-      margin: 0 1% 8px 1%;
-      min-height: 70px;
-      padding: 10px 8px;
-      border-radius: 10px;
-      font-size: 14px;
+      margin: 0 1% 10px 1%;
+      min-height: 84px;
+      padding: 14px;
+      border-radius: 16px;
+      font-size: 15px;
       font-family: inherit;
       text-align: right;
       white-space: normal;
       word-wrap: break-word;
       overflow-wrap: break-word;
       cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+      -webkit-appearance: none;
+      appearance: none;
     }
+    .cat-card:active, .item-card:active { transform: scale(0.98); }
     .cat-card {
-      background: #fffbeb;
-      border: 2px solid #f59e0b;
-      color: #78350f;
-      font-weight: bold;
+      background: #f5f5f7;
+      border: 1px solid #e0e0e0;
+      color: #1d1d1f;
+      font-weight: 600;
     }
     .item-card {
       background: #ffffff;
-      border: 1px solid #94a3b8;
-      color: #0f172a;
+      border: 1px solid #e0e0e0;
+      color: #1d1d1f;
     }
     .card-title-wrap {
       display: block;
-      font-weight: bold;
-      font-size: 14px;
-      line-height: 1.4;
-      margin-bottom: 6px;
+      font-weight: 600;
+      font-size: 15px;
+      line-height: 1.35;
+      margin-bottom: 8px;
       white-space: normal;
       word-wrap: break-word;
       overflow-wrap: break-word;
     }
     .card-meta-wrap {
       display: block;
-      font-size: 12px;
-      color: #92400e;
-      font-weight: bold;
+      font-size: 13px;
+      color: #6e6e73;
+      font-weight: 400;
       line-height: 1.3;
     }
     @media (min-width: 600px) {
       .cat-card, .item-card {
         width: 31.33%;
-        margin: 0 1% 8px 1%;
+        margin: 0 1% 10px 1%;
       }
     }
     @media (min-width: 860px) {
       .cat-card, .item-card {
         width: 23%;
-        margin: 0 1% 8px 1%;
+        margin: 0 1% 10px 1%;
       }
     }
-    .container { padding: 10px; max-width: 960px; margin: 0 auto; }
+    .container { padding: 16px; max-width: 980px; margin: 0 auto; }
     .card {
       background: #ffffff;
-      border: 1px solid #cbd5e1;
-      border-radius: 10px;
-      padding: 12px;
-      margin-bottom: 10px;
+      border: 1px solid #e0e0e0;
+      border-radius: 18px;
+      padding: 20px;
+      margin-bottom: 14px;
     }
     .draft-card {
-      background: #fffbeb;
-      border: 2px solid #f59e0b;
+      background: #f5f9ff;
+      border: 1px solid #0066cc;
     }
-    .login-box { max-width: 380px; margin: 36px auto; }
-    .field { margin-bottom: 12px; }
-    .field label { display: block; font-weight: bold; margin-bottom: 5px; font-size: 13px; }
+    .login-box { max-width: 400px; margin: 48px auto; }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 13px; color: #1d1d1f; letter-spacing: -0.01em; }
     .input, select {
       width: 100%;
-      min-height: 44px;
-      padding: 8px 10px;
+      min-height: 46px;
+      padding: 11px 16px;
       font-size: 15px;
-      border: 1px solid #94a3b8;
-      border-radius: 8px;
+      border: 1px solid #d2d2d7;
+      border-radius: 12px;
       background: #ffffff;
-      color: #0f172a;
+      color: #1d1d1f;
       font-family: inherit;
+      outline: none;
     }
+    .input:focus, select:focus { border-color: #0066cc; box-shadow: 0 0 0 3px rgba(0,113,227,0.15); }
     .tabs-scroll {
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
       white-space: nowrap;
-      padding: 6px 2px 10px 2px;
-      margin-bottom: 6px;
+      padding: 4px 2px 14px 2px;
+      margin-bottom: 8px;
     }
     .tab-btn {
       display: inline-block;
-      min-height: 42px;
-      padding: 8px 14px;
-      margin-left: 6px;
-      border-radius: 20px;
-      border: 1px solid #cbd5e1;
+      min-height: 40px;
+      padding: 9px 18px;
+      margin-left: 8px;
+      border-radius: 9999px;
+      border: 1px solid #d2d2d7;
       background: #ffffff;
-      color: #334155;
-      font-weight: bold;
-      font-size: 13px;
+      color: #1d1d1f;
+      font-weight: 600;
+      font-size: 14px;
+      letter-spacing: -0.01em;
       cursor: pointer;
+      -webkit-appearance: none;
+      appearance: none;
+      transition: transform 0.12s ease, background-color 0.12s ease, color 0.12s ease;
     }
-    .tab-btn.active { background: #78350f; color: #ffffff; border-color: #78350f; }
-    .tab-btn.unpaid-active { background: #be123c; color: #ffffff; border-color: #9f1239; }
+    .tab-btn:active { transform: scale(0.96); }
+    .tab-btn.active { background: #1d1d1f; color: #ffffff; border-color: #1d1d1f; }
+    .tab-btn.unpaid-active { background: #c4271f; color: #ffffff; border-color: #c4271f; }
     .table-grid { overflow: hidden; }
     .table-card {
       background: #ffffff;
-      border: 2px solid #cbd5e1;
-      border-radius: 10px;
-      padding: 12px;
-      margin-bottom: 10px;
+      border: 1px solid #e0e0e0;
+      border-radius: 18px;
+      padding: 18px;
+      margin-bottom: 12px;
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.12s ease;
     }
-    .table-card.busy { border-color: #e11d48; background: #fff1f2; }
-    .table-card.nbg { border-color: #7c3aed; background: #f5f3ff; }
+    .table-card:active { transform: scale(0.99); }
+    .table-card.busy { border-color: #f0c0bc; background: #fff7f6; }
+    .table-card.nbg { border-color: #ddd0f5; background: #f8f5ff; }
     .badge {
       display: inline-block;
-      padding: 3px 8px;
-      border-radius: 12px;
+      padding: 4px 10px;
+      border-radius: 9999px;
       font-size: 12px;
-      font-weight: bold;
+      font-weight: 600;
+      letter-spacing: -0.01em;
     }
-    .badge-free { background: #d1fae5; color: #065f46; }
-    .badge-busy { background: #ffe4e6; color: #9f1239; }
-    .badge-nbg { background: #ede9fe; color: #5b21b6; }
+    .badge-free { background: #e9f6ee; color: #1d7a4d; }
+    .badge-busy { background: #fdeceb; color: #c4271f; }
+    .badge-nbg { background: #f2edfb; color: #5b2ea6; }
     .msg-bar {
-      padding: 10px 12px;
-      border-radius: 8px;
-      margin-bottom: 10px;
-      font-weight: bold;
-      font-size: 13px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      margin-bottom: 14px;
+      font-weight: 600;
+      font-size: 14px;
       display: none;
     }
-    .msg-ok { background: #d1fae5; color: #065f46; border: 1px solid #10b981; }
-    .msg-err { background: #ffe4e6; color: #9f1239; border: 1px solid #f43f5e; }
+    .msg-ok { background: #e9f6ee; color: #1d7a4d; border: 1px solid #bfe3cd; }
+    .msg-err { background: #fdeceb; color: #c4271f; border: 1px solid #f0c0bc; }
     .row-line {
-      border-bottom: 1px dashed #cbd5e1;
-      padding: 8px 0;
+      border-bottom: 1px solid #f0f0f0;
+      padding: 12px 0;
       overflow: hidden;
     }
     .qty-box { display: inline-block; direction: ltr; }
-    .qty-box button { min-width: 42px; min-height: 42px; font-size: 18px; font-weight: bold; border: 1px solid #94a3b8; background: #f8fafc; border-radius: 6px; }
+    .qty-box button { min-width: 42px; min-height: 42px; font-size: 18px; font-weight: 600; border: 1px solid #d2d2d7; background: #f5f5f7; color: #1d1d1f; border-radius: 12px; cursor: pointer; -webkit-appearance: none; appearance: none; }
+    .qty-box button:active { background: #e8e8ed; }
     .qty-box button:disabled { opacity: 0.35; }
-    .qty-box span { display: inline-block; min-width: 32px; text-align: center; font-weight: bold; font-size: 15px; }
+    .qty-box span { display: inline-block; min-width: 34px; text-align: center; font-weight: 600; font-size: 16px; }
     .clearfix { clear: both; }
   </style>
 </head>
@@ -1141,7 +1165,8 @@ _POS_HTML = r"""<!DOCTYPE html>
 
     <!-- Login View -->
     <div id="loginView" class="card login-box" style="display:none;">
-      <h2 style="margin-top:0;font-size:18px;">ورود به POS سبک</h2>
+      <h2 style="margin:0 0 4px 0;font-size:24px;font-weight:600;letter-spacing:-0.02em;">ورود به POS سبک</h2>
+      <p style="margin:0 0 20px 0;color:#6e6e73;font-size:14px;">برای ادامه وارد حساب کاربری خود شوید.</p>
       <form onsubmit="return doLogin(event)">
         <div class="field">
           <label for="loginUser">نام کاربری</label>
@@ -1157,15 +1182,15 @@ _POS_HTML = r"""<!DOCTYPE html>
 
     <!-- Dashboard View -->
     <div id="dashView" style="display:none;">
-      <div id="userInfoBar" class="card" style="padding:8px 12px;font-size:12px;"></div>
+      <div id="userInfoBar" class="card" style="padding:12px 18px;font-size:13px;color:#6e6e73;border-radius:14px;"></div>
       <div id="tabsBar" class="tabs-scroll"></div>
       <div id="tablesList" class="table-grid"></div>
     </div>
 
     <!-- Table Detail & Action View -->
     <div id="detailView" style="display:none;">
-      <div style="margin-bottom:10px;">
-        <button type="button" class="btn" onclick="backToDash()">→ بازگشت به میزها</button>
+      <div style="margin-bottom:14px;">
+        <button type="button" class="btn btn-sm" onclick="backToDash()">→ بازگشت به میزها</button>
       </div>
       <div id="detailContent"></div>
     </div>
@@ -1420,7 +1445,7 @@ _POS_HTML = r"""<!DOCTYPE html>
       if (!state) return;
       el('userInfoBar').innerHTML =
         'کاربر: <strong>' + esc(state.user.full_name || state.user.username) + '</strong>' +
-        (state.normal_cafe_mode ? ' • <span style="color:#78350f;">حالت کافه نرمال</span>' : '');
+        (state.normal_cafe_mode ? ' • <span style="color:#0066cc;">حالت کافه نرمال</span>' : '');
 
       var unpaidCount = 0;
       var i;
@@ -1463,16 +1488,16 @@ _POS_HTML = r"""<!DOCTYPE html>
             listHtml += '<div style="font-size:13px;margin-bottom:4px;">بازی: <strong>' + esc(t.current_boardgame_name) + '</strong> (' + toFaDigits(t.current_players) + ' نفر)</div>';
           }
           if (t.current_customer_name) {
-            listHtml += '<div style="font-size:12px;color:#475569;margin-bottom:4px;">مشتری: ' + esc(t.current_customer_name) + '</div>';
+            listHtml += '<div style="font-size:12px;color:#6e6e73;margin-bottom:4px;">مشتری: ' + esc(t.current_customer_name) + '</div>';
           }
-          listHtml += '<div style="font-size:14px;font-weight:bold;color:#78350f;">جمع فعلی: ' + fmtPrice(t.current_total) + ' (' + toFaDigits(t.unpaid_orders_count) + ' قلم)</div>';
+          listHtml += '<div style="font-size:14px;font-weight:600;color:#0066cc;">جمع فعلی: ' + fmtPrice(t.current_total) + ' (' + toFaDigits(t.unpaid_orders_count) + ' قلم)</div>';
         } else {
-          listHtml += '<div style="font-size:12px;color:#64748b;">آماده پذیرش — لمس کنید</div>';
+          listHtml += '<div style="font-size:12px;color:#7a7a7a;">آماده پذیرش — لمس کنید</div>';
         }
         listHtml += '</div>';
       }
       if (matched === 0) {
-        listHtml = '<div class="card" style="text-align:center;color:#64748b;">میزی در این بخش یافت نشد.</div>';
+        listHtml = '<div class="card" style="text-align:center;color:#7a7a7a;">میزی در این بخش یافت نشد.</div>';
       }
       el('tablesList').innerHTML = listHtml;
     }
@@ -1550,7 +1575,7 @@ _POS_HTML = r"""<!DOCTYPE html>
       var h = '';
       h += '<div class="card"><strong style="font-size:17px;">' + esc(d.display_name) + '</strong>';
       if (!d.is_active) {
-        h += '<p style="color:#64748b;margin:8px 0;">این میز در حال حاضر خالی است.</p>';
+        h += '<p style="color:#7a7a7a;margin:8px 0;">این میز در حال حاضر خالی است.</p>';
         h += '<div style="margin-top:10px;">';
         h += '<button type="button" class="btn btn-primary" style="width:100%;margin-bottom:8px;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posOccupy(' + d.table_id + ')">باز کردن میز (سفارش کافه)</button>';
         if (!state.normal_cafe_mode && state.boardgames.length > 0) {
@@ -1573,7 +1598,7 @@ _POS_HTML = r"""<!DOCTYPE html>
       var canCancel = !!(state.user && state.user.can_cancel_or_transfer);
       var canDecrement = !!(state.user && state.user.can_decrement_or_delete);
 
-      h += '<div style="margin-top:6px;font-size:13px;">مبلغ کل فعلی: <strong style="color:#92400e;">' + fmtPrice(pv.final_amount || 0) + '</strong></div>';
+      h += '<div style="margin-top:6px;font-size:13px;">مبلغ کل فعلی: <strong style="color:#0066cc;">' + fmtPrice(pv.final_amount || 0) + '</strong></div>';
       if (d.current_boardgame_name && !state.normal_cafe_mode) {
         h += '<div style="margin-top:4px;font-size:13px;">بازی: <strong>' + esc(d.current_boardgame_name) + '</strong>' + (d.is_game_stopped ? ' <span class="badge badge-busy">متوقف‌شده</span>' : '') + '</div>';
       }
@@ -1583,7 +1608,7 @@ _POS_HTML = r"""<!DOCTYPE html>
       if (!state.normal_cafe_mode) {
         h += '<div class="card">';
         if (d.current_session_id && d.is_game_stopped) {
-          h += '<div style="font-size:13px;margin-bottom:8px;color:#9f1239;font-weight:bold;">بازی این میز متوقف شده است (ساعت فعلی حفظ شده).</div>';
+          h += '<div style="font-size:13px;margin-bottom:8px;color:#c4271f;font-weight:600;">بازی این میز متوقف شده است (ساعت فعلی حفظ شده).</div>';
           h += '<button type="button" class="btn btn-green" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posResumeGame(' + d.table_id + ')">ادامه بازی</button>';
         } else if (d.current_session_id) {
           h += '<button type="button" class="btn btn-amber" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posStopGame(' + d.table_id + ')">توقف بازی (میز باز بماند)</button>';
@@ -1631,11 +1656,11 @@ _POS_HTML = r"""<!DOCTYPE html>
         }
         h += '</div>';
         if (shownItems === 0) {
-          h += '<div style="color:#64748b;padding:8px 0;">کالایی یافت نشد.</div>';
+          h += '<div style="color:#7a7a7a;padding:8px 0;">کالایی یافت نشد.</div>';
         }
       } else {
         if (cats.length === 0) {
-          h += '<div style="color:#64748b;">دسته‌بندی فعالی یافت نشد.</div>';
+          h += '<div style="color:#7a7a7a;">دسته‌بندی فعالی یافت نشد.</div>';
         } else {
           h += '<div class="pos-grid">';
           for (var ci2 = 0; ci2 < cats.length; ci2++) {
@@ -1657,12 +1682,12 @@ _POS_HTML = r"""<!DOCTYPE html>
 
       // 2. Pending Local Draft + Explicit "ارسال به سرور" Button
       if (hasPendingDraft()) {
-        h += '<div class="card draft-card"><div style="font-weight:bold;margin-bottom:8px;color:#78350f;">پیش‌نویس سفارش (ارسال‌نشده به سرور)</div>';
+        h += '<div class="card draft-card"><div style="font-weight:600;margin-bottom:8px;color:#0066cc;">پیش‌نویس سفارش (ارسال‌نشده به سرور)</div>';
         for (var di = 0; di < pendingNewItems.length; di++) {
           var dn = pendingNewItems[di];
           h += '<div class="row-line">';
           h += '<div><strong>' + esc(dn.name) + '</strong> — ' + fmtPrice(dn.unit_price * dn.quantity) + '</div>';
-          if (dn.notes) h += '<div style="font-size:12px;color:#92400e;">توضیح: ' + esc(dn.notes) + '</div>';
+          if (dn.notes) h += '<div style="font-size:12px;color:#6e6e73;">توضیح: ' + esc(dn.notes) + '</div>';
           h += '<div style="margin-top:6px;"><span class="qty-box">';
           h += '<button type="button" onclick="stepDraftNew(' + di + ',-1)">−</button>';
           h += '<span>' + toFaDigits(dn.quantity) + '</span>';
@@ -1681,8 +1706,8 @@ _POS_HTML = r"""<!DOCTYPE html>
       }
 
       if (lastKitchenError) {
-        h += '<div class="card" style="border-color:#f43f5e;background:#fff1f2;">';
-        h += '<div style="color:#9f1239;font-weight:bold;margin-bottom:8px;">' + esc(lastKitchenError) + '</div>';
+        h += '<div class="card" style="border-color:#f0c0bc;background:#fdeceb;">';
+        h += '<div style="color:#c4271f;font-weight:600;margin-bottom:8px;">' + esc(lastKitchenError) + '</div>';
         h += '<button type="button" class="btn btn-amber" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posRetryKitchenPrint(' + d.table_id + ')">تلاش مجدد چاپ آشپزخانه</button>';
         h += '</div>';
       }
@@ -1694,7 +1719,7 @@ _POS_HTML = r"""<!DOCTYPE html>
         if (!orders[oi].is_paid) unpaidOrders.push(orders[oi]);
       }
       if (unpaidOrders.length === 0) {
-        h += '<div style="color:#64748b;">سفارش ثبت‌شده‌ای وجود ندارد.</div>';
+        h += '<div style="color:#7a7a7a;">سفارش ثبت‌شده‌ای وجود ندارد.</div>';
       } else {
         for (var ui = 0; ui < unpaidOrders.length; ui++) {
           var it = unpaidOrders[ui];
@@ -1704,7 +1729,7 @@ _POS_HTML = r"""<!DOCTYPE html>
           var disableMinus = (!canDecrement && displayQ <= committedQ) || (canDecrement && displayQ <= 0);
           h += '<div class="row-line">';
           h += '<div style="font-weight:bold;">' + esc(it.product_name || it.title) + ' — ' + toFaDigits(displayQ) + ' عدد (' + fmtPrice(it.total_price) + ')</div>';
-          if (it.notes) h += '<div style="font-size:12px;color:#92400e;">توضیح: ' + esc(it.notes) + '</div>';
+          if (it.notes) h += '<div style="font-size:12px;color:#6e6e73;">توضیح: ' + esc(it.notes) + '</div>';
           h += '<div style="margin-top:6px;">';
           h += '<span class="qty-box">';
           h += '<button type="button" ' + (disableMinus ? 'disabled="disabled"' : '') + ' onclick="stepCommittedQty(' + it.order_id + ',' + it.id + ',' + committedQ + ',-1,\'' + esc(it.product_name || it.title).replace(/'/g, "\\'") + '\')">−</button>';

@@ -592,7 +592,7 @@ export default function TablesPage() {
                         {statusCfg.label}
                       </span>
                     ) : isNonBoardgame ? (
-                      <span className="text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-900 border border-purple-300">
+                      <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-100 text-purple-900 border border-purple-300">
                         غیر بردگیم
                       </span>
                     ) : (
@@ -689,7 +689,7 @@ export default function TablesPage() {
                                   }`}
                                 >
                                   <div className="flex items-center gap-2">
-                                    <span className={`w-2 h-2 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                                    <span className={`w-2 h-2 rounded-full ${isActive ? 'bg-teal-500' : 'bg-slate-400'}`} />
                                     <span className="font-bold text-slate-800">{p.name}</span>
                                     {p.customer_id && (
                                       <span className="text-[9px] bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded-full font-bold">
@@ -702,7 +702,7 @@ export default function TablesPage() {
                                       ورود: {formatDateTime(p.join_time)}
                                     </span>
                                     {isActive ? (
-                                      <span className="text-emerald-700 font-bold bg-emerald-50 px-1 rounded">
+                                      <span className="text-emerald-700 font-bold bg-teal-50 px-1 rounded">
                                         فعال
                                       </span>
                                     ) : (
@@ -746,7 +746,7 @@ export default function TablesPage() {
                         <button
                           type="button"
                           onClick={() => setGameServicesModalTable(t)}
-                          className="py-2 px-3 bg-white hover:bg-purple-50 text-purple-900 border border-purple-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
+                          className="py-2 px-3 bg-white hover:bg-indigo-50 text-purple-900 border border-purple-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
                           title="ثبت خدمات بازی، ورودی مافیا و ایونت‌ها"
                         >
                           <span>🎭</span> خدمات مافیا/ایونت ({toPersianDigits(t.game_services_count || 0)})
@@ -754,7 +754,7 @@ export default function TablesPage() {
                         <button
                           type="button"
                           onClick={() => setCafeOrdersModalTable(t)}
-                          className="py-2 px-3 bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
+                          className="py-2 px-3 bg-white hover:bg-teal-50 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
                           title="ویرایش و افزودن اقلام سفارش کافه برای این میز"
                         >
                           <span>☕</span> اقلام کافه ({toPersianDigits(t.unpaid_orders_count)})
@@ -773,7 +773,7 @@ export default function TablesPage() {
                           <button
                             type="button"
                             onClick={() => setResumeGameTable(t)}
-                            className="py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
+                            className="py-2 px-3 bg-teal-50 hover:bg-teal-100 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
                             title="ادامه بازی روی میز و از سرگیری تایمر"
                           >
                             <span>▶️</span> ادامه بازی
@@ -806,7 +806,7 @@ export default function TablesPage() {
                         <button
                           type="button"
                           onClick={() => openTransferModal(t)}
-                          className="col-span-2 py-2 px-3 bg-white hover:bg-purple-50 text-purple-900 border border-purple-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
+                          className="col-span-2 py-2 px-3 bg-white hover:bg-indigo-50 text-purple-900 border border-purple-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
                           title="انتقال تمام اطلاعات جاری نشست به یک میز آماده دیگر"
                         >
                           <span>🔄</span> انتقال میز به میز آماده دیگر
@@ -826,7 +826,7 @@ export default function TablesPage() {
                   {/* Non-boardgame Cafe Session Card */}
                   {isNonBoardgame && (
                     <div className="space-y-3.5 my-2">
-                      <div className="p-3 bg-purple-50/80 rounded-xl border border-purple-200 text-xs space-y-2">
+                      <div className="p-3 bg-indigo-50/80 rounded-xl border border-purple-200 text-xs space-y-2">
                         <div className="flex justify-between items-center">
                           <span className="text-slate-600 font-semibold flex items-center gap-1.5">
                             <span>☕</span> وضعیت میز:
@@ -847,7 +847,7 @@ export default function TablesPage() {
                         <button
                           type="button"
                           onClick={() => setCafeOrdersModalTable(t)}
-                          className="py-2 px-3 bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
+                          className="py-2 px-3 bg-white hover:bg-teal-50 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
                           title="ویرایش و افزودن اقلام سفارش کافه برای این میز"
                         >
                           <span>☕</span> اقلام کافه ({toPersianDigits(t.unpaid_orders_count || 0)})
@@ -855,7 +855,7 @@ export default function TablesPage() {
                         <button
                           type="button"
                           onClick={() => setStartSessionTable(t)}
-                          className="py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
+                          className="py-2 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
                           title="تبدیل میز به بردگیم و شروع بازی"
                         >
                           <span>▶</span> شروع بازی
@@ -863,7 +863,7 @@ export default function TablesPage() {
                         <button
                           type="button"
                           onClick={() => openTransferModal(t)}
-                          className="col-span-2 py-2 px-3 bg-white hover:bg-purple-50 text-purple-900 border border-purple-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
+                          className="col-span-2 py-2 px-3 bg-white hover:bg-indigo-50 text-purple-900 border border-purple-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs"
                           title="انتقال تمام اطلاعات جاری این میز به یک میز آماده دیگر"
                         >
                           <span>🔄</span> انتقال میز به میز آماده دیگر
@@ -878,14 +878,14 @@ export default function TablesPage() {
                     <div className="flex gap-2">
                       <button
                         onClick={() => setStartSessionTable(t)}
-                        className="flex-1 py-3 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold shadow-xs transition-all flex items-center justify-center gap-1.5"
+                        className="flex-1 py-3 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-extrabold shadow-xs transition-all flex items-center justify-center gap-1.5"
                       >
                         <span>▶</span> شروع بازی جدید
                       </button>
                       <button
                         type="button"
                         onClick={() => handleOccupyNonBoardgame(t)}
-                        className="py-3 px-3 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-extrabold shadow-xs transition-all flex items-center justify-center gap-1.5"
+                        className="py-3 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-extrabold shadow-xs transition-all flex items-center justify-center gap-1.5"
                         title="اشغال میز برای سرویس کافه بدون بردگیم"
                       >
                         <span>🪑</span> اشغال میز
@@ -898,7 +898,7 @@ export default function TablesPage() {
                           setCheckoutTable(t);
                           setCheckoutSessionId(t.current_session_id || -t.id);
                         }}
-                        className="flex-1 py-3 px-4 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-extrabold shadow-xs transition-all flex items-center justify-center gap-2"
+                        className="flex-1 py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-extrabold shadow-xs transition-all flex items-center justify-center gap-2"
                       >
                         <span>🧾</span> تسویه فاکتور کافه
                       </button>
@@ -1426,7 +1426,7 @@ export default function TablesPage() {
               </button>
             </div>
 
-            <div className="bg-purple-50/80 border border-purple-200/80 rounded-xl p-3 text-slate-700 space-y-1.5">
+            <div className="bg-indigo-50/80 border border-purple-200/80 rounded-xl p-3 text-slate-700 space-y-1.5">
               <div className="font-bold text-purple-950 flex items-center gap-1.5">
                 <span>🎲</span> بازی جاری: {transferSourceTable.current_boardgame_name || 'ثبت‌نشده'}
               </div>
@@ -1491,7 +1491,7 @@ export default function TablesPage() {
                   <button
                     type="submit"
                     disabled={submittingTransfer}
-                    className="flex-1 py-2 font-bold text-white bg-purple-700 hover:bg-purple-800 rounded-xl shadow-2xs transition-all disabled:opacity-50"
+                    className="flex-1 py-2 font-bold text-white bg-indigo-700 hover:bg-indigo-800 rounded-xl shadow-2xs transition-all disabled:opacity-50"
                   >
                     {submittingTransfer ? 'در حال انتقال...' : 'تایید و انتقال میز'}
                   </button>

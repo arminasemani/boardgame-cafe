@@ -54,16 +54,16 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-[80vh] flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-elevated border border-slate-200/80 dark:border-slate-800 p-6 sm:p-8 max-w-md w-full transition-colors">
+      <div className="bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] shadow-soft p-6 sm:p-8 max-w-md w-full transition-colors">
         {/* Logo and Cafe Branding */}
         <div className="text-center mb-8">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-amber-600 via-amber-500 to-rose-500 mx-auto flex items-center justify-center text-3xl shadow-md ring-4 ring-amber-500/15 mb-4 text-white">
+          <div className="w-16 h-16 rounded-xl bg-claude-coral mx-auto flex items-center justify-center text-3xl shadow-2xs ring-1 ring-black/5 mb-4 text-white">
             🎲
           </div>
-          <h1 className="text-2xl font-black text-slate-900 dark:text-slate-50 tracking-tight">
+          <h1 className="font-display font-medium text-3xl text-[var(--text-primary)] tracking-tight leading-tight">
             ورود به سامانه کافه بردگیم
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 font-medium">
+          <p className="text-xs text-[var(--text-muted)] mt-2 font-medium leading-relaxed">
             مدیریت هوشمند میزها، بازی‌ها، سفارشات و باشگاه مشتریان
           </p>
         </div>
@@ -71,7 +71,7 @@ export default function LoginPage() {
         {/* Login Form */}
         <form onSubmit={handleSubmit} className="space-y-5" noValidate>
           <div>
-            <label htmlFor="login-username" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="login-username" className="block text-xs font-semibold text-[var(--text-tertiary)] mb-1.5">
               نام کاربری
             </label>
             <input
@@ -88,12 +88,12 @@ export default function LoginPage() {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="admin"
-              className="w-full px-4 py-3 text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all text-left font-mono"
+              className="w-full px-4 py-3 text-sm bg-[var(--bg-subtle)] border border-[var(--border-default)] text-[var(--text-primary)] rounded-lg focus:bg-[var(--bg-elevated)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] focus:border-[var(--brand-primary)] transition-all text-left font-mono"
             />
           </div>
 
           <div>
-            <label htmlFor="login-password" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="login-password" className="block text-xs font-semibold text-[var(--text-tertiary)] mb-1.5">
               رمز عبور
             </label>
             <div className="relative">
@@ -111,12 +111,12 @@ export default function LoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full pl-4 pr-11 py-3 text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all text-left font-mono"
+                className="w-full pl-4 pr-11 py-3 text-sm bg-[var(--bg-subtle)] border border-[var(--border-default)] text-[var(--text-primary)] rounded-lg focus:bg-[var(--bg-elevated)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] focus:border-[var(--brand-primary)] transition-all text-left font-mono"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute inset-y-0 right-0 px-3.5 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-sm focus:outline-none"
+                className="absolute inset-y-0 right-0 px-3.5 flex items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] text-sm focus:outline-none"
                 aria-label={showPassword ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'}
                 title={showPassword ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'}
               >
@@ -128,7 +128,7 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3.5 px-4 bg-gradient-to-l from-amber-700 to-amber-800 hover:from-amber-800 hover:to-amber-900 dark:from-amber-600 dark:to-amber-700 dark:hover:from-amber-500 dark:hover:to-amber-600 text-white rounded-xl text-sm font-extrabold shadow-md hover:shadow-lg transition-all active:scale-[0.99] disabled:opacity-50"
+            className="w-full py-3.5 px-4 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white rounded-lg text-sm font-semibold shadow-2xs transition-all active:scale-[0.99] disabled:opacity-50"
           >
             {loading ? 'در حال بررسی اعتبار...' : 'ورود به داشبورد مدیریت'}
           </button>

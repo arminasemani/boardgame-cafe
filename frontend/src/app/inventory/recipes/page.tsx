@@ -275,7 +275,7 @@ export default function RecipesPage() {
                       <span
                         className={`font-black px-2 py-0.5 rounded-md text-[11px] ${
                           isGoodMargin
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            ? 'bg-teal-100 text-emerald-800 dark:bg-teal-950/60 dark:text-emerald-300'
                             : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                         }`}
                       >

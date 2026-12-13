@@ -50,7 +50,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className={`${vazirmatn.variable} bg-slate-50 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 min-h-screen flex flex-col font-vazir antialiased selection:bg-amber-500/20 selection:text-amber-900 dark:selection:text-amber-200 transition-colors duration-200`}>
+      <body className={`${vazirmatn.variable} bg-[var(--bg-canvas)] text-[var(--text-primary)] min-h-screen flex flex-col font-vazir antialiased transition-colors duration-200`}>
         <SettingsProvider>
           <Header />
           <div className="flex-1 flex w-full">

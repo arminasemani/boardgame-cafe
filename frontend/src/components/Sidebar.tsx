@@ -66,11 +66,11 @@ export default function Sidebar() {
   return (
     <aside
       aria-label="منوی ناوبری اصلی"
-      className="hidden lg:flex flex-col w-64 bg-white dark:bg-slate-900 border-l border-slate-200/80 dark:border-slate-800/80 min-h-[calc(100vh-65px)] p-4 shrink-0 shadow-xs transition-colors"
+      className="hidden lg:flex flex-col w-64 bg-[var(--bg-surface)] border-l border-[var(--border-default)] min-h-[calc(100vh-65px)] p-4 shrink-0 transition-colors"
     >
       <div className="space-y-6 flex-1">
         <div>
-          <div className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider px-3 mb-2">
+          <div className="text-[11px] font-bold text-[var(--text-faint)] uppercase tracking-wider px-3 mb-2">
             عملیات روزمره کافه
           </div>
           <nav className="space-y-1">
@@ -81,10 +81,10 @@ export default function Sidebar() {
                   key={item.href}
                   href={item.href}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all duration-150 ${
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition-all duration-150 ${
                     isActive
-                      ? 'bg-amber-500/12 dark:bg-amber-500/15 text-amber-900 dark:text-amber-300 border border-amber-500/25 shadow-2xs font-bold'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'bg-[var(--brand-surface)] text-[var(--brand-text)] border border-[var(--brand-border)] font-bold'
+                      : 'text-[var(--text-tertiary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <span className="text-lg leading-none">{item.icon}</span>
@@ -98,9 +98,9 @@ export default function Sidebar() {
         {/* Inventory Navigation (ONLY accessible to Super Admin) */}
         {isSuper && (
           <div>
-            <div className="text-[11px] font-bold text-amber-700 dark:text-amber-400 uppercase tracking-wider px-3 mb-2 flex items-center justify-between">
+            <div className="text-[11px] font-bold text-[var(--brand-text)] uppercase tracking-wider px-3 mb-2 flex items-center justify-between">
               <span>انبارداری و مواد اولیه</span>
-              <span className="text-[9px] bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/60 dark:border-amber-700/50 px-1.5 py-0.5 rounded-full font-bold">
+              <span className="text-[9px] bg-[var(--brand-surface)] text-[var(--brand-text)] border border-[var(--brand-border)] px-1.5 py-0.5 rounded-full font-bold">
                 مدیرکل
               </span>
             </div>
@@ -112,10 +112,10 @@ export default function Sidebar() {
                     key={item.href}
                     href={item.href}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition-all duration-150 ${
+                    className={`flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-semibold transition-all duration-150 ${
                       isActive
-                        ? 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200 border border-amber-500/30 shadow-2xs font-bold'
-                        : 'text-slate-600 dark:text-slate-400 hover:bg-amber-50/60 dark:hover:bg-slate-800/70 hover:text-amber-950 dark:hover:text-slate-100'
+                        ? 'bg-[var(--brand-surface)] text-[var(--brand-text)] border border-[var(--brand-border)] font-bold'
+                        : 'text-[var(--text-tertiary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <span className="text-base leading-none">{item.icon}</span>
@@ -129,7 +129,7 @@ export default function Sidebar() {
 
         {isMgmt && (
           <div>
-            <div className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider px-3 mb-2">
+            <div className="text-[11px] font-bold text-[var(--text-faint)] uppercase tracking-wider px-3 mb-2">
               مدیریت و گزارشات
             </div>
             <nav className="space-y-1">
@@ -140,10 +140,10 @@ export default function Sidebar() {
                     key={item.href}
                     href={item.href}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all duration-150 ${
+                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition-all duration-150 ${
                       isActive
-                        ? 'bg-amber-500/12 dark:bg-amber-500/15 text-amber-900 dark:text-amber-300 border border-amber-500/25 shadow-2xs font-bold'
-                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
+                        ? 'bg-[var(--brand-surface)] text-[var(--brand-text)] border border-[var(--brand-border)] font-bold'
+                        : 'text-[var(--text-tertiary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <span className="text-lg leading-none">{item.icon}</span>
@@ -156,9 +156,9 @@ export default function Sidebar() {
         )}
       </div>
 
-      <div className="mt-auto pt-4 border-t border-slate-100 dark:border-slate-800">
-        <div className="p-3.5 bg-amber-50/70 dark:bg-amber-950/30 rounded-xl border border-amber-200/70 dark:border-amber-800/40 text-xs text-amber-900 dark:text-amber-200/90 leading-relaxed">
-          <div className="font-bold flex items-center gap-1.5 mb-1 text-amber-950 dark:text-amber-200">
+      <div className="mt-auto pt-4 border-t border-[var(--border-subtle)]">
+        <div className="p-3.5 bg-[var(--brand-surface)] rounded-lg border border-[var(--brand-border)] text-xs text-[var(--brand-text)] leading-relaxed">
+          <div className="font-bold flex items-center gap-1.5 mb-1 text-[var(--brand-text)]">
             <span>💡</span> راهنمای سریع پرسنل:
           </div>
           {normalCafeMode ? 'برای پذیرش مشتری روی هر میز، کافیست روی کارت میز کلیک کرده و میز را باز کنید.' : 'برای شروع بازی روی هر میز، کافیست روی کارت میز کلیک کنید و در ۳ کلیک بازی را فعال نمایید.'}

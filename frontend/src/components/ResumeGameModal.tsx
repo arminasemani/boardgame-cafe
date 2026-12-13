@@ -275,7 +275,7 @@ export default function ResumeGameModal({
                               isSelected
                                 ? 'bg-white/20 text-white'
                                 : isAvailable
-                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400'
+                                ? 'bg-teal-50 text-emerald-700 dark:bg-teal-950 dark:text-emerald-400'
                                 : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
                             }`}
                           >

@@ -125,7 +125,7 @@ export default function InventoryDashboardPage() {
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs transition-colors">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-400 dark:text-slate-500">ارزش کل موجودی انبار</span>
-            <span className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center text-lg">
+            <span className="w-9 h-9 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center text-lg">
               💰
             </span>
           </div>

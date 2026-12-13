@@ -517,7 +517,7 @@ export default function TableCafeOrdersModal({
               <button
                 type="submit"
                 disabled={addingItem || !selectedProductId}
-                className="py-2 px-5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-xs transition-all disabled:opacity-50 flex items-center gap-1.5"
+                className="py-2 px-5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl font-bold shadow-xs transition-all disabled:opacity-50 flex items-center gap-1.5"
               >
                 <span>➕</span> {addingItem ? 'در حال ثبت...' : 'افزودن به سفارش میز'}
               </button>
@@ -568,9 +568,9 @@ export default function TableCafeOrdersModal({
                     <span className="font-bold text-slate-900">{d.title}</span>
                     <span className={`text-[11px] font-black px-2 py-0.5 rounded font-mono ${
                       d.change_type === 'added'
-                        ? 'bg-emerald-100 text-emerald-900'
+                        ? 'bg-teal-100 text-emerald-900'
                         : d.change_type === 'increased'
-                        ? 'bg-emerald-50 text-emerald-800'
+                        ? 'bg-teal-50 text-emerald-800'
                         : d.change_type === 'cancelled'
                         ? 'bg-rose-100 text-rose-900'
                         : 'bg-amber-50 text-amber-900'
@@ -591,7 +591,7 @@ export default function TableCafeOrdersModal({
                 type="button"
                 disabled={kitchenConfirmModal.dispatching}
                 onClick={() => executeKitchenChoice(true)}
-                className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-xs transition-all disabled:opacity-50 text-xs"
+                className="w-full py-2.5 px-4 bg-teal-700 hover:bg-teal-800 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-xs transition-all disabled:opacity-50 text-xs"
               >
                 <span>🖨️</span>
                 <span>ارسال به آشپزخانه (چاپ فیش تغییرات و بستن)</span>

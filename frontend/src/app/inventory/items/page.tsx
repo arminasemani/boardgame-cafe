@@ -365,7 +365,7 @@ export default function InventoryItemsPage() {
                             کمبود
                           </span>
                         ) : (
-                          <span className="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                          <span className="bg-teal-100 dark:bg-teal-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900 px-2 py-0.5 rounded-full text-[10px] font-bold">
                             عادی
                           </span>
                         )}

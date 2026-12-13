@@ -305,10 +305,10 @@ table td {
 }
 
 /* Emerald / Teal Status Surfaces (Available / Success / Active) */
-.dark .bg-emerald-50,
-.dark .bg-emerald-50\/70,
-.dark .bg-emerald-50\/80,
-.dark .bg-emerald-100,
+.dark .bg-teal-50,
+.dark .bg-teal-50\/70,
+.dark .bg-teal-50\/80,
+.dark .bg-teal-100,
 .dark .bg-teal-50,
 .dark .bg-teal-100 {
   background-color: rgba(6, 78, 59, 0.35) !important;
@@ -356,13 +356,13 @@ table td {
 }
 
 /* Purple Status Surfaces (Non-Boardgame / VIP / No-show) */
-.dark .bg-purple-50,
-.dark .bg-purple-50\/50,
-.dark .bg-purple-50\/70,
-.dark .bg-purple-50\/80,
-.dark .bg-purple-50\/90,
-.dark .bg-purple-100,
-.dark .bg-purple-100\/60 {
+.dark .bg-indigo-50,
+.dark .bg-indigo-50\/50,
+.dark .bg-indigo-50\/70,
+.dark .bg-indigo-50\/80,
+.dark .bg-indigo-50\/90,
+.dark .bg-indigo-100,
+.dark .bg-indigo-100\/60 {
   background-color: rgba(88, 28, 135, 0.32) !important;
   border-color: rgba(168, 85, 247, 0.4) !important;
   color: #d8b4fe !important;
@@ -881,3 +881,336 @@ table td {
     font-variant-numeric: tabular-nums !important;
   }
 }
+
+/* ========================================================================= */
+/* CLAUDE DESIGN SKIN                                                        */
+/* Warm cream canvas · coral primary · dark-navy product surfaces · editorial */
+/* serif display. Redefines the tokens above and remaps the neutral utility   */
+/* classes the app ships, so every screen inherits the Claude look.           */
+/* ========================================================================= */
+
+/* ── Tokens · Light (cream canvas) ───────────────────────────────────────── */
+:root {
+  --bg-canvas: #faf9f5;
+  --bg-surface: #faf9f5;
+  --bg-elevated: #fffdf9;
+  --bg-subtle: #f5f0e8;
+  --bg-muted: #efe9de;
+  --bg-muted-strong: #e8e0d2;
+  --bg-glass: rgba(250, 249, 245, 0.86);
+
+  --text-primary: #141413;
+  --text-secondary: #252523;
+  --text-tertiary: #3d3d3a;
+  --text-muted: #6c6a64;
+  --text-faint: #8e8b82;
+  --text-inverse: #faf9f5;
+
+  --border-subtle: #ebe6df;
+  --border-default: #e6dfd8;
+  --border-strong: #d8d0c2;
+  --ring-focus: #cc785c;
+
+  --brand-primary: #cc785c;
+  --brand-primary-hover: #a9583e;
+  --brand-surface: #f7ece7;
+  --brand-border: #ecd5c9;
+  --brand-text: #a9583e;
+
+  --surface-dark: #181715;
+  --surface-dark-soft: #1f1e1b;
+  --surface-dark-elevated: #252320;
+
+  --shadow-card: 0 1px 2px 0 rgba(20, 20, 19, 0.04);
+  --shadow-card-hover: 0 6px 18px -6px rgba(20, 20, 19, 0.10);
+  --radius-card: 0.75rem;
+  --radius-control: 0.5rem;
+}
+
+/* ── Tokens · Dark (warm navy product surfaces) ──────────────────────────── */
+.dark {
+  --bg-canvas: #181715;
+  --bg-surface: #1f1e1b;
+  --bg-elevated: #252320;
+  --bg-subtle: #1f1e1b;
+  --bg-muted: #252320;
+  --bg-muted-strong: #2e2b27;
+  --bg-glass: rgba(24, 23, 21, 0.86);
+
+  --text-primary: #faf9f5;
+  --text-secondary: #ece7df;
+  --text-tertiary: #c9c4bb;
+  --text-muted: #a09d96;
+  --text-faint: #8a877f;
+  --text-inverse: #181715;
+
+  --border-subtle: #2a2825;
+  --border-default: #35322e;
+  --border-strong: #47433d;
+  --ring-focus: #cc785c;
+
+  --brand-primary: #cc785c;
+  --brand-primary-hover: #e08a6d;
+  --brand-surface: rgba(204, 120, 92, 0.16);
+  --brand-border: rgba(204, 120, 92, 0.38);
+  --brand-text: #e8a58a;
+
+  --surface-dark: #181715;
+  --surface-dark-soft: #1f1e1b;
+  --surface-dark-elevated: #252320;
+
+  --shadow-card: 0 2px 6px 0 rgba(0, 0, 0, 0.34);
+  --shadow-card-hover: 0 12px 28px -8px rgba(0, 0, 0, 0.55);
+}
+
+/* ── Editorial display type ──────────────────────────────────────────────── */
+h1, h2, h3,
+.font-display {
+  font-family: 'Copernicus', 'Tiempos Headline', 'Cormorant Garamond',
+    'EB Garamond', Georgia, 'Times New Roman', var(--font-vazirmatn), serif;
+  letter-spacing: -0.01em;
+  font-feature-settings: 'kern' 1;
+}
+
+::selection {
+  background: rgba(204, 120, 92, 0.22);
+  color: #141413;
+}
+
+/* ── Neutral surfaces (both modes via tokens) ────────────────────────────── */
+.bg-white,
+.bg-white\/95,
+.bg-white\/90,
+.bg-white\/80,
+.bg-white\/60 {
+  background-color: var(--bg-surface) !important;
+}
+.bg-slate-50,
+.bg-slate-50\/30,
+.bg-slate-50\/40,
+.bg-slate-50\/50,
+.bg-slate-50\/60,
+.bg-slate-50\/70,
+.bg-slate-50\/80,
+.bg-gray-100 {
+  background-color: var(--bg-subtle) !important;
+}
+.bg-slate-100,
+.bg-slate-100\/60,
+.bg-slate-100\/70,
+.bg-slate-100\/80 {
+  background-color: var(--bg-muted) !important;
+}
+.bg-slate-200,
+.bg-slate-200\/70,
+.bg-slate-200\/80 {
+  background-color: var(--bg-muted-strong) !important;
+}
+
+/* Intentionally-dark bands / toolbars / scrims stay dark navy in both modes */
+.bg-slate-700 { background-color: #2e2b27 !important; }
+.bg-slate-800,
+.bg-slate-800\/80,
+.bg-slate-800\/70,
+.bg-slate-800\/60,
+.bg-slate-800\/50,
+.bg-slate-800\/40 {
+  background-color: var(--surface-dark-elevated) !important;
+}
+.bg-slate-900,
+.bg-slate-900\/95,
+.bg-slate-900\/90 {
+  background-color: var(--surface-dark) !important;
+}
+.bg-slate-900\/60 { background-color: rgba(20, 19, 17, 0.6) !important; }
+.bg-slate-950,
+.bg-slate-950\/80 { background-color: #141311 !important; }
+
+/* ── Ink / text (both modes via tokens) ──────────────────────────────────── */
+.text-slate-950,
+.text-slate-900,
+.text-slate-800,
+.text-gray-800 {
+  color: var(--text-primary) !important;
+}
+.text-slate-700,
+.text-slate-600 {
+  color: var(--text-tertiary) !important;
+}
+.text-slate-500,
+.text-slate-400 {
+  color: var(--text-muted) !important;
+}
+.text-slate-300,
+.text-slate-200 {
+  color: #c9c4bb !important;
+}
+.text-slate-100,
+.text-slate-50 {
+  color: #faf9f5 !important;
+}
+
+/* ── Hairlines & dividers (both modes via tokens) ────────────────────────── */
+.border-slate-100,
+.border-slate-200,
+.border-slate-200\/60,
+.border-slate-200\/70,
+.border-slate-200\/80,
+.border-slate-200\/90 {
+  border-color: var(--border-default) !important;
+}
+.border-slate-300 { border-color: var(--border-strong) !important; }
+.border-slate-700,
+.border-slate-800 { border-color: var(--border-default) !important; }
+.divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+.divide-slate-200 > :not([hidden]) ~ :not([hidden]),
+.divide-slate-800 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--border-default) !important;
+}
+
+/* ── Hover states (light) ────────────────────────────────────────────────── */
+.hover\:bg-slate-50:hover { background-color: var(--bg-subtle) !important; }
+.hover\:bg-slate-100:hover,
+.hover\:bg-slate-100\/80:hover,
+.hover\:bg-slate-200:hover { background-color: var(--bg-muted) !important; }
+.hover\:border-slate-300:hover { border-color: var(--border-strong) !important; }
+
+/* ── Dark-mode: `dark:` variant utilities → warm navy ────────────────────── */
+.dark .dark\:bg-slate-800 { background-color: var(--bg-elevated) !important; }
+.dark .dark\:bg-slate-800\/90,
+.dark .dark\:bg-slate-800\/80,
+.dark .dark\:bg-slate-800\/70,
+.dark .dark\:bg-slate-800\/60,
+.dark .dark\:bg-slate-800\/50,
+.dark .dark\:bg-slate-800\/40,
+.dark .dark\:bg-slate-800\/30 {
+  background-color: rgba(37, 35, 32, 0.72) !important;
+}
+.dark .dark\:bg-slate-900 { background-color: var(--bg-surface) !important; }
+.dark .dark\:bg-slate-900\/95,
+.dark .dark\:bg-slate-900\/90,
+.dark .dark\:bg-slate-900\/60 {
+  background-color: rgba(31, 30, 27, 0.92) !important;
+}
+.dark .dark\:bg-slate-950 { background-color: var(--bg-canvas) !important; }
+
+.dark .dark\:text-slate-50,
+.dark .dark\:text-slate-100 { color: #faf9f5 !important; }
+.dark .dark\:text-slate-200,
+.dark .dark\:text-slate-300 { color: #c9c4bb !important; }
+.dark .dark\:text-slate-400,
+.dark .dark\:text-slate-500 { color: var(--text-muted) !important; }
+
+.dark .dark\:border-slate-700,
+.dark .dark\:border-slate-700\/80,
+.dark .dark\:border-slate-700\/70,
+.dark .dark\:border-slate-700\/60,
+.dark .dark\:border-slate-800,
+.dark .dark\:border-slate-800\/80,
+.dark .dark\:border-slate-200 {
+  border-color: var(--border-default) !important;
+}
+.dark .dark\:divide-slate-800 > :not([hidden]) ~ :not([hidden]),
+.dark .dark\:divide-slate-800\/60 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--border-default) !important;
+}
+.dark .dark\:hover\:bg-slate-700:hover,
+.dark .dark\:hover\:bg-slate-800:hover,
+.dark .dark\:hover\:bg-slate-800\/70:hover,
+.dark .dark\:hover\:bg-slate-800\/40:hover {
+  background-color: var(--bg-elevated) !important;
+}
+.dark .dark\:hover\:text-slate-100:hover,
+.dark .dark\:hover\:text-slate-200:hover { color: #faf9f5 !important; }
+
+/* ── Warm coral tints for amber surfaces in dark mode ────────────────────── */
+.dark .bg-amber-50,
+.dark .bg-amber-50\/50,
+.dark .bg-amber-50\/60,
+.dark .bg-amber-50\/70,
+.dark .bg-amber-50\/80,
+.dark .bg-amber-100,
+.dark .bg-amber-100\/60,
+.dark .bg-amber-100\/70,
+.dark .bg-amber-100\/80,
+.dark .bg-amber-100\/90,
+.dark .bg-amber-200 {
+  background-color: var(--brand-surface) !important;
+  border-color: var(--brand-border) !important;
+}
+.dark .text-amber-950,
+.dark .text-amber-900,
+.dark .text-amber-900\/80,
+.dark .text-amber-800,
+.dark .text-amber-800\/90,
+.dark .text-amber-700,
+.dark .text-amber-700\/80 {
+  color: var(--brand-text) !important;
+}
+.dark .border-amber-100,
+.dark .border-amber-200,
+.dark .border-amber-200\/50,
+.dark .border-amber-200\/60,
+.dark .border-amber-200\/70,
+.dark .border-amber-200\/80,
+.dark .border-amber-200\/90,
+.dark .border-amber-300 {
+  border-color: var(--brand-border) !important;
+}
+
+/* ── Form controls (both modes) ──────────────────────────────────────────── */
+input:not([type='checkbox']):not([type='radio']):not([type='range']),
+select,
+textarea {
+  background-color: var(--bg-subtle);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+.dark input:not([type='checkbox']):not([type='radio']):not([type='range']),
+.dark select,
+.dark textarea {
+  background-color: var(--bg-subtle) !important;
+  border-color: var(--border-default) !important;
+  color: var(--text-primary) !important;
+}
+.dark input:not([type='checkbox']):not([type='radio']):focus,
+.dark select:focus,
+.dark textarea:focus {
+  background-color: var(--bg-muted) !important;
+  border-color: var(--brand-primary) !important;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-faint);
+}
+
+/* ── App chrome (header / sidebar / bottom nav) ──────────────────────────── */
+header {
+  background-color: var(--bg-glass) !important;
+  border-color: var(--border-default) !important;
+}
+aside {
+  background-color: var(--bg-surface) !important;
+  border-color: var(--border-default) !important;
+}
+
+/* ── Signature coral CTAs ────────────────────────────────────────────────── */
+/* The app's solid "amber" buttons become the Claude coral; text shades keep
+   their darker, readable values from the palette. */
+.bg-amber-500 { background-color: #cc785c !important; }
+.bg-amber-600 { background-color: #c06a4e !important; }
+.bg-amber-700 { background-color: #b5623f !important; }
+.bg-amber-800 { background-color: #cc785c !important; }
+.bg-amber-900 { background-color: #a9583e !important; }
+.hover\:bg-amber-500:hover { background-color: #c06a4e !important; }
+.hover\:bg-amber-600:hover { background-color: #b5623f !important; }
+.hover\:bg-amber-700:hover { background-color: #a9583e !important; }
+.hover\:bg-amber-800:hover { background-color: #a9583e !important; }
+.hover\:bg-amber-900:hover { background-color: #8f4a35 !important; }
+
+/* Gradient stops used by a few hero bands / progress bars */
+.from-amber-50  { --tw-gradient-from: #faf1ec !important; }
+.from-amber-500 { --tw-gradient-from: #cc785c !important; }
+.from-amber-600 { --tw-gradient-from: #cc785c !important; }
+.to-amber-600   { --tw-gradient-to: #c06a4e !important; }
+.to-amber-700   { --tw-gradient-to: #a9583e !important; }

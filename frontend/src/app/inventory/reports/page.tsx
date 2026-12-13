@@ -215,7 +215,7 @@ export default function InventoryReportsPage() {
             {activeTab === 'movement' && movementItemId && (
               <button
                 onClick={handleExportCsv}
-                className="py-2 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
+                className="py-2 px-3.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
               >
                 <span>📊</span> خروجی اکسل (CSV)
               </button>
@@ -343,7 +343,7 @@ export default function InventoryReportsPage() {
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-bold text-slate-500">وضعیت تراز ریاضی:</span>
                       {movementReport.is_reconciled ? (
-                        <span className="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-3 py-1 rounded-full text-xs font-black">
+                        <span className="bg-teal-100 dark:bg-teal-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-3 py-1 rounded-full text-xs font-black">
                           ✓ تراز کاملاً منطبق و دقیق
                         </span>
                       ) : (
@@ -370,7 +370,7 @@ export default function InventoryReportsPage() {
                         </span>
                       </div>
 
-                      <div className="p-2 bg-emerald-50 dark:bg-emerald-950/40 rounded-xl border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300">
+                      <div className="p-2 bg-teal-50 dark:bg-teal-950/40 rounded-xl border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300">
                         <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block">+ ورود خرید</span>
                         <span className="font-black">
                           {formatQty(movementReport.total_receipts, movementReport.unit)}
@@ -522,7 +522,7 @@ export default function InventoryReportsPage() {
                           کمبود
                         </span>
                       ) : (
-                        <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                        <span className="bg-teal-100 text-emerald-800 px-2 py-0.5 rounded-full text-[10px] font-bold">
                           عادی
                         </span>
                       )}

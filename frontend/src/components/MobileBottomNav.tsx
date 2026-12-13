@@ -40,7 +40,7 @@ export default function MobileBottomNav() {
   return (
     <nav
       aria-label="ناوبری پایین صفحه موبایل"
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800/80 px-2 py-1.5 flex items-center justify-around shadow-elevated transition-colors"
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-glass)] backdrop-blur-md border-t border-[var(--border-default)] px-2 py-1.5 flex items-center justify-around transition-colors"
     >
       {items.map((item) => {
         const isActive = pathname === item.href;
@@ -49,10 +49,10 @@ export default function MobileBottomNav() {
             key={item.href}
             href={item.href}
             aria-current={isActive ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center py-1.5 px-2.5 rounded-xl text-center transition-all ${
+            className={`flex flex-col items-center justify-center py-1.5 px-2.5 rounded-lg text-center transition-all ${
               isActive
-                ? 'bg-amber-500/12 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 font-extrabold scale-105'
-                : 'text-slate-500 dark:text-slate-400 font-medium hover:text-slate-900 dark:hover:text-slate-100'
+                ? 'bg-[var(--brand-surface)] text-[var(--brand-text)] font-bold'
+                : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
             }`}
           >
             <span className="text-xl mb-0.5 leading-none">{item.icon}</span>

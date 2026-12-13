@@ -103,17 +103,17 @@ export default function Header() {
   }
 
   return (
-    <header className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 sticky top-0 z-30 px-4 md:px-6 py-3 flex items-center justify-between shadow-xs transition-colors">
+    <header className="bg-[var(--bg-glass)] backdrop-blur-md border-b border-[var(--border-default)] sticky top-0 z-30 px-4 md:px-6 py-3 flex items-center justify-between transition-colors">
       {/* Brand & Title */}
       <div className="flex items-center gap-3.5">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-600 via-amber-500 to-rose-500 flex items-center justify-center text-white font-black text-xl shadow-sm ring-1 ring-amber-500/20">
+        <div className="w-10 h-10 rounded-lg bg-claude-coral flex items-center justify-center text-white text-lg shadow-2xs ring-1 ring-black/5">
           {normalCafeMode ? '☕' : '🎲'}
         </div>
         <div>
-          <h1 className="font-extrabold text-base md:text-lg text-slate-900 dark:text-slate-50 leading-tight tracking-tight">
+          <h1 className="font-display font-bold text-base md:text-lg text-[var(--text-primary)] leading-tight tracking-tight">
             {cafeName}
           </h1>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium hidden sm:block">
+          <p className="text-[11px] text-[var(--text-muted)] font-medium hidden sm:block">
             {normalCafeMode ? 'سامانه جامع مدیریت کافه' : 'سامانه جامع مدیریت و هوشمندسازی کافه بازی'}
           </p>
         </div>
@@ -126,16 +126,16 @@ export default function Header() {
           <button
             onClick={toggleShift}
             disabled={loadingShift}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 border shadow-2xs active:scale-[0.98] disabled:opacity-60 ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-2 border shadow-2xs active:scale-[0.98] disabled:opacity-60 ${
               shiftStatus.is_clocked_in
                 ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50'
-                : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
+                : 'bg-[var(--brand-surface)] border-[var(--brand-border)] text-[var(--brand-text)] hover:brightness-[0.98]'
             }`}
             title={shiftStatus.is_clocked_in ? 'کلیک جهت ثبت پایان شیفت' : 'کلیک جهت شروع شیفت'}
           >
             <span
               className={`w-2 h-2 rounded-full ${
-                shiftStatus.is_clocked_in ? 'bg-rose-500 animate-pulse' : 'bg-emerald-500'
+                shiftStatus.is_clocked_in ? 'bg-rose-500 animate-pulse' : 'bg-teal-500'
               }`}
             />
             {shiftStatus.is_clocked_in ? (
@@ -154,13 +154,13 @@ export default function Header() {
 
         {/* User Role Badge & Name */}
         {user && (
-          <div className="hidden md:flex items-center gap-2.5 bg-slate-50/90 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 px-3 py-1.5 rounded-xl transition-colors">
-            <span className="w-7 h-7 rounded-full bg-amber-500/15 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/25 flex items-center justify-center text-xs font-extrabold">
+          <div className="hidden md:flex items-center gap-2.5 bg-[var(--bg-subtle)] border border-[var(--border-default)] px-3 py-1.5 rounded-lg transition-colors">
+            <span className="w-7 h-7 rounded-full bg-[var(--brand-surface)] text-[var(--brand-text)] border border-[var(--brand-border)] flex items-center justify-center text-xs font-bold">
               {user.full_name?.charAt(0) || '👤'}
             </span>
             <div className="text-right leading-tight">
-              <div className="text-xs font-bold text-slate-800 dark:text-slate-100">{user.full_name}</div>
-              <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">{getRoleLabel(user.role)}</div>
+              <div className="text-xs font-bold text-[var(--text-primary)]">{user.full_name}</div>
+              <div className="text-[10px] font-medium text-[var(--text-muted)] mt-0.5">{getRoleLabel(user.role)}</div>
             </div>
           </div>
         )}
@@ -168,7 +168,7 @@ export default function Header() {
         {/* Logout */}
         <button
           onClick={handleLogout}
-          className="px-2.5 py-2 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition-all text-xs font-semibold flex items-center gap-1.5 active:scale-[0.98]"
+          className="px-2.5 py-2 text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-all text-xs font-semibold flex items-center gap-1.5 active:scale-[0.98]"
           title="خروج از حساب کاربری"
           aria-label="خروج از حساب کاربری"
         >

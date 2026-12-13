@@ -436,7 +436,7 @@ export default function TablePlayersModal({
         <div className="flex items-center justify-between mb-3 print:hidden">
           <div className="text-xs font-bold text-slate-700 flex items-center gap-2">
             <span>لیست بازیکنان ({toPersianDigits(participants.length)} نفر کل):</span>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
+            <span className="px-2 py-0.5 rounded-full bg-teal-100 text-emerald-800 text-[10px] font-extrabold">
               {toPersianDigits(activeCount)} فعال در حال حاضر
             </span>
           </div>
@@ -556,7 +556,7 @@ export default function TablePlayersModal({
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                             p.membership_level_name === 'پلاتینیومی'
-                              ? 'bg-purple-100 text-purple-900 border-purple-300'
+                              ? 'bg-indigo-100 text-purple-900 border-purple-300'
                               : p.membership_level_name === 'طلایی'
                               ? 'bg-amber-100 text-amber-950 border-amber-300'
                               : 'bg-amber-50 text-amber-900 border-amber-200'
@@ -582,7 +582,7 @@ export default function TablePlayersModal({
                           <button
                             type="button"
                             onClick={() => openJoinClub(p)}
-                            className="px-2 py-0.5 rounded-full text-[10px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold transition-all"
+                            className="px-2 py-0.5 rounded-full text-[10px] bg-teal-50 hover:bg-teal-100 text-emerald-800 border border-emerald-300 font-bold transition-all"
                             title="ثبت در باشگاه مشتریان"
                           >
                             ⭐ عضویت در باشگاه
@@ -610,7 +610,7 @@ export default function TablePlayersModal({
                           خروج ثبت‌شده (در انتظار تسویه)
                         </span>
                       ) : (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] bg-emerald-100 text-emerald-800 font-bold animate-pulse">
+                        <span className="px-2 py-0.5 rounded-md text-[10px] bg-teal-100 text-emerald-800 font-bold animate-pulse">
                           در حال بازی
                         </span>
                       )}
@@ -660,7 +660,7 @@ export default function TablePlayersModal({
                         onClick={() => handleTogglePausePlayer(p)}
                         className={`py-1 px-2 rounded-lg text-[11px] font-bold flex items-center gap-1 border transition-all whitespace-nowrap ${
                           p.is_paused || p.status === 'paused' || p.leave_time || p.left_at
-                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                            ? 'bg-teal-50 hover:bg-teal-100 text-emerald-800 border-emerald-300'
                             : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
                         }`}
                         title={p.is_paused || p.status === 'paused' || p.leave_time || p.left_at ? 'ادامه مجدد زمان بازی این بازیکن' : 'توقف موقت زمان این بازیکن'}
@@ -762,8 +762,8 @@ export default function TablePlayersModal({
                 </label>
 
                 {isPlayerActive ? (
-                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-700 text-[11px] font-medium">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-teal-50 border border-emerald-200 rounded-lg text-emerald-700 text-[11px] font-medium">
+                    <span className="w-2 h-2 rounded-full bg-teal-500 animate-pulse"></span>
                     <span>وضعیت: <strong>فعال سر میز</strong> (زمان خروج خالی ثبت خواهد شد)</span>
                   </div>
                 ) : (
@@ -858,7 +858,7 @@ export default function TablePlayersModal({
                           onClick={() => setSelectedTierId(tier.id)}
                           className={`p-3 rounded-xl border text-right cursor-pointer transition-all space-y-1.5 ${
                             isSelected
-                              ? 'bg-purple-50/90 border-purple-400 text-purple-950 ring-2 ring-purple-400/30 shadow-2xs font-bold'
+                              ? 'bg-indigo-50/90 border-purple-400 text-purple-950 ring-2 ring-purple-400/30 shadow-2xs font-bold'
                               : 'bg-slate-50/60 border-slate-200 text-slate-700 hover:bg-slate-100'
                           }`}
                         >
@@ -969,7 +969,7 @@ export default function TablePlayersModal({
                 <button
                   type="submit"
                   disabled={submittingJoinClub}
-                  className="flex-1 py-1.5 px-3 bg-emerald-800 hover:bg-emerald-900 text-white rounded-lg font-bold shadow-2xs disabled:opacity-50"
+                  className="flex-1 py-1.5 px-3 bg-teal-800 hover:bg-teal-900 text-white rounded-lg font-bold shadow-2xs disabled:opacity-50"
                 >
                   {submittingJoinClub ? 'در حال ثبت...' : 'ثبت عضویت'}
                 </button>
@@ -1166,7 +1166,7 @@ export default function TablePlayersModal({
                       <span className="font-mono font-bold text-purple-900">{formatPrice(sp.game_services_fee)}</span>
                     </div>
                     {sp.allocated_game_services && sp.allocated_game_services.length > 0 && (
-                      <div className="space-y-0.5 pl-2 text-[10px] text-purple-950 bg-purple-50/70 p-1.5 rounded-lg border border-purple-200">
+                      <div className="space-y-0.5 pl-2 text-[10px] text-purple-950 bg-indigo-50/70 p-1.5 rounded-lg border border-purple-200">
                         {sp.allocated_game_services.map((svc: any) => (
                           <div key={svc.id} className="flex justify-between">
                             <span>{svc.name} ({toPersianDigits(svc.quantity)}×)</span>

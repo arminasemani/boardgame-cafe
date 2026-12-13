@@ -1482,7 +1482,7 @@ function safeIsoString(val?: any): string {
           <button
             onClick={() => handleExportExcel('all')}
             disabled={exportingExcel}
-            className="py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs transition-all disabled:opacity-50"
+            className="py-2.5 px-4 bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs transition-all disabled:opacity-50"
             title="دانلود فایل اکسل شامل جداول tblInvoices و tblItems با فرمول‌ها"
           >
             <span>📥</span> {exportingExcel ? 'در حال صدور...' : 'خروجی اکسل (Excel)'}
@@ -1848,7 +1848,7 @@ function safeIsoString(val?: any): string {
                             {inv.status === 'CANCELLED' ? 'لغو شده' : 'باطل شده'}
                           </span>
                         ) : isPaid ? (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-100 text-emerald-800">
                             پرداخت شده
                           </span>
                         ) : isOpenStatus ? (
@@ -1886,7 +1886,7 @@ function safeIsoString(val?: any): string {
                           <button
                             type="button"
                             onClick={() => handleExportSingleInvoiceExcel(inv)}
-                            className="p-1.5 text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 rounded-lg text-xs"
+                            className="p-1.5 text-emerald-700 hover:text-emerald-900 hover:bg-teal-50 rounded-lg text-xs"
                             title="خروجی اکسل این فاکتور (شامل tblInvoices و tblItems)"
                           >
                             📥
@@ -1917,7 +1917,7 @@ function safeIsoString(val?: any): string {
                                 <button
                                   type="button"
                                   onClick={() => handleRestoreInvoice(inv)}
-                                  className="py-1 px-2 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 shadow-2xs"
+                                  className="py-1 px-2 text-emerald-700 bg-teal-50 hover:bg-teal-100 border border-emerald-200 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 shadow-2xs"
                                   title="بازیابی فاکتور به لیست فعال"
                                 >
                                   <span>🔄</span> بازیابی
@@ -2265,7 +2265,7 @@ function safeIsoString(val?: any): string {
                                         }
                                         className={`px-2 py-1.5 border rounded-lg font-bold text-[10px] ${
                                           player.membershipStatus === 'member'
-                                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                                            ? 'bg-teal-50 border-emerald-300 text-emerald-900'
                                             : 'bg-slate-50 border-slate-200 text-slate-700'
                                         }`}
                                       >
@@ -2298,7 +2298,7 @@ function safeIsoString(val?: any): string {
                                     </div>
 
                                     {player.customer_id && (
-                                      <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 text-emerald-900 px-2 py-0.5 rounded text-[10px] font-bold">
+                                      <div className="flex items-center justify-between bg-teal-50 border border-emerald-200 text-emerald-900 px-2 py-0.5 rounded text-[10px] font-bold">
                                         <span>
                                           ✓ متصل به باشگاه {player.membershipLevelName ? `(${player.membershipLevelName})` : ''}
                                         </span>
@@ -2328,7 +2328,7 @@ function safeIsoString(val?: any): string {
                                             key={cust.id}
                                             type="button"
                                             onClick={() => handleLinkClubMemberToManualPlayer(idx, cust)}
-                                            className="w-full text-right px-2.5 py-1.5 hover:bg-emerald-50 flex items-center justify-between text-[10px]"
+                                            className="w-full text-right px-2.5 py-1.5 hover:bg-teal-50 flex items-center justify-between text-[10px]"
                                           >
                                             <div>
                                               <span className="font-bold text-slate-900">{cust.name}</span>
@@ -2338,7 +2338,7 @@ function safeIsoString(val?: any): string {
                                                 </span>
                                               )}
                                             </div>
-                                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-bold">
+                                            <span className="px-1.5 py-0.5 rounded bg-teal-100 text-emerald-900 font-bold">
                                               {cust.membership_level?.persian_name || 'عضو'} (
                                               {toPersianDigits(cust.membership_level?.discount_percent ?? 0)}٪ تخفیف)
                                             </span>
@@ -2587,7 +2587,7 @@ function safeIsoString(val?: any): string {
               </div>
 
               {/* SECTION 4: Cafe Orders (غذا و نوشیدنی با قیمت واحد کاملاً قابل ویرایش دستی) */}
-              <div className="bg-emerald-50/50 p-4 rounded-xl border border-emerald-200/80 space-y-3">
+              <div className="bg-teal-50/50 p-4 rounded-xl border border-emerald-200/80 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="font-extrabold text-emerald-950 text-xs flex items-center gap-1.5">
@@ -2623,7 +2623,7 @@ function safeIsoString(val?: any): string {
                             step="any"
                             value={toDisplay(ci.unit_price)}
                             onChange={(e) => handleUpdateManualCafeItem(idx, { unit_price: toBase(Number(e.target.value)) })}
-                            className="w-28 px-2 py-1 bg-emerald-50/50 border border-emerald-300 rounded text-left font-mono font-bold"
+                            className="w-28 px-2 py-1 bg-teal-50/50 border border-emerald-300 rounded text-left font-mono font-bold"
                             title="قیمت واحد در زمان صدور فاکتور (Snapshot)"
                           />
                         </div>
@@ -2715,7 +2715,7 @@ function safeIsoString(val?: any): string {
                     <button
                       type="button"
                       onClick={handleAddManualCafeItem}
-                      className="w-full py-1.5 px-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold text-xs shadow-2xs transition-all"
+                      className="w-full py-1.5 px-3 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold text-xs shadow-2xs transition-all"
                     >
                       + افزودن سفارش
                     </button>
@@ -3064,7 +3064,7 @@ function safeIsoString(val?: any): string {
                                     }
                                     className={`w-full px-2 py-1 border rounded-lg font-bold text-[11px] ${
                                       player.membershipStatus === 'member'
-                                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                                        ? 'bg-teal-50 border-emerald-300 text-emerald-900'
                                         : 'bg-slate-50 border-slate-200 text-slate-700'
                                     }`}
                                   >
@@ -3284,7 +3284,7 @@ function safeIsoString(val?: any): string {
                       type="button"
                       disabled={!newCafeProductId}
                       onClick={handleAddCafeItemToEdit}
-                      className="w-full py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold disabled:opacity-50 transition-all text-xs"
+                      className="w-full py-1.5 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-bold disabled:opacity-50 transition-all text-xs"
                     >
                       + افزودن کالا
                     </button>
@@ -3418,9 +3418,9 @@ function safeIsoString(val?: any): string {
                     <span className="font-bold text-slate-900">{d.title}</span>
                     <span className={`text-[11px] font-black px-2 py-0.5 rounded font-mono ${
                       d.change_type === 'added'
-                        ? 'bg-emerald-100 text-emerald-900'
+                        ? 'bg-teal-100 text-emerald-900'
                         : d.change_type === 'increased'
-                        ? 'bg-emerald-50 text-emerald-800'
+                        ? 'bg-teal-50 text-emerald-800'
                         : d.change_type === 'cancelled'
                         ? 'bg-rose-100 text-rose-900'
                         : 'bg-amber-50 text-amber-900'
@@ -3441,7 +3441,7 @@ function safeIsoString(val?: any): string {
                 type="button"
                 disabled={kitchenConfirmModal.dispatching}
                 onClick={() => executeSaveInvoiceEdit(true)}
-                className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-xs transition-all disabled:opacity-50 text-xs"
+                className="w-full py-2.5 px-4 bg-teal-700 hover:bg-teal-800 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-xs transition-all disabled:opacity-50 text-xs"
               >
                 <span>🖨️</span>
                 <span>ارسال به آشپزخانه (چاپ فیش تغییرات و ذخیره)</span>
