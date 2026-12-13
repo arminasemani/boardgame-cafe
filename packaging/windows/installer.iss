@@ -2,7 +2,7 @@
 ; Build this through build.ps1; it stages every runtime dependency first.
 
 #define AppName "Boardgame Cafe Manager"
-#define AppVersion "1.4.1"
+#define AppVersion "2.0.1"
 #define AppPublisher "Boardgame Cafe"
 #define AppId "{{E7E57D2A-5B4E-4CE9-A32B-2B0173D0DD0D}"
 
