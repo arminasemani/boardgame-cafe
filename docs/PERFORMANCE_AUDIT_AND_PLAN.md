@@ -1,6 +1,6 @@
 # Performance Audit & Improvement Plan
 
-**Status:** In progress — P0-1, P0-2, P0-3, P0-4, P1-1, P1-2 and P1-3 implemented (2026-12-13); remaining items proposed  
+**Status:** In progress — P0-1, P0-2, P0-3, P0-4, P1-1, P1-2, P1-3 and P1-4 implemented (2026-12-13); remaining items proposed  
 **Audit date:** 2026-12-10  
 **Scope:** FastAPI backend, Next.js frontend, startup/local-dev flow, database access, packaging  
 **Goal:** Make the application start faster, respond faster, and stay smooth under normal café usage (multiple tablets/phones polling while staff use the dashboard).
@@ -699,11 +699,11 @@ Verification performed:
 
 #### P1-4. Speed up startup and packaging
 
-- [ ] Remove duplicate schema creation/ALTER logic from app import.
-- [ ] Run migrations only when needed.
-- [ ] Avoid reinstalling dependencies on every local start.
-- [ ] Use `npm ci` and a multi-stage Docker build.
-- [ ] Switch PyInstaller from `--onefile` to `--onedir`.
+- [x] Remove duplicate schema creation/ALTER logic from app import.
+- [x] Run migrations only when needed.
+- [x] Avoid reinstalling dependencies on every local start.
+- [x] Use `npm ci` and a multi-stage Docker build.
+- [x] Switch PyInstaller from `--onefile` to `--onedir`.
 
 **Details**
 
@@ -734,6 +734,89 @@ Verification performed:
 - [`backend/init_db.py`](../backend/init_db.py)
 - [`backend/alembic.ini`](../backend/alembic.ini)
 - [`packaging/windows/build.ps1`](../packaging/windows/build.ps1)
+
+**Implementation notes (2026-12-13)**
+
+Done. Summary of the change:
+
+- **No DDL at import.** [`app/main.py`](../backend/app/main.py) no longer calls
+  `Base.metadata.create_all` or runs the ~36 `ALTER TABLE` statements. Importing
+  the app is now side-effect free; the `engine`/`Base` imports used only for that
+  block were removed.
+- **Schema ownership split cleanly.**
+  - Alembic (Docker/Render/Postgres) is authoritative. New migration
+    [`019_columns_previously_patched_at_import.py`](../backend/alembic/versions/019_columns_previously_patched_at_import.py)
+    adds every column that used to be patched at import (invoice/checkout
+    manual/historical flags and `checkout_time`, boardgame ownership +
+    `personnel_json`, `payments.notes`, the `price_at_time_of_invoice` snapshot
+    columns, `invoice_items.notes` → `Text`) and creates the two tables that
+    previously existed only via `create_all`
+    (`boardgame_personnel`, `google_sheets_sync_queue`). All steps are
+    inspector-guarded, so databases already carrying the columns are untouched.
+  - [`init_db.py`](../backend/init_db.py) remains the explicit bootstrap for
+    local dev and the packaged Windows build. Its `ensure_schema_columns` now
+    uses the SQLAlchemy inspector and only issues `ALTER TABLE` for genuinely
+    missing columns (previously it blindly attempted a fixed list).
+- **Migrations only when needed.** New
+  [`backend/scripts/ensure_migrations.py`](../backend/scripts/ensure_migrations.py)
+  compares `alembic_version` with the head revision and exits immediately when
+  they match. A legacy database created by `create_all` (tables but no version
+  row) is stamped at head instead of replaying migrations. `--force` re-runs
+  them. `alembic upgrade head` is no longer unconditional.
+- **Fast repeat starts.** `init_db()` now short-circuits when no tables are
+  missing, no columns were added, and the baseline seed (admin, tables, payment
+  methods, shelves) is present, printing "already ready" instead of re-running
+  the seed checks. New container entrypoint
+  [`backend/entrypoint.sh`](../backend/entrypoint.sh) runs
+  `ensure_migrations.py` → `init_db.py` → `uvicorn`.
+- **Backend image slimmed.** [`backend/Dockerfile`](../backend/Dockerfile) is now
+  multi-stage: a builder installs dependencies into `/opt/venv` with
+  `build-essential`/`-dev` headers, and the runtime stage copies only the venv
+  plus `libpq5`. Added `backend/.dockerignore` so `venv/`, caches, `*.db` and
+  `backups/` never enter the context.
+- **Frontend image slimmed.** [`frontend/Dockerfile`](../frontend/Dockerfile) is
+  now `deps` (`npm ci`) → `builder` (`npm run build`) → `runner` that copies
+  only `.next/standalone`, `.next/static` and `public`, runs as a non-root user,
+  and starts `node server.js`. Added `frontend/.dockerignore` (this also stops
+  the host `node_modules` from overwriting the `npm ci` tree during
+  `COPY . .`).
+- **Local installs skip when unchanged.** [`local.sh`](../local.sh) hashes
+  `requirements.txt` and stores the hash in `venv/.requirements.sha256`; pip is
+  skipped when the hash matches and the imports still work. Frontend install
+  uses `npm ci` when `package-lock.json` exists. [`run-local.sh`](../run-local.sh)
+  is now a thin wrapper that execs `local.sh`, so the two copies cannot drift.
+- **Windows packaging.** [`packaging/windows/build.ps1`](../packaging/windows/build.ps1)
+  builds PyInstaller with `--onedir` and stages `dist\backend\` (exe +
+  `_internal`) instead of a single `--onefile` exe, avoiding the per-launch temp
+  unpack and antivirus scan.
+- **Render.** [`render.yaml`](../render.yaml) and the Render guides now start
+  with `python scripts/ensure_migrations.py`.
+
+Verification performed:
+
+- `python -m py_compile` succeeds for `app/main.py`, `init_db.py`,
+  `scripts/ensure_migrations.py` and migration 019.
+- Alembic revision graph check: no missing parents, single head
+  (`019_columns_previously_patched_at_import`), parent `018_performance_indexes`.
+- Static schema-coverage check (AST parse of `app/models` vs. migration DDL):
+  every model column is now created by a migration or added by 019 — no gaps
+  remain for a fresh Alembic-built database.
+- `bash -n local.sh` / `bash -n run-local.sh` pass.
+- Not executed in this environment: Docker image builds and the Windows
+  installer (no Docker daemon / Windows host available here), and the full
+  backend test suite (no Python dependencies installed and network access to
+  PyPI is blocked). The migration is inspector-guarded and `init_db.py` still
+  patches any missing column on every start, so a missed column cannot wedge
+  startup.
+
+Behaviour changes to be aware of:
+
+- Running `uvicorn app.main:app` against a brand-new database without first
+  running `init_db.py` (or the entrypoint) will no longer auto-create tables.
+  Use `./local.sh`, `backend/entrypoint.sh`, or `python init_db.py` first.
+- Legacy databases without an `alembic_version` row are stamped at head on the
+  first container start; the schema is already current because `init_db.py`
+  patches missing columns.
 
 ---
 
@@ -930,7 +1013,7 @@ For endpoint-level timing (including middleware and serialization), use `httpx`/
 - [x] P1-1 indexes, SQLite WAL/busy timeout, explicit fallback
 - [x] P1-2 gzip middleware
 - [x] P1-3 self-hosted font, dynamic imports, page splitting, request caching, visibility-aware polling
-- [ ] P1-4 startup/packaging cleanup (`--onedir`, migrations only when needed, `npm ci`)
+- [x] P1-4 startup/packaging cleanup (`--onedir`, migrations only when needed, `npm ci`)
 - [ ] P2-1 repository hygiene
 - [ ] P2-2 dependency pinning and driver cleanup
 - [ ] Add query-count/latency regression tests

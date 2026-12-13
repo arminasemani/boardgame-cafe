@@ -12,6 +12,7 @@ import os
 # Ensure backend root is on sys.path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import sqlalchemy as sa
 from sqlalchemy import text
 from app.core.database import SessionLocal, engine, Base
 from app.core.security import get_password_hash
@@ -23,40 +24,161 @@ from app.models.setting import AppSetting
 import app.models  # ensure all models are registered with Base.metadata
 
 
-def ensure_schema_columns():
-    """Ensure all newly added columns exist in existing tables before any ORM queries run."""
+# Columns added to existing tables after their original CREATE TABLE. These used
+# to be patched from ``app.main`` on every import; they now run only from this
+# explicit bootstrap (local dev / packaged Windows build). Alembic-managed
+# databases get the same columns from migration 019.
+#
+# (table, column, postgres DDL fragment, sqlite DDL fragment)
+_ADDED_COLUMNS = [
+    ("invoices", "is_manual", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("invoices", "is_historical", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("invoices", "checkout_time", "TIMESTAMP WITHOUT TIME ZONE", "DATETIME"),
+    ("invoice_items", "price_at_time_of_invoice", "DOUBLE PRECISION", "FLOAT"),
+    ("order_items", "price_at_time_of_invoice", "DOUBLE PRECISION", "FLOAT"),
+    ("session_participants", "price_at_time_of_invoice", "DOUBLE PRECISION", "FLOAT"),
+    ("checkouts", "checkout_time", "TIMESTAMP WITHOUT TIME ZONE", "DATETIME"),
+    ("checkouts", "is_manual", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("checkouts", "is_historical", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("boardgames", "owner_name", "VARCHAR(100) NOT NULL DEFAULT 'کافه'", "VARCHAR(100) NOT NULL DEFAULT 'کافه'"),
+    ("boardgames", "ownership_type", "VARCHAR(30) NOT NULL DEFAULT 'cafe'", "VARCHAR(30) NOT NULL DEFAULT 'cafe'"),
+    ("boardgames", "is_original", "BOOLEAN NOT NULL DEFAULT TRUE", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("boardgames", "custom_position_text", "VARCHAR(100)", "VARCHAR(100)"),
+    ("boardgames", "personnel_json", "TEXT", "TEXT"),
+    ("payment_methods", "pos_port", "VARCHAR(100)", "VARCHAR(100)"),
+    ("kitchen_printers", "is_invoice_selected", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("cafe_tables", "non_boardgame_customer_id", "INTEGER", "INTEGER"),
+    ("kitchen_printers", "usb_vendor_id", "VARCHAR(16)", "VARCHAR(16)"),
+    ("kitchen_printers", "usb_product_id", "VARCHAR(16)", "VARCHAR(16)"),
+    ("kitchen_printers", "usb_device_path", "VARCHAR(255)", "VARCHAR(255)"),
+    ("kitchen_printers", "usb_interface", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"),
+    ("kitchen_printers", "usb_in_endpoint", "VARCHAR(16)", "VARCHAR(16)"),
+    ("kitchen_printers", "usb_out_endpoint", "VARCHAR(16)", "VARCHAR(16)"),
+    ("invoices", "discount_target", "VARCHAR(30) DEFAULT 'invoice'", "VARCHAR(30) DEFAULT 'invoice'"),
+    ("invoices", "discount_type", "VARCHAR(20) DEFAULT 'fixed'", "VARCHAR(20) DEFAULT 'fixed'"),
+    ("invoices", "discount_value", "DOUBLE PRECISION NOT NULL DEFAULT 0", "FLOAT NOT NULL DEFAULT 0"),
+    ("invoices", "custom_discount_amount", "DOUBLE PRECISION NOT NULL DEFAULT 0", "FLOAT NOT NULL DEFAULT 0"),
+    ("invoices", "membership_discount_amount", "DOUBLE PRECISION NOT NULL DEFAULT 0", "FLOAT NOT NULL DEFAULT 0"),
+    ("invoices", "discount_breakdown_json", "TEXT", "TEXT"),
+    ("order_items", "notes", "VARCHAR(300)", "VARCHAR(300)"),
+    ("order_items", "version", "INTEGER NOT NULL DEFAULT 1", "INTEGER NOT NULL DEFAULT 1"),
+    ("employees", "account_balance", "FLOAT NOT NULL DEFAULT 0", "FLOAT NOT NULL DEFAULT 0"),
+    ("payments", "notes", "VARCHAR(255)", "VARCHAR(255)"),
+    ("kitchen_printers", "os_printer_name", "VARCHAR(255)", "VARCHAR(255)"),
+    ("kitchen_tickets", "short_receipt_number", "VARCHAR(24)", "VARCHAR(24)"),
+    ("kitchen_tickets", "recipient_name", "VARCHAR(120)", "VARCHAR(120)"),
+    ("kitchen_tickets", "snapshot_json", "TEXT", "TEXT"),
+    ("kitchen_tickets", "rendered_html", "TEXT", "TEXT"),
+    ("kitchen_tickets", "resend_count", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"),
+]
+
+
+def ensure_schema_columns(inspector=None):
+    """Add any post-baseline columns that are still missing.
+
+    Uses the SQLAlchemy inspector so only genuinely missing columns trigger an
+    ``ALTER TABLE``; a fully up-to-date database costs a handful of metadata
+    reads and zero DDL. Returns the list of columns that were added.
+    """
+    added = []
     try:
+        inspector = inspector or sa.inspect(engine)
+        existing_tables = set(inspector.get_table_names())
+        is_postgres = engine.dialect.name == "postgresql"
+
+        # Read metadata first (outside the write transaction) so SQLite does not
+        # need a second connection while the ALTER transaction is open.
+        columns_by_table = {}
+        for table, _column, _pg_ddl, _sqlite_ddl in _ADDED_COLUMNS:
+            if table in existing_tables and table not in columns_by_table:
+                columns_by_table[table] = {
+                    c["name"] for c in inspector.get_columns(table)
+                }
+        invoice_item_notes_type = None
+        if is_postgres and "invoice_items" in existing_tables:
+            notes_col = next(
+                (c for c in inspector.get_columns("invoice_items") if c["name"] == "notes"),
+                None,
+            )
+            invoice_item_notes_type = notes_col["type"] if notes_col else None
+
         with engine.begin() as conn:
-            if engine.dialect.name == "postgresql":
-                conn.execute(text("ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS pos_port VARCHAR(100)"))
-                conn.execute(text("ALTER TABLE kitchen_printers ADD COLUMN IF NOT EXISTS is_invoice_selected BOOLEAN NOT NULL DEFAULT FALSE"))
-                conn.execute(text("ALTER TABLE order_items ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1"))
-                conn.execute(text("ALTER TABLE employees ADD COLUMN IF NOT EXISTS account_balance FLOAT NOT NULL DEFAULT 0"))
-                conn.execute(text("ALTER TABLE payments ADD COLUMN IF NOT EXISTS notes VARCHAR(255)"))
-            elif engine.dialect.name == "sqlite":
-                for stmt in [
-                    "ALTER TABLE payment_methods ADD COLUMN pos_port VARCHAR(100)",
-                    "ALTER TABLE kitchen_printers ADD COLUMN is_invoice_selected BOOLEAN NOT NULL DEFAULT 0",
-                    "ALTER TABLE order_items ADD COLUMN version INTEGER NOT NULL DEFAULT 1",
-                    "ALTER TABLE employees ADD COLUMN account_balance FLOAT NOT NULL DEFAULT 0",
-                    "ALTER TABLE payments ADD COLUMN notes VARCHAR(255)",
-                ]:
-                    try:
-                        conn.execute(text(stmt))
-                    except Exception:
-                        pass
+            for table, column, pg_ddl, sqlite_ddl in _ADDED_COLUMNS:
+                if table not in columns_by_table:
+                    continue
+                if column in columns_by_table.get(table, set()):
+                    continue
+                ddl = pg_ddl if is_postgres else sqlite_ddl
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+                columns_by_table[table].add(column)
+                added.append(f"{table}.{column}")
+
+            # invoice_items.notes was originally VARCHAR; widen it on Postgres so
+            # long item notes are not truncated.
+            if invoice_item_notes_type is not None and not isinstance(invoice_item_notes_type, sa.Text):
+                conn.execute(text("ALTER TABLE invoice_items ALTER COLUMN notes TYPE TEXT"))
+                added.append("invoice_items.notes:type")
+    except Exception as exc:  # never block startup on a best-effort column patch
+        print(f"⚠️ بررسی ستون‌های دیتابیس ناقص ماند: {exc}")
+    return added
+
+
+def _seed_data_present(db) -> bool:
+    """Cheap check: has the baseline seed already been applied?"""
+    from app.models.payment_method import PaymentMethod
+
+    required_settings = (
+        "game_service_hourly_price_per_person",
+        "billing_interval_minutes",
+        "hourly_rate_per_person",
+        "rounding_minutes",
+        "points_award_rate",
+    )
+    try:
+        admin_user = db.query(User).filter(User.username == "admin").first()
+        # A deactivated/demoted admin must still be repaired by the full path.
+        if not admin_user or not admin_user.is_active or admin_user.role != "admin":
+            return False
+        if db.query(CafeTable).count() == 0:
+            return False
+        if db.query(PaymentMethod).count() == 0:
+            return False
+        if db.query(Shelf).count() == 0:
+            return False
+        present_settings = {
+            row[0]
+            for row in db.query(AppSetting.key)
+            .filter(AppSetting.key.in_(required_settings))
+            .all()
+        }
+        if present_settings != set(required_settings):
+            return False
+        return True
     except Exception:
-        pass
+        return False
 
 
 def init_db():
     print("🔍 در حال آماده‌سازی و راه‌اندازی پایگاه داده (کاربر ادمین و تنظیمات پایه)...")
-    # 1. Create tables if not exists and apply safe column migrations
-    Base.metadata.create_all(bind=engine)
-    ensure_schema_columns()
+    # 1. Create only the tables that are missing, then patch missing columns.
+    inspector = sa.inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    missing_tables = sorted(set(Base.metadata.tables) - existing_tables)
+    if missing_tables:
+        Base.metadata.create_all(bind=engine)
+        # Refresh the inspector so the column check sees the new tables.
+        inspector = sa.inspect(engine)
+    added_columns = ensure_schema_columns(inspector)
     db = SessionLocal()
 
     try:
+        # Fast path: an already-migrated, already-seeded database needs no
+        # further work. This keeps repeat starts (docker restart, ./local.sh,
+        # packaged app relaunch) from re-running the seed checks every time.
+        if not missing_tables and not added_columns and _seed_data_present(db):
+            print("✅ پایگاه داده از قبل آماده است؛ نیازی به راه‌اندازی مجدد نیست.")
+            return
+
         # 2. Ensure Default Admin User
         admin_user = db.query(User).filter(User.username == "admin").first()
         if not admin_user:

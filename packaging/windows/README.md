@@ -25,9 +25,11 @@ The final artifact is `packaging\windows\output\BoardgameCafeManager-Setup-1.4.1
 ## What the build does
 
 - Runs `npm ci` and builds Next with `output: 'standalone'`.
-- Packages `backend/run_backend.py` to one `backend.exe` with the Uvicorn
-  imports and dynamic password/QR/spreadsheet libraries that PyInstaller cannot
-  discover on its own.
+- Packages `backend/run_backend.py` as a `--onedir` bundle (`backend.exe` plus
+  its `_internal` folder) with the Uvicorn imports and dynamic
+  password/QR/spreadsheet libraries that PyInstaller cannot discover on its own.
+  `--onedir` starts faster than `--onefile` because nothing is unpacked to a
+  temp directory at launch.
 - Extracts and bundles `node.exe` from the supplied Node ZIP.
 - Bundles the supplied public Ed25519 verification key as
   `assets\license_public.pem`; the launcher passes that path to the backend.

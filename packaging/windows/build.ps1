@@ -28,7 +28,9 @@ try {
   & $Python -m pip install -r requirements.txt
   # Ensure pywin32 DLLs (pywintypes / win32print) are registered & verifiable on Windows build host
   & $Python -c "import win32print; print('win32print OK:', win32print.GetDefaultPrinter() if hasattr(win32print, 'GetDefaultPrinter') else 'ready')"
-  & $Python -m PyInstaller --noconfirm --clean --onefile --name backend `
+  # --onedir starts substantially faster than --onefile: no per-launch unpack to
+  # a temp directory and far less antivirus scanning (performance audit P1-4).
+  & $Python -m PyInstaller --noconfirm --clean --onedir --name backend `
     --paths . --collect-submodules app --collect-submodules uvicorn `
     --collect-all passlib --collect-all bcrypt --collect-all qrcode `
     --collect-all openpyxl --collect-all PIL --collect-all pywin32 `
@@ -52,7 +54,8 @@ try {
 
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
-Copy-Item (Join-Path $Backend 'dist\backend.exe') (Join-Path $Stage 'backend.exe')
+# --onedir emits dist\backend\backend.exe plus its _internal runtime folder.
+Copy-Tree (Join-Path $Backend 'dist\backend') $Stage
 Copy-Tree (Join-Path $Frontend '.next\standalone') (Join-Path $Stage 'frontend')
 Copy-Tree (Join-Path $Frontend '.next\static') (Join-Path $Stage 'frontend\.next\static')
 if (Test-Path (Join-Path $Frontend 'public')) { Copy-Tree (Join-Path $Frontend 'public') (Join-Path $Stage 'frontend\public') }

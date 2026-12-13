@@ -98,10 +98,38 @@ if ! python3 -c "import socket; socket.gethostbyname('pypi.org')" 2>/dev/null; t
     fi
 fi
 
-echo -e "📥 بررسی و نصب کتابخانه‌های بک‌اند..."
-if ! $PIP_CMD install --quiet -r requirements.txt 2>/dev/null; then
-    echo -e "${YELLOW}⚠️ ارتباط با سرور اصلی PyPI برقرار نشد. در حال نصب از طریق میرورهای جایگزین...${NC}"
-    $PIP_CMD install --quiet -i https://mirror.iranserver.com/pypi/simple/ --trusted-host mirror.iranserver.com -r requirements.txt 2>/dev/null ||     $PIP_CMD install --quiet -i https://pypi.tuna.tsinghua.edu.cn/simple/ --trusted-host pypi.tuna.tsinghua.edu.cn -r requirements.txt 2>/dev/null ||     $PIP_CMD install -r requirements.txt
+# Install Python dependencies only when requirements.txt changed since the last
+# successful install (hash stamp). Repeat launches skip pip entirely.
+hash_file() {
+    if command -v shasum &> /dev/null; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    elif command -v sha256sum &> /dev/null; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        cksum "$1" | awk '{print $1"-"$2}'
+    fi
+}
+
+REQ_HASH="$(hash_file requirements.txt)"
+if [ -f "venv/bin/activate" ]; then
+    REQ_STAMP="venv/.requirements.sha256"
+else
+    REQ_STAMP=".requirements.sha256"
+fi
+
+if [ -f "$REQ_STAMP" ] && [ "$(cat "$REQ_STAMP" 2>/dev/null)" = "$REQ_HASH" ] \
+        && $PYTHON_CMD -c "import sqlalchemy, fastapi, uvicorn" 2>/dev/null; then
+    echo -e "${GREEN}✅ کتابخانه‌های بک‌اند از قبل نصب شده‌اند (بدون تغییر در requirements.txt).${NC}"
+else
+    echo -e "📥 بررسی و نصب کتابخانه‌های بک‌اند..."
+    if ! $PIP_CMD install --quiet -r requirements.txt 2>/dev/null; then
+        echo -e "${YELLOW}⚠️ ارتباط با سرور اصلی PyPI برقرار نشد. در حال نصب از طریق میرورهای جایگزین...${NC}"
+        $PIP_CMD install --quiet -i https://mirror.iranserver.com/pypi/simple/ --trusted-host mirror.iranserver.com -r requirements.txt 2>/dev/null ||     $PIP_CMD install --quiet -i https://pypi.tuna.tsinghua.edu.cn/simple/ --trusted-host pypi.tuna.tsinghua.edu.cn -r requirements.txt 2>/dev/null ||     $PIP_CMD install -r requirements.txt
+    fi
+    if $PYTHON_CMD -c "import sqlalchemy, fastapi, uvicorn" 2>/dev/null; then
+        mkdir -p "$(dirname "$REQ_STAMP")"
+        echo "$REQ_HASH" > "$REQ_STAMP"
+    fi
 fi
 
 if ! $PYTHON_CMD -c "import sqlalchemy, fastapi, uvicorn" 2>/dev/null; then
@@ -127,7 +155,11 @@ cd "$PROJECT_DIR/frontend"
 
 if [ ! -d "node_modules" ]; then
     echo -e "📦 نصب پکیج‌های فرانت‌اند با npm..."
-    npm install
+    if [ -f "package-lock.json" ]; then
+        npm ci || npm install
+    else
+        npm install
+    fi
 fi
 
 # Start frontend in background
