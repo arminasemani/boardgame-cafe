@@ -1,6 +1,6 @@
 # Performance Audit & Improvement Plan
 
-**Status:** In progress — P0-1, P0-2, P0-3, P0-4 and P1-1 implemented (2026-12-13); remaining items proposed  
+**Status:** In progress — P0-1, P0-2, P0-3, P0-4, P1-1 and P1-2 implemented (2026-12-13); remaining items proposed  
 **Audit date:** 2026-12-10  
 **Scope:** FastAPI backend, Next.js frontend, startup/local-dev flow, database access, packaging  
 **Goal:** Make the application start faster, respond faster, and stay smooth under normal café usage (multiple tablets/phones polling while staff use the dashboard).
@@ -529,7 +529,7 @@ Verification performed:
 
 #### P1-2. Enable gzip response compression
 
-- [ ] Add `GZipMiddleware` to the FastAPI app.
+- [x] Add `GZipMiddleware` to the FastAPI app.
 
 **Evidence**
 
@@ -547,6 +547,46 @@ Add `fastapi.middleware.gzip.GZipMiddleware` with `minimum_size=1000` and a sens
 **Files**
 
 - [`backend/app/main.py`](../backend/app/main.py)
+
+**Implementation notes (2026-12-13)**
+
+Done. Summary of the change:
+
+- [`main.py`](../backend/app/main.py) now registers Starlette's
+  `GZipMiddleware` as the **outermost** middleware (added last), so it also
+  compresses CORS and licence/Normal-Cafe-Mode error responses. It uses
+  `minimum_size=GZIP_MINIMUM_SIZE` (default 1000 bytes) and
+  `compresslevel=GZIP_COMPRESS_LEVEL` (default 6, a good CPU/ratio trade-off on
+  café hardware).
+- Already-compressed payloads are skipped to avoid double compression: the
+  Starlette default exclusions (zip/gzip/grpc/images/fonts/SSE) are extended
+  with the XLSX export media type
+  (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`).
+- `compresslevel` and `exclude_content_types` are applied only when the
+  installed Starlette supports them (checked via `inspect.signature`), so the
+  app still starts with the older Starlette versions allowed by
+  `requirements.txt`.
+- New settings in [`config.py`](../backend/app/core/config.py):
+  `GZIP_MINIMUM_SIZE`, `GZIP_COMPRESS_LEVEL`; documented in `.env.example`.
+- The Next.js proxy needs no change: external rewrites are piped by Next's
+  `http-proxy`, which forwards the upstream bytes and headers (including
+  `Content-Encoding`) untouched, so there is no decompress/recompress step and
+  no double compression.
+
+Verification performed (seeded SQLite, 89 tables, raw ASGI capture of the wire
+bytes):
+
+- `GET /tables/visual` with `Accept-Encoding: gzip`: `Content-Encoding: gzip`,
+  **62,062 → 1,807 bytes (34× smaller)**; decompressed payload identical to the
+  identity response.
+- `GET /health` (33 bytes) stays uncompressed (below `minimum_size`).
+- Middleware config inspection confirms `compresslevel=6` and the XLSX
+  exclusion; a small ASGI probe shows large JSON is gzipped while an XLSX
+  response is not.
+- `tests/test_grouped_orders_and_partial_settlement.py` and
+  `tests/test_v17_normal_cafe_mode.py`: 15 passed. The six
+  `tests/test_pos_basic_html.py` failures are pre-existing and unrelated
+  (`TypeError: 'is_active' is an invalid keyword argument for CafeTable`).
 
 ---
 
@@ -834,7 +874,7 @@ For endpoint-level timing (including middleware and serialization), use `httpx`/
 - [x] P0-3 dashboard aggregation and removal of request-path writes
 - [x] P0-4 single settings provider and backend settings cache
 - [x] P1-1 indexes, SQLite WAL/busy timeout, explicit fallback
-- [ ] P1-2 gzip middleware
+- [x] P1-2 gzip middleware
 - [ ] P1-3 self-hosted font, dynamic imports, page splitting, request caching, visibility-aware polling
 - [ ] P1-4 startup/packaging cleanup (`--onedir`, migrations only when needed, `npm ci`)
 - [ ] P2-1 repository hygiene

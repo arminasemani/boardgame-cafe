@@ -72,6 +72,12 @@ class Settings(BaseSettings):
     # Invalidated on every settings write. Set to 0 to disable.
     SETTINGS_CACHE_TTL_SECONDS: float = float(os.getenv("SETTINGS_CACHE_TTL_SECONDS", "30"))
 
+    # Gzip response compression. Large JSON payloads (e.g. /tables/visual is
+    # ~69 KB and compresses to ~3 KB) shrink substantially; the minimum size
+    # keeps tiny responses uncompressed to avoid overhead.
+    GZIP_MINIMUM_SIZE: int = int(os.getenv("GZIP_MINIMUM_SIZE", "1000"))
+    GZIP_COMPRESS_LEVEL: int = int(os.getenv("GZIP_COMPRESS_LEVEL", "6"))
+
     class Config:
         case_sensitive = True
         env_file = ".env"

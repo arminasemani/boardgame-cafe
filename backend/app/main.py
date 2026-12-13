@@ -1,5 +1,8 @@
+import inspect
+
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.database import engine, Base
@@ -129,6 +132,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Gzip compression for large JSON payloads. Registered last so it wraps every
+# response, including CORS and licence-error responses. Already-compressed
+# payloads (xlsx exports, zip/gzip, images, fonts, SSE) are skipped to avoid
+# double compression. ``compresslevel``/``exclude_content_types`` are applied
+# only when the installed Starlette supports them.
+_gzip_params = inspect.signature(GZipMiddleware.__init__).parameters
+_gzip_kwargs = {"minimum_size": settings.GZIP_MINIMUM_SIZE}
+if "compresslevel" in _gzip_params:
+    _gzip_kwargs["compresslevel"] = settings.GZIP_COMPRESS_LEVEL
+if "exclude_content_types" in _gzip_params:
+    _gzip_kwargs["exclude_content_types"] = tuple(
+        _gzip_params["exclude_content_types"].default
+    ) + ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",)
+app.add_middleware(GZipMiddleware, **_gzip_kwargs)
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
 app.include_router(pos_html.router, prefix="/pos", tags=["POS Basic HTML"])
