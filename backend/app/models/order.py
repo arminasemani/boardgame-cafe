@@ -67,8 +67,8 @@ class Order(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id", ondelete="SET NULL"), nullable=True)
-    table_id = Column(Integer, ForeignKey("cafe_tables.id", ondelete="SET NULL"), nullable=True)
-    session_id = Column(Integer, ForeignKey("game_sessions.id", ondelete="SET NULL"), nullable=True)
+    table_id = Column(Integer, ForeignKey("cafe_tables.id", ondelete="SET NULL"), nullable=True, index=True)
+    session_id = Column(Integer, ForeignKey("game_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
     staff_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     status = Column(String(30), default="delivered", nullable=False)  # pending, preparing, delivered, cancelled

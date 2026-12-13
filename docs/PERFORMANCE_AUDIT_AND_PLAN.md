@@ -1,6 +1,6 @@
 # Performance Audit & Improvement Plan
 
-**Status:** In progress — P0-1, P0-2, P0-3 and P0-4 implemented (2026-12-13); remaining items proposed  
+**Status:** In progress — P0-1, P0-2, P0-3, P0-4 and P1-1 implemented (2026-12-13); remaining items proposed  
 **Audit date:** 2026-12-10  
 **Scope:** FastAPI backend, Next.js frontend, startup/local-dev flow, database access, packaging  
 **Goal:** Make the application start faster, respond faster, and stay smooth under normal café usage (multiple tablets/phones polling while staff use the dashboard).
@@ -446,10 +446,10 @@ Verification performed:
 
 #### P1-1. Add database indexes and tune connection settings
 
-- [ ] Add an Alembic migration for missing indexes.
-- [ ] Enable SQLite WAL and busy timeout.
-- [ ] Remove unnecessary SQLite pool ping/recycle.
-- [ ] Make the SQLite fallback an explicit opt-in.
+- [x] Add an Alembic migration for missing indexes.
+- [x] Enable SQLite WAL and busy timeout.
+- [x] Remove unnecessary SQLite pool ping/recycle.
+- [x] Make the SQLite fallback an explicit opt-in.
 
 **Missing indexes observed**
 
@@ -481,6 +481,49 @@ Verification performed:
 - [`backend/app/models/reservation.py`](../backend/app/models/reservation.py)
 - [`backend/alembic/versions/`](../backend/alembic/versions/)
 - [`backend/app/core/database.py`](../backend/app/core/database.py)
+
+**Implementation notes (2026-12-13)**
+
+Done. Summary of the change:
+
+- New Alembic migration
+  [`018_performance_indexes.py`](../backend/alembic/versions/018_performance_indexes.py)
+  adds the missing indexes: `ix_orders_session_id`, `ix_orders_table_id`,
+  `ix_game_sessions_status`, `ix_cafe_tables_status`, `ix_reservations_status`,
+  and the composite `ix_invoices_report`
+  (`created_at, is_deleted, is_voided, payment_status`). The migration is
+  idempotent — it inspects existing indexes and skips any that already exist, so
+  it is safe to run after `create_all` has already built them on a fresh DB.
+- The same indexes are declared on the models (`index=True` on the columns, plus
+  an `Index` in `Invoice.__table_args__`) so a freshly created database matches
+  the migrated schema.
+- [`database.py`](../backend/app/core/database.py) now builds the engine per
+  backend:
+  - **SQLite:** `pool_pre_ping`/`pool_recycle` are no longer applied; a `connect`
+    event sets `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout`
+    (`SQLITE_BUSY_TIMEOUT_MS`, default 5000 ms) on every connection.
+  - **PostgreSQL:** keeps `pool_pre_ping=True`/`pool_recycle=300` and the
+    `timezone=UTC` option.
+- The silent Postgres→SQLite fallback is now gated behind
+  `ALLOW_SQLITE_FALLBACK` (default `false`). When a local Postgres is unreachable
+  and the flag is off, startup raises a clear `RuntimeError` explaining how to fix
+  the connection or opt in, instead of switching to an empty SQLite file. When the
+  flag is on, it prints an explicit warning before switching. New settings in
+  [`config.py`](../backend/app/core/config.py): `ALLOW_SQLITE_FALLBACK`,
+  `SQLITE_BUSY_TIMEOUT_MS`.
+
+Verification performed:
+
+- Engine/fallback branches exercised with a stubbed SQLAlchemy: SQLite URL →
+  pragmas attached and no pool ping/recycle; reachable Postgres → pool settings
+  kept; unreachable Postgres with fallback off → clear `RuntimeError`; with
+  fallback on → switches to SQLite and attaches pragmas.
+- Migration logic exercised with a stubbed Alembic `op`: a fresh DB creates all
+  six indexes, a partially-indexed DB creates only the four missing ones, and
+  downgrade drops exactly the six managed indexes.
+- Full `pytest` runs could not be executed here because the sandbox has no
+  `fastapi`/`sqlalchemy`/`alembic` install and no network; changed files were
+  syntax-checked with `py_compile`.
 
 ---
 
@@ -790,7 +833,7 @@ For endpoint-level timing (including middleware and serialization), use `httpx`/
 - [x] P0-2 `/tables/visual` read-only, bulk-loaded, summary endpoint
 - [x] P0-3 dashboard aggregation and removal of request-path writes
 - [x] P0-4 single settings provider and backend settings cache
-- [ ] P1-1 indexes, SQLite WAL/busy timeout, explicit fallback
+- [x] P1-1 indexes, SQLite WAL/busy timeout, explicit fallback
 - [ ] P1-2 gzip middleware
 - [ ] P1-3 self-hosted font, dynamic imports, page splitting, request caching, visibility-aware polling
 - [ ] P1-4 startup/packaging cleanup (`--onedir`, migrations only when needed, `npm ci`)

@@ -27,6 +27,15 @@ class Settings(BaseSettings):
         "DATABASE_URL", 
         "postgresql+psycopg2://postgres:postgres@localhost:5432/boardgame_cafe"
     )
+
+    # When the configured PostgreSQL database is unreachable at startup, allow the
+    # app to fall back to a local SQLite file. Disabled by default so that a
+    # misconfigured database surfaces as a clear error instead of silently
+    # switching to a different (empty) database.
+    ALLOW_SQLITE_FALLBACK: bool = os.getenv("ALLOW_SQLITE_FALLBACK", "false").lower() in ("1", "true", "yes")
+    # SQLite busy timeout in milliseconds (how long a connection waits for a lock
+    # before raising "database is locked"). Only used for SQLite databases.
+    SQLITE_BUSY_TIMEOUT_MS: int = int(os.getenv("SQLITE_BUSY_TIMEOUT_MS", "5000"))
     
     # CORS
     BACKEND_CORS_ORIGINS: List[str] = [

@@ -3,43 +3,88 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from app.core.config import settings
 
-# Normalize PostgreSQL driver URL to prevent SQLAlchemy 2.0 ModuleNotFoundError: No module named 'psycopg'
-db_url = settings.DATABASE_URL
-if db_url.startswith("postgres://"):
-    db_url = db_url.replace("postgres://", "postgresql+psycopg2://", 1)
-elif db_url.startswith("postgresql://") and not db_url.startswith("postgresql+"):
-    db_url = db_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+try:  # `event` is unavailable in the lightweight test compatibility shim.
+    from sqlalchemy import event as _sa_event
+except ImportError:  # pragma: no cover - only hit under the compat runtime
+    _sa_event = None
 
-connect_args = {}
-if db_url.startswith("sqlite"):
-    connect_args["check_same_thread"] = False
-elif "postgres" in db_url:
-    connect_args["options"] = "-c timezone=UTC"
 
-try:
-    engine = create_engine(
-        db_url,
+def _normalize_url(url: str) -> str:
+    """Force the explicit psycopg2 driver so SQLAlchemy never looks for `psycopg`."""
+    if url.startswith("postgres://"):
+        return url.replace("postgres://", "postgresql+psycopg2://", 1)
+    if url.startswith("postgresql://") and not url.startswith("postgresql+"):
+        return url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    return url
+
+
+def _is_sqlite(url: str) -> bool:
+    return url.startswith("sqlite")
+
+
+def _enable_sqlite_pragmas(engine) -> None:
+    """Apply per-connection SQLite pragmas that reduce lock contention.
+
+    WAL lets readers and a writer proceed concurrently, and `busy_timeout`
+    makes writers wait for a lock instead of immediately raising
+    "database is locked".
+    """
+    if _sa_event is None:
+        return
+
+    @_sa_event.listens_for(engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, connection_record):  # noqa: ANN001
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute(f"PRAGMA busy_timeout={int(settings.SQLITE_BUSY_TIMEOUT_MS)}")
+        finally:
+            cursor.close()
+
+
+def _build_engine(url: str):
+    sqlite = _is_sqlite(url)
+    if sqlite:
+        connect_args = {"check_same_thread": False}
+        # A local file DB needs no connection health checks or recycling.
+        engine = create_engine(url, connect_args=connect_args)
+        _enable_sqlite_pragmas(engine)
+        return engine
+
+    connect_args = {"options": "-c timezone=UTC"} if "postgres" in url else {}
+    return create_engine(
+        url,
         pool_pre_ping=True,
         pool_recycle=300,
-        connect_args=connect_args
+        connect_args=connect_args,
     )
-    if "postgres" in db_url and ("localhost" in db_url or "127.0.0.1" in db_url):
-        # Quick test connection to local PostgreSQL
-        with engine.connect() as _test_conn:
+
+
+db_url = _normalize_url(settings.DATABASE_URL)
+engine = _build_engine(db_url)
+
+if "postgres" in db_url and ("localhost" in db_url or "127.0.0.1" in db_url):
+    try:
+        # Quick test connection to local PostgreSQL so a missing server is detected
+        # at startup rather than on the first request.
+        with engine.connect():
             pass
-except Exception as _e:
-    if "postgres" in db_url and ("localhost" in db_url or "127.0.0.1" in db_url):
-        print(f"⚠️ پایگاه داده PostgreSQL محلی یافت نشد ({_e}). فعال‌سازی خودکار دیتابیس SQLite...")
-        db_url = "sqlite:///./boardgame_cafe.db"
-        connect_args = {"check_same_thread": False}
-        engine = create_engine(
-            db_url,
-            pool_pre_ping=True,
-        pool_recycle=300,
-            connect_args=connect_args
-        )
-    else:
-        raise
+    except Exception as exc:
+        if settings.ALLOW_SQLITE_FALLBACK:
+            print(
+                f"⚠️ پایگاه داده PostgreSQL محلی یافت نشد ({exc}). "
+                "به دلیل فعال بودن ALLOW_SQLITE_FALLBACK، از دیتابیس SQLite استفاده می‌شود..."
+            )
+            db_url = "sqlite:///./boardgame_cafe.db"
+            engine = _build_engine(db_url)
+        else:
+            raise RuntimeError(
+                "اتصال به پایگاه داده PostgreSQL برقرار نشد و ALLOW_SQLITE_FALLBACK غیرفعال است. "
+                "برای جلوگیری از جابه‌جایی خودکار دیتابیس، اتصال PostgreSQL را بررسی کنید "
+                "یا برای توسعه محلی ALLOW_SQLITE_FALLBACK=true را تنظیم کنید. "
+                f"(جزئیات خطا: {exc})"
+            ) from exc
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
