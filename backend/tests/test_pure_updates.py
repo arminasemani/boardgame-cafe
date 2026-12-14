@@ -92,6 +92,20 @@ class TestPureUpdates(unittest.TestCase):
         visual = reorder_bidi_rtl(shape_persian_text(line))
         self.assertIn("KT-14050830-15", visual)
 
+    def test_bidi_keeps_grouped_prices_unreversed(self):
+        # Regression: Persian thousands separator (٬) / Arabic comma (،) must keep
+        # digit groups together so ۶۰۰٬۰۰۰ never prints reversed as ۰۰۰٬۶۰۰.
+        for raw in ("۶۰۰٬۰۰۰", "۶۰۰،۰۰۰", "۱٬۲۰۰٬۰۰۰", "۱۲۳٫۴۵"):
+            visual = reorder_bidi_rtl(shape_persian_text(raw))
+            self.assertEqual(visual, raw)
+        # Mixed value + currency: number stays intact, currency moves to visual left.
+        visual_mixed = reorder_bidi_rtl(shape_persian_text("۶۰۰٬۰۰۰ تومان"))
+        self.assertIn("۶۰۰٬۰۰۰", visual_mixed)
+        self.assertNotIn("۰۰۰٬۶۰۰", visual_mixed)
+        # The exact fallback used by the thermal rasterizer (no libraqm).
+        prepared, _ = prepare_persian_for_pillow("۱٬۲۰۰٬۰۰۰", use_raqm=False)
+        self.assertEqual(prepared, "۱٬۲۰۰٬۰۰۰")
+
     def test_render_ticket_and_invoice_to_escpos_raster(self):
         ticket_txt = format_kitchen_ticket_text(
             ticket_number="KT-20261122-1",

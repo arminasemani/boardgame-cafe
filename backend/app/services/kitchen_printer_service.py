@@ -227,10 +227,13 @@ def reorder_bidi_rtl(shaped_text: str) -> str:
     if not shaped_text:
         return ""
 
-    # Tokenize into LTR runs (alphanumerics/digits joined by ./,:+-) vs single RTL/neutral chars
+    # Tokenize into LTR runs (alphanumerics/digits joined by numeric separators)
+    # vs single RTL/neutral chars. Persian/Arabic numeric separators (٬ U+066C,
+    # ٫ U+066B, ، U+060C) MUST be included so grouped prices like ۶۰۰٬۰۰۰ stay a
+    # single LTR run instead of being split and reversed to ۰۰۰٬۶۰۰.
     ltr_pattern = re.compile(
         r"[A-Za-z0-9\u06F0-\u06F9\u0660-\u0669]+"
-        r"(?:[.,:/\-+_][A-Za-z0-9\u06F0-\u06F9\u0660-\u0669]+)*"
+        r"(?:[.,:/\-+_\u066B\u066C\u060C][A-Za-z0-9\u06F0-\u06F9\u0660-\u0669]+)*"
     )
 
     tokens: List[Tuple[str, bool]] = []  # (text, is_ltr_run)
