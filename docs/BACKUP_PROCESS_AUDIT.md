@@ -811,3 +811,13 @@ The following audit items were implemented in `backend/app/api/v1/backup.py` and
 - BK-21/BK-25: strict schema-drift errors and superuser-free topological insert order.
 - BK-31–BK-33/BK-39: upload size limits, streaming upload, gzip.
 - BK-35: explicit merge-mode semantics.
+
+### 11.3 License portability policy (BK-03)
+
+Decision: the license **identity** is portable; the **anti-rollback watermark** is installation-local.
+
+- Restored: `license_token`, `license_id`, `product_id`, `customer_id`, `customer_name`, `issued_at`, `expires_at`, `activated_at`, `activated_by`, `installation_id`.
+- Reset on restore: `last_seen_utc` (to server "now"), `watermark_mac` (recomputed with the current `SECRET_KEY`), `clock_tampered = False`, `tamper_detected_at = None`, `tamper_reason = None`. The clock mirror file is rewritten to match.
+- Rationale: a backup may come from another install or an older `SECRET_KEY`; carrying its watermark caused every restore to latch "clock tampered" and lock out the existing license. Resetting the watermark does not extend validity — `expires_at` is signed.
+- If a bundle predates `license_state`, the current installation's license is preserved instead of wiped.
+- `/api/v1/backup/import`, `/api/v1/backup/upload`, and `/api/v1/backup/validate` are license-exempt (still admin-authenticated) so a bad restore can be recovered without a new license. Export/download remain license-gated.

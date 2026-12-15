@@ -511,6 +511,50 @@ def _write_safety_backup(db: Session) -> str:
     return path
 
 
+def _normalize_license_anti_rollback(db: Session) -> List[Tuple[str, datetime]]:
+    """
+    License anti-rollback state is installation-local and must not be carried over
+    from a backup file (BK-03). A restored stale/foreign watermark or a latched
+    `clock_tampered` flag would lock the installation and reject the existing
+    license. Keep the license identity (token/id/dates) but reset the local
+    watermark to "now" and clear the tamper latch.
+    """
+    updates: List[Tuple[str, datetime]] = []
+    try:
+        from app.models.license import LicenseState
+        from app.services import license_service
+
+        now_utc = datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None)
+        for state in db.query(LicenseState).all():
+            state.last_seen_utc = now_utc
+            state.watermark_mac = license_service._compute_watermark_mac(
+                state.installation_id, now_utc, False
+            )
+            state.clock_tampered = False
+            state.tamper_detected_at = None
+            state.tamper_reason = None
+            updates.append((state.installation_id, now_utc))
+        db.flush()
+    except Exception:
+        pass
+    return updates
+
+
+def _write_license_mirror_after_restore(updates: List[Tuple[str, datetime]]) -> None:
+    if not updates:
+        return
+    try:
+        from app.services import license_service
+
+        for installation_id, ts in updates:
+            license_service._write_clock_mirror(
+                settings.LICENSE_CLOCK_STATE_PATH, installation_id, ts, False
+            )
+        license_service.invalidate_license_cache()
+    except Exception:
+        pass
+
+
 def _reset_sequences(db: Session, table_names: Iterable[str]) -> List[str]:
     """Advance identity sequences so post-restore inserts never collide (BK-05/BK-26)."""
     errors: List[str] = []
@@ -674,7 +718,18 @@ def restore_all_data(
             except Exception:
                 pass
 
+            # License state is installation-bound. If the bundle predates the
+            # license feature (no rows), keep the current installation's license
+            # instead of wiping it and ending up unlicensed.
+            preserve_tables: Set[str] = set()
+            if not data_section.get("license_state"):
+                preserve_tables.add("license_state")
+            if not data_section.get("license_audit_logs"):
+                preserve_tables.add("license_audit_logs")
+
             for tbl, model in reversed(MODELS_IN_ORDER):
+                if tbl in preserve_tables:
+                    continue
                 db.query(model).delete(synchronize_session=False)
             db.flush()
             db.expunge_all()
@@ -1055,11 +1110,18 @@ def restore_all_data(
                         a_row.reversal_transaction_id = rev_id
             db.flush()
 
+        # Restore license identity but reset installation-local anti-rollback state
+        # so the previous license keeps working instead of latching "clock tampered".
+        license_mirror_updates: List[Tuple[str, datetime]] = []
+        if not dry_run:
+            license_mirror_updates = _normalize_license_anti_rollback(db)
+
         if dry_run:
             db.rollback()
             return report
 
         db.commit()
+        _write_license_mirror_after_restore(license_mirror_updates)
 
         try:
             from app.services.settings_service import invalidate_settings_cache

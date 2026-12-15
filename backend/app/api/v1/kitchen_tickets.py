@@ -91,6 +91,7 @@ def _dispatch_snapshot_list(
     printers: List[KitchenPrinter],
     per_printer_snapshots: Dict[int, Dict[str, Any]],
     fallback_snapshot: Dict[str, Any],
+    retry_only_failed: bool = False,
 ) -> Dict[str, Any]:
     tpl = get_print_template_settings(db)
     r_font = tpl.get("receipt_font_family")
@@ -99,8 +100,38 @@ def _dispatch_snapshot_list(
     attempted = 0
     succeeded = 0
     failed = 0
+    skipped = 0
     has_browser = False
     browser_htmls: List[str] = []
+
+    prior_attempts: Dict[int, int] = {}
+    latest_dispatch: Dict[int, KitchenTicketDispatch] = {}
+    for d in (ticket.dispatches or []):
+        if d.printer_id is None:
+            continue
+        prior_attempts[d.printer_id] = max(
+            prior_attempts.get(d.printer_id, 0), int(d.attempt_count or 0)
+        )
+        prev = latest_dispatch.get(d.printer_id)
+        if prev is None or int(d.id or 0) >= int(prev.id or 0):
+            latest_dispatch[d.printer_id] = d
+    prior_status: Dict[int, str] = {
+        pid: str(d.status or "").strip().lower() for pid, d in latest_dispatch.items()
+    }
+
+    if retry_only_failed:
+        remaining = [p for p in printers if prior_status.get(p.id) not in ("printed", "acknowledged", "submitted")]
+        skipped = len(printers) - len(remaining)
+        printers = remaining
+        if not printers:
+            return {
+                "printers_attempted": 0,
+                "printers_succeeded": 0,
+                "printers_failed": 0,
+                "has_browser_printer": False,
+                "browser_htmls": [],
+                "message": "همه چاپگرهای این فیش قبلاً با موفقیت چاپ شده‌اند؛ ارسال مجدد لازم نیست.",
+            }
 
     if not printers:
         # Browser fallback when no hardware kitchen printer is configured
@@ -134,7 +165,7 @@ def _dispatch_snapshot_list(
             printer_name=pr.name,
             status=("acknowledged" if b_html else ("printed" if ok else "failed")),
             error_message=None if ok else err_msg,
-            attempt_count=1,
+            attempt_count=prior_attempts.get(pr.id, 0) + 1,
             dispatched_at=datetime.datetime.utcnow(),
         )
         db.add(disp)
@@ -159,6 +190,8 @@ def _dispatch_snapshot_list(
     db.refresh(ticket)
 
     msg = f"ارسال به {attempted} چاپگر: {succeeded} موفق، {failed} ناموفق"
+    if skipped:
+        msg += f" ({skipped} چاپگر قبلاً موفق بود و دوباره چاپ نشد)"
     if has_browser:
         msg += " (شامل چاپگر مرورگر)"
     return {
@@ -342,6 +375,12 @@ def dispatch_kitchen_ticket(
         paper_width="80mm",
     )
     ticket.snapshot_json = json.dumps(master_snapshot, ensure_ascii=False)
+    # Persist the exact per-printer payloads so a resend reproduces station routing
+    # instead of blasting the master (union) snapshot to every printer.
+    ticket.per_printer_snapshots_json = json.dumps(
+        {str(pid): snap for pid, snap in per_printer_snapshots.items()},
+        ensure_ascii=False,
+    ) if per_printer_snapshots else None
     ticket.rendered_html = rendered_html
     ticket.raw_content = format_kitchen_ticket_text(
         ticket_number=short_num,
@@ -592,19 +631,40 @@ def resend_kitchen_ticket_snapshot(
             KitchenPrinter.id.in_(list(set(assigned_ids))),
             KitchenPrinter.is_active == True,
         ).all()
-    if not printers:
+        if not printers:
+            raise HTTPException(
+                status_code=409,
+                detail="چاپگرهای این فیش دیگر فعال نیستند؛ برای ارسال مجدد ابتدا چاپگر را فعال کنید.",
+            )
+    else:
         printers = db.query(KitchenPrinter).filter(
             KitchenPrinter.is_active == True,
             KitchenPrinter.is_kitchen_selected == True,
         ).all()
 
-    per_printer_snaps = {p.id: stored_snapshot for p in printers}
+    stored_per_printer: Dict[int, Dict[str, Any]] = {}
+    raw_per_printer = getattr(ticket, "per_printer_snapshots_json", None)
+    if raw_per_printer:
+        try:
+            stored_per_printer = {int(pid): snap for pid, snap in json.loads(raw_per_printer).items()}
+        except (ValueError, TypeError, AttributeError):
+            stored_per_printer = {}
+
+    # Replay each printer's own immutable snapshot; legacy tickets without the
+    # per-printer map keep the previous master-snapshot behaviour.
+    per_printer_snaps: Dict[int, Dict[str, Any]] = {
+        p.id: stored_per_printer[p.id] for p in printers if p.id in stored_per_printer
+    }
+    for p in printers:
+        per_printer_snaps.setdefault(p.id, stored_snapshot)
+
     dispatch_res = _dispatch_snapshot_list(
         db=db,
         ticket=ticket,
         printers=printers,
         per_printer_snapshots=per_printer_snaps,
         fallback_snapshot=stored_snapshot,
+        retry_only_failed=ticket.status in ("failed", "partial_failed"),
     )
 
     ticket.resend_count = int(getattr(ticket, "resend_count", 0) or 0) + 1

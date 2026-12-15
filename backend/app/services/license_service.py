@@ -81,6 +81,11 @@ LICENSE_EXEMPT_EXACT_PATHS = {
     "/pos",
     "/pos/auth/login",
     "/pos/auth/logout",
+    # Restore endpoints stay reachable (admin-authenticated) so a bad restore
+    # that latched a clock-tamper flag can be recovered without a new license.
+    "/api/v1/backup/import",
+    "/api/v1/backup/upload",
+    "/api/v1/backup/validate",
 }
 
 LICENSE_EXEMPT_PREFIXES = (

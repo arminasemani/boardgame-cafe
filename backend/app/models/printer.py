@@ -48,6 +48,7 @@ class KitchenTicket(Base):
     short_receipt_number = Column(String(24), nullable=True)
     recipient_name = Column(String(120), nullable=True)
     snapshot_json = Column(Text, nullable=True)
+    per_printer_snapshots_json = Column(Text, nullable=True)  # printer_id -> immutable snapshot
     rendered_html = Column(Text, nullable=True)
     resend_count = Column(Integer, default=0, nullable=False)
 

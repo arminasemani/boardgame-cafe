@@ -69,6 +69,7 @@ _ADDED_COLUMNS = [
     ("kitchen_tickets", "short_receipt_number", "VARCHAR(24)", "VARCHAR(24)"),
     ("kitchen_tickets", "recipient_name", "VARCHAR(120)", "VARCHAR(120)"),
     ("kitchen_tickets", "snapshot_json", "TEXT", "TEXT"),
+    ("kitchen_tickets", "per_printer_snapshots_json", "TEXT", "TEXT"),
     ("kitchen_tickets", "rendered_html", "TEXT", "TEXT"),
     ("kitchen_tickets", "resend_count", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"),
 ]
