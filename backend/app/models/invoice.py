@@ -1,9 +1,13 @@
 import datetime
 import json
 from typing import List, Dict, Any
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Boolean, Text, Index
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Boolean, Text, Index, Numeric
 from sqlalchemy.orm import relationship
 from app.core.database import Base
+
+# Exact 2-decimal money columns (stored as NUMERIC in the DB, returned as float
+# in Python to keep the existing arithmetic behavior). L1.
+MONEY = Numeric(14, 2, asdecimal=False)
 
 class Invoice(Base):
     __tablename__ = "invoices"
@@ -26,24 +30,24 @@ class Invoice(Base):
     payment_status = Column(String(30), default="unpaid", nullable=False, index=True)  # paid, unpaid, voided, cancelled
     payment_method = Column(String(50), default="card", nullable=False)  # card, cash, points
 
-    subtotal = Column(Float, default=0.0, nullable=False)
-    game_service_fee = Column(Float, default=0.0, nullable=False)
-    orders_fee = Column(Float, default=0.0, nullable=False)
-    discount_amount = Column(Float, default=0.0, nullable=False)
+    subtotal = Column(MONEY, default=0.0, nullable=False)
+    game_service_fee = Column(MONEY, default=0.0, nullable=False)
+    orders_fee = Column(MONEY, default=0.0, nullable=False)
+    discount_amount = Column(MONEY, default=0.0, nullable=False)
     discount_target = Column(String(30), default="invoice", nullable=True)
     discount_type = Column(String(20), default="fixed", nullable=True)
-    discount_value = Column(Float, default=0.0, nullable=False)
-    custom_discount_amount = Column(Float, default=0.0, nullable=False)
-    membership_discount_amount = Column(Float, default=0.0, nullable=False)
+    discount_value = Column(MONEY, default=0.0, nullable=False)
+    custom_discount_amount = Column(MONEY, default=0.0, nullable=False)
+    membership_discount_amount = Column(MONEY, default=0.0, nullable=False)
     discount_breakdown_json = Column(Text, nullable=True)
-    final_amount = Column(Float, default=0.0, nullable=False)
+    final_amount = Column(MONEY, default=0.0, nullable=False)
     points_earned = Column(Integer, default=0, nullable=False)
 
     # Tax Fields
     tax_enabled = Column(Boolean, default=False, nullable=False)
     tax_rate = Column(Float, default=0.0, nullable=False)
-    taxable_base = Column(Float, default=0.0, nullable=False)
-    tax_amount = Column(Float, default=0.0, nullable=False)
+    taxable_base = Column(MONEY, default=0.0, nullable=False)
+    tax_amount = Column(MONEY, default=0.0, nullable=False)
     tax_label = Column(String(50), nullable=True)
 
     # Historical / Manual Invoice Fields
@@ -194,9 +198,9 @@ class InvoiceItem(Base):
 
     title = Column(String(150), nullable=False)
     quantity = Column(Float, default=1.0, nullable=False)
-    unit_price = Column(Float, default=0.0, nullable=False)
-    price_at_time_of_invoice = Column(Float, nullable=True)
-    total_price = Column(Float, default=0.0, nullable=False)
+    unit_price = Column(MONEY, default=0.0, nullable=False)
+    price_at_time_of_invoice = Column(MONEY, nullable=True)
+    total_price = Column(MONEY, default=0.0, nullable=False)
 
     actual_minutes = Column(Float, nullable=True)
     billable_minutes = Column(Float, nullable=True)
@@ -229,7 +233,7 @@ class Payment(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     invoice_id = Column(Integer, ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False, index=True)
-    amount = Column(Float, nullable=False)
+    amount = Column(MONEY, nullable=False)
     payment_method = Column(String(50), default="card", nullable=False)
     status = Column(String(30), default="success", nullable=False)
     reference_code = Column(String(100), nullable=True)

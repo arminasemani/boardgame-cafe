@@ -51,6 +51,7 @@ This is a single-tenant, self-hosted ERP for a boardgame café. It is built as a
 - **Participants** with staggered arrivals, early checkout per player, editable join/leave times, and end-table settlement.
 - Reservation calendar with overlap protection.
 - Table groups / tabs, table transfer, and a read-only `GET /tables/visual` plus lightweight `GET /tables/summary` for polling.
+- Real/non-real table tagging: non-real entries (personnel, events, bookkeeping) stay usable operationally but are excluded from dashboard table KPIs, table reports, and the table-report Excel export.
 - Admin maintenance endpoint (`POST /tables/maintenance/cleanup`) for stale-state cleanup and dashboard reconciliation.
 
 **FA**
@@ -59,6 +60,7 @@ This is a single-tenant, self-hosted ERP for a boardgame café. It is built as a
 - **بازیکنان** با ورود پله‌ای، تسویه زودهنگام هر نفر، ویرایش زمان ورود/خروج و پایان کامل میز.
 - تقویم رزرو با جلوگیری از تداخل.
 - گروه میز / تب، انتقال میز، و اندپوینت فقط‌خواندنی `GET /tables/visual` به‌همراه `GET /tables/summary` سبک برای پولینگ.
+- برچسب «واقعی / غیرواقعی» برای میزها: میزهای غیرواقعی (پرسنل، رویدادها، ثبت داخلی) در عملیات قابل استفاده می‌مانند اما در آمار میزهای داشبورد، گزارش میزها و خروجی اکسل شمرده نمی‌شوند.
 - اندپوینت نگهداری مدیر (`POST /tables/maintenance/cleanup`) برای پاک‌سازی وضعیت‌های کهنه و همگام‌سازی داشبورد.
 
 ### 2.2 Billing & Invoices | صورت‌حساب و فاکتور

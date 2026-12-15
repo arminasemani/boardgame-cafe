@@ -61,7 +61,9 @@ def start_game_session(
     staff_user_id: Optional[int] = None,
     notes: Optional[str] = None
 ) -> GameSession:
-    table = db.query(CafeTable).filter(CafeTable.id == table_id).first()
+    # Lock the table row so two concurrent starts on the same table cannot both
+    # pass the status check and create duplicate active sessions (L7).
+    table = db.query(CafeTable).filter(CafeTable.id == table_id).with_for_update().first()
     if not table:
         raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
     

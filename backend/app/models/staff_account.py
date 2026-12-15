@@ -1,7 +1,9 @@
 import datetime
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Text
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Text, Numeric
 from sqlalchemy.orm import relationship
 from app.core.database import Base
+
+MONEY = Numeric(14, 2, asdecimal=False)
 
 
 class StaffAccountTransaction(Base):
@@ -17,11 +19,11 @@ class StaffAccountTransaction(Base):
     invoice_id = Column(Integer, ForeignKey("invoices.id", ondelete="SET NULL"), nullable=True, index=True)
 
     # Positive amount = charge added to staff account; negative amount = repayment / downward adjustment
-    amount = Column(Float, nullable=False)
-    old_balance = Column(Float, nullable=False, default=0.0)
-    new_balance = Column(Float, nullable=False, default=0.0)
-    difference = Column(Float, nullable=False, default=0.0)
-    balance_after = Column(Float, nullable=False, default=0.0)
+    amount = Column(MONEY, nullable=False)
+    old_balance = Column(MONEY, nullable=False, default=0.0)
+    new_balance = Column(MONEY, nullable=False, default=0.0)
+    difference = Column(MONEY, nullable=False, default=0.0)
+    balance_after = Column(MONEY, nullable=False, default=0.0)
 
     # settlement_charge, adjustment, repayment
     transaction_type = Column(String(40), nullable=False, default="settlement_charge", index=True)

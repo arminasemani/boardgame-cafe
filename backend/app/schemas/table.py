@@ -38,6 +38,7 @@ class TableBase(BaseModel):
     status: TableStatusLiteral = "Available"
     custom_hourly_rate: Optional[float] = Field(None, ge=0)
     notes: Optional[str] = None
+    is_real: bool = True
 
 class TableCreate(TableBase):
     pass
@@ -50,6 +51,7 @@ class TableUpdate(BaseModel):
     status: Optional[TableStatusLiteral] = None
     custom_hourly_rate: Optional[float] = Field(None, ge=0)
     notes: Optional[str] = None
+    is_real: Optional[bool] = None
 
 class TableOut(TableBase):
     id: int
@@ -137,6 +139,7 @@ class TableSummaryOut(BaseModel):
     capacity: int = 4
     status: str
     custom_hourly_rate: Optional[float] = None
+    is_real: bool = True
     current_session_id: Optional[int] = None
     notes: Optional[str] = None
     non_boardgame_customer_id: Optional[int] = None

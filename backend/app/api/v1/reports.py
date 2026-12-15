@@ -233,6 +233,16 @@ def get_valid_completed_sessions(
     return list(valid_sessions_map.values())
 
 
+def _session_belongs_to_real_table(session: GameSession, real_table_ids: set) -> bool:
+    if session.table_id in real_table_ids:
+        return True
+    return any(
+        inv.table_id in real_table_ids
+        for inv in session.invoices
+        if not inv.is_deleted and not inv.is_voided and inv.payment_status in ["paid", "PAID"]
+    )
+
+
 @router.get("/boardgames", response_model=BoardgameReports)
 def get_boardgame_reports(
     start_date: Optional[date] = None,
@@ -398,14 +408,15 @@ def get_table_reports(
     from app.services.cafe_mode_service import is_normal_cafe_mode
     normal_mode = is_normal_cafe_mode(db)
 
-    total_tables = db.query(CafeTable).count() or 1
+    real_tables_q = db.query(CafeTable).filter(CafeTable.is_real.is_(True))
+    total_tables = real_tables_q.count() or 1
     if normal_mode:
-        active_tables = db.query(CafeTable).filter(CafeTable.status.in_(["Non-boardgame", "غیر بردگیم", "Occupied"])).count()
+        active_tables = real_tables_q.filter(CafeTable.status.in_(["Non-boardgame", "غیر بردگیم", "Occupied"])).count()
     else:
-        active_tables = db.query(CafeTable).filter(CafeTable.status == "Occupied").count()
+        active_tables = real_tables_q.filter(CafeTable.status == "Occupied").count()
     utilization = round((active_tables / total_tables) * 100, 1)
 
-    tables = db.query(CafeTable).order_by(CafeTable.table_number).all()
+    tables = real_tables_q.order_by(CafeTable.table_number).all()
     sessions_per_table = []
 
     if normal_mode:
@@ -442,6 +453,11 @@ def get_table_reports(
         )
 
     valid_sessions = get_valid_completed_sessions(db, start_date=start_date, end_date=end_date)
+    real_table_ids = {t.id for t in tables}
+    valid_sessions = [
+        s for s in valid_sessions
+        if _session_belongs_to_real_table(s, real_table_ids)
+    ]
 
     for t in tables:
         valid_t_sessions = [
@@ -477,7 +493,12 @@ def export_tables_report_excel(
 ):
     from app.services.cafe_mode_service import is_normal_cafe_mode
     normal_mode = is_normal_cafe_mode(db)
-    tables = db.query(CafeTable).order_by(CafeTable.table_number).all()
+    tables = (
+        db.query(CafeTable)
+        .filter(CafeTable.is_real.is_(True))
+        .order_by(CafeTable.table_number)
+        .all()
+    )
     sessions_per_table = []
     detailed_table_sessions = []
 
@@ -525,6 +546,11 @@ def export_tables_report_excel(
         )
 
     valid_sessions = get_valid_completed_sessions(db, start_date=start_date, end_date=end_date)
+    real_table_ids = {t.id for t in tables}
+    valid_sessions = [
+        s for s in valid_sessions
+        if _session_belongs_to_real_table(s, real_table_ids)
+    ]
 
     for t in tables:
         valid_t_sessions = [

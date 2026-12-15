@@ -97,6 +97,7 @@ def _fingerprint(db: Session) -> tuple:
         select(func.coalesce(func.max(SessionParticipant.leave_time), _EPOCH)).scalar_subquery(),
         select(func.count(GameSession.id)).scalar_subquery(),
         select(func.count(CafeTable.id)).scalar_subquery(),
+        select(func.count(CafeTable.id)).where(CafeTable.is_real.is_(True)).scalar_subquery(),
         select(func.count(Reservation.id)).scalar_subquery(),
     )
     return tuple(db.execute(stmt).one())
@@ -111,7 +112,7 @@ def _table_counts(db: Session) -> Tuple[int, int, int, int]:
             func.coalesce(
                 func.sum(case((CafeTable.status.in_(["Non-boardgame", "غیر بردگیم"]), 1), else_=0)), 0
             ),
-        )
+        ).where(CafeTable.is_real.is_(True))
     ).one()
     return int(row[0]), int(row[1]), int(row[2]), int(row[3])
 

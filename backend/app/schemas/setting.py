@@ -33,11 +33,9 @@ class SettingsOut(BaseModel):
     # Currency display unit (واحد پول نمایشی: تومان/ریال) — DB always stores Toman
     currency_mode: str = "toman"
 
-    # Google Sheets Real-Time Sync Configuration
-    google_sheets_url: Optional[str] = ""
-    google_sheets_sheet_name: Optional[str] = "Sheet1"
-    google_sheets_sync_enabled: bool = False
-    google_sheets_sync_interval_seconds: int = 60
+    # Google Sheets integration details are intentionally NOT part of the
+    # general settings payload served to every authenticated role; they are
+    # exposed only through the admin/manager boardgames sync endpoints.
 
     model_config = ConfigDict(from_attributes=True)
 

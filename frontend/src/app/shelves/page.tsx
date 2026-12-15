@@ -87,7 +87,7 @@ export default function ShelvesPage() {
       return;
     }
     try {
-      await api.shelves.deletePosition(shelfId, pos.id);
+      await api.shelves.deletePosition(pos.id);
       showToast(`جایگاه خالی شماره ${toPersianDigits(pos.position)} حذف شد و جایگاه‌ها از ۱ مرتب شدند`, 'success');
       loadData();
     } catch (err: any) {

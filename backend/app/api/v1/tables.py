@@ -257,6 +257,7 @@ def _build_visual_tables(db: Session) -> List[TableVisualOut]:
             capacity=t.capacity,
             status=table_status,
             custom_hourly_rate=getattr(t, "custom_hourly_rate", None),
+            is_real=getattr(t, "is_real", True),
             current_session_id=t.current_session_id,
             notes=t.notes,
             created_at=t.created_at,
@@ -563,6 +564,7 @@ def _build_tables_summary(db: Session) -> List[TableSummaryOut]:
             capacity=t.capacity,
             status=table_status,
             custom_hourly_rate=getattr(t, "custom_hourly_rate", None),
+            is_real=getattr(t, "is_real", True),
             current_session_id=t.current_session_id,
             notes=t.notes,
             upcoming_reservation=upcoming_res_payload,
@@ -901,7 +903,8 @@ def create_table(
         capacity=table_in.capacity,
         status=table_in.status,
         custom_hourly_rate=table_in.custom_hourly_rate,
-        notes=table_in.notes
+        notes=table_in.notes,
+        is_real=table_in.is_real
     )
     db.add(t)
     db.commit()
@@ -912,7 +915,7 @@ def create_table(
         action="CREATE_TABLE",
         entity="CafeTable",
         entity_id=str(t.id),
-        details=f"افزودن میز شماره {t.table_number} (ظرفیت {t.capacity} نفر)",
+        details=f"افزودن میز شماره {t.table_number} (ظرفیت {t.capacity} نفر، واقعی={t.is_real})",
         user_id=manager.id
     )
     return t
@@ -968,6 +971,8 @@ def update_table(
         raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
 
     update_data = table_in.dict(exclude_unset=True)
+    if update_data.get("is_real") is None:
+        update_data.pop("is_real", None)
     rate_changed = ("custom_hourly_rate" in update_data)
     for field, val in update_data.items():
         setattr(t, field, val)
@@ -983,7 +988,7 @@ def update_table(
         action="UPDATE_TABLE",
         entity="CafeTable",
         entity_id=str(t.id),
-        details=f"ویرایش میز شماره {t.table_number}",
+        details=f"ویرایش میز شماره {t.table_number} (واقعی={t.is_real})",
         user_id=manager.id
     )
     return t
@@ -1522,7 +1527,9 @@ def checkout_table_logic(
         custom_discount_amount=disc_calc["custom_discount_amount"],
         membership_discount_amount=0.0,
         discount_breakdown_json=disc_calc["breakdown_json"],
+        tax_enabled=apply_tax,
         tax_rate=inv_tax_rate,
+        taxable_base=taxable_base,
         tax_amount=inv_tax_amount,
         tax_label=inv_tax_label,
         final_amount=final_amount,

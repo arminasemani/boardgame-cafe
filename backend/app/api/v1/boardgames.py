@@ -414,6 +414,7 @@ def trigger_google_sheets_pull(
 def google_sheets_on_edit_webhook(
     payload: Dict[str, Any],
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_above),
 ):
     """
     اندپوینت Webhook برای دریافت تغییرات آنی از Google Apps Script (`onEdit` trigger)

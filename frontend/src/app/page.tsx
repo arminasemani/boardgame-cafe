@@ -71,7 +71,7 @@ export default function DashboardPage() {
 
   async function handlePrintProvisionalInvoice(table: TableVisual) {
     try {
-      const allPrinters = await api.printers.list(true);
+      const allPrinters = await api.printers.list({ active_only: true });
       const thermalInvoicePrinters = (allPrinters || []).filter(
         (p: any) => p.is_active && p.is_invoice_selected && p.connection_type !== 'browser'
       );

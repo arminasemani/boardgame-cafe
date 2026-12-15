@@ -40,6 +40,7 @@ export default function TablesPage() {
   const [newGroupId, setNewGroupId] = useState<number | ''>('');
   const [newCapacity, setNewCapacity] = useState('4');
   const [newNotes, setNewNotes] = useState('');
+  const [newIsReal, setNewIsReal] = useState(true);
 
   // Edit Table Modal
   const [editingTable, setEditingTable] = useState<TableVisual | null>(null);
@@ -48,6 +49,7 @@ export default function TablesPage() {
   const [editGroupId, setEditGroupId] = useState<number | ''>('');
   const [editCapacity, setEditCapacity] = useState('4');
   const [editNotes, setEditNotes] = useState('');
+  const [editIsReal, setEditIsReal] = useState(true);
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Modals for Table Actions
@@ -251,6 +253,24 @@ export default function TablesPage() {
     }
   }
 
+  async function handleBulkSetReal(groupId: number, isReal: boolean) {
+    const groupTables = tables.filter((t) => t.group_id === groupId);
+    if (groupTables.length === 0) {
+      showToast('این تب هیچ میزی ندارد', 'info');
+      return;
+    }
+    try {
+      await Promise.all(groupTables.map((t) => api.tables.update(t.id, { is_real: isReal })));
+      showToast(
+        `همه میزهای این تب ${isReal ? 'واقعی' : 'غیرواقعی'} شدند`,
+        'success'
+      );
+      await loadTables();
+    } catch (err: any) {
+      showToast(err.message || 'خطا در تغییر وضعیت واقعی بودن میزها', 'error');
+    }
+  }
+
   async function handleCreateTable(e: React.FormEvent) {
     e.preventDefault();
     if (!newTableNum) return;
@@ -263,6 +283,7 @@ export default function TablesPage() {
         status: 'Available',
         custom_hourly_rate: newCustomRate.trim() !== '' ? toBase(Number(newCustomRate)) : undefined,
         notes: newNotes || undefined,
+        is_real: newIsReal,
       });
       showToast(`میز ${newTableName.trim() ? newTableName.trim() + ' (شماره ' + newTableNum + ')' : 'شماره ' + newTableNum} با موفقیت ایجاد شد`, 'success');
       setIsAddOpen(false);
@@ -272,6 +293,7 @@ export default function TablesPage() {
       setNewCapacity('4');
       setNewCustomRate('');
       setNewNotes('');
+      setNewIsReal(true);
       loadTables();
     } catch (err: any) {
       showToast(err.message || 'خطا در ایجاد میز', 'error');
@@ -286,6 +308,7 @@ export default function TablesPage() {
     setEditCapacity(String(t.capacity));
     setEditCustomRate(t.custom_hourly_rate !== null && t.custom_hourly_rate !== undefined && t.custom_hourly_rate >= 0 ? String(toDisplay(t.custom_hourly_rate)) : '');
     setEditNotes(t.notes || '');
+    setEditIsReal(t.is_real !== false);
   }
 
   async function handleSaveEdit(e: React.FormEvent) {
@@ -300,6 +323,7 @@ export default function TablesPage() {
         capacity: parseInt(editCapacity),
         custom_hourly_rate: editCustomRate.trim() !== '' ? toBase(Number(editCustomRate)) : null,
         notes: editNotes || undefined,
+        is_real: editIsReal,
       });
       showToast(`مشخصات میز ${editTableName.trim() || 'شماره ' + editTableNum} بروزرسانی شد`, 'success');
       setEditingTable(null);
@@ -538,6 +562,15 @@ export default function TablesPage() {
                               {t.group_name}
                             </span>
                           )}
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              t.is_real === false
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            }`}
+                          >
+                            {t.is_real === false ? 'غیرواقعی' : 'واقعی'}
+                          </span>
                           {isMgmt && (
                             <div className="flex items-center gap-0.5">
                               <button
@@ -1022,6 +1055,20 @@ export default function TablesPage() {
                   className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
                 />
               </div>
+              <label className="flex items-start gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newIsReal}
+                  onChange={(e) => setNewIsReal(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="block text-xs font-bold text-slate-700">میز واقعی در سالن</span>
+                  <span className="block text-[10px] text-slate-400 mt-0.5">
+                    میزهای غیرواقعی در آمار داشبورد و گزارش میزها شمرده نمی‌شوند.
+                  </span>
+                </span>
+              </label>
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
@@ -1119,6 +1166,20 @@ export default function TablesPage() {
                   className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
                 />
               </div>
+              <label className="flex items-start gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editIsReal}
+                  onChange={(e) => setEditIsReal(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="block text-xs font-bold text-slate-700">میز واقعی در سالن</span>
+                  <span className="block text-[10px] text-slate-400 mt-0.5">
+                    میزهای غیرواقعی در آمار داشبورد و گزارش میزها شمرده نمی‌شوند.
+                  </span>
+                </span>
+              </label>
 
               <div className="flex gap-2 pt-2">
                 <button
@@ -1550,10 +1611,11 @@ export default function TablesPage() {
                 <div className="space-y-2">
                   {tableGroups.map((grp, idx) => {
                     const assignedCount = tables.filter((t) => t.group_id === grp.id).length;
+                    const realCount = tables.filter((t) => t.group_id === grp.id && t.is_real !== false).length;
                     return (
                       <div
                         key={grp.id}
-                        className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200"
+                        className="flex flex-wrap items-center justify-between gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200"
                       >
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-slate-400 font-bold">{toPersianDigits(idx + 1)}.</span>
@@ -1561,9 +1623,28 @@ export default function TablesPage() {
                           <span className="text-[10px] text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
                             {toPersianDigits(assignedCount)} میز
                           </span>
+                          <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                            {toPersianDigits(realCount)} واقعی
+                          </span>
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => handleBulkSetReal(grp.id, true)}
+                            className="py-1 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-[11px] font-bold"
+                            title="علامت‌گذاری همه میزهای این تب به‌عنوان واقعی"
+                          >
+                            همه واقعی
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleBulkSetReal(grp.id, false)}
+                            className="py-1 px-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-[11px] font-bold"
+                            title="علامت‌گذاری همه میزهای این تب به‌عنوان غیرواقعی"
+                          >
+                            همه غیرواقعی
+                          </button>
                           <button
                             type="button"
                             disabled={idx === 0}

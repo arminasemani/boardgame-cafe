@@ -566,7 +566,7 @@ export default function TablePlayersModal({
                           {p.membership_level_name !== 'پلاتینیومی' && (
                             <button
                               type="button"
-                              onClick={() => openUpgradeModal(p, p.membership_level_name === 'طلایی' ? 'Platinum' : 'Gold')}
+                              onClick={() => openUpgradeModal(p)}
                               className="px-2 py-0.5 rounded-full text-[10px] bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold transition-all flex items-center gap-0.5"
                               title="ارتقا به اشتراک طلایی یا پلاتینیومی"
                             >
@@ -589,7 +589,7 @@ export default function TablePlayersModal({
                           </button>
                           <button
                             type="button"
-                            onClick={() => openUpgradeModal(p, 'Gold')}
+                            onClick={() => openUpgradeModal(p)}
                             className="px-2 py-0.5 rounded-full text-[10px] bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold transition-all flex items-center gap-0.5"
                             title="خرید اشتراک طلایی یا پلاتینیومی برای این بازیکن"
                           >
@@ -648,7 +648,7 @@ export default function TablePlayersModal({
                     </div>
                     <button
                       type="button"
-                      onClick={() => openUpgradeModal(p, p.membership_level_name === 'طلایی' ? 'Platinum' : 'Gold')}
+                      onClick={() => openUpgradeModal(p)}
                       className="py-1 px-2 text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all whitespace-nowrap"
                       title="ارتقا به سطح اشتراک طلایی یا پلاتینیومی"
                     >

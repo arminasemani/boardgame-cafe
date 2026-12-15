@@ -1,14 +1,29 @@
 import os
+from pathlib import Path
 from typing import List
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Repository-relative locations resolved from this file so the backend reads the
+# same `.env` regardless of the process working directory (M9).
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+DEFAULT_INSECURE_SECRET_KEY = "boardgame_cafe_super_secret_jwt_key_2026_change_in_production"
+# Percent of spend converted to points. Must match the value seeded into the
+# `points_award_rate` AppSetting row by init_db (L4).
+DEFAULT_POINTS_AWARD_RATE = 1.0
+
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "سامانه مدیریت کافه بردگیم (Boardgame Café System)"
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
-    
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "boardgame_cafe_super_secret_jwt_key_2026_change_in_production")
+
+    # Deployment environment. `production` enables fail-fast secret validation.
+    ENV: str = os.getenv("ENV", "development")
+
+    SECRET_KEY: str = os.getenv("SECRET_KEY", DEFAULT_INSECURE_SECRET_KEY)
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
 
@@ -41,7 +56,7 @@ class Settings(BaseSettings):
 
     # Business Defaults
     DEFAULT_HOURLY_RATE_PER_PERSON: float = 80000.0  # Tomans per hour per player
-    POINTS_AWARD_RATE: float = 0.01  # 1% of total spend converted to points
+    POINTS_AWARD_RATE: float = DEFAULT_POINTS_AWARD_RATE  # Percent of spend converted to points
     # Currency display unit for the UI only. The database always stores Toman.
     DEFAULT_CURRENCY_MODE: str = "toman"  # "toman" | "rial"
 
@@ -72,6 +87,24 @@ class Settings(BaseSettings):
     GZIP_MINIMUM_SIZE: int = int(os.getenv("GZIP_MINIMUM_SIZE", "1000"))
     GZIP_COMPRESS_LEVEL: int = int(os.getenv("GZIP_COMPRESS_LEVEL", "6"))
 
-    model_config = SettingsConfigDict(case_sensitive=True, env_file=".env", extra="allow")
+    model_config = SettingsConfigDict(
+        case_sensitive=True,
+        # Root `.env` first, then `backend/.env` (later files take precedence).
+        env_file=(str(_REPO_ROOT / ".env"), str(_BACKEND_DIR / ".env")),
+        extra="allow",
+    )
+
+
+def validate_production_settings(cfg: "Settings") -> None:
+    """Fail fast when production runs with the publicly known default JWT key."""
+    if str(getattr(cfg, "ENV", "")).strip().lower() in ("production", "prod"):
+        secret = (getattr(cfg, "SECRET_KEY", "") or "").strip()
+        if not secret or secret == DEFAULT_INSECURE_SECRET_KEY:
+            raise RuntimeError(
+                "SECRET_KEY must be set to a strong, unique value when ENV=production. "
+                "Refusing to start with the publicly known default key."
+            )
+
 
 settings = Settings()
+validate_production_settings(settings)

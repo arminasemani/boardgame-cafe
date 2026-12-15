@@ -32,7 +32,7 @@ import urllib.error
 from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional, Tuple
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, text
 
 from app.core.database import SessionLocal
 from app.models.boardgame import Boardgame, GoogleSheetsSyncQueue, strip_slot_from_position_label
@@ -974,6 +974,40 @@ sheet_sync_manager = RateLimitedSheetSyncManager(debounce_seconds=1.5, min_api_i
 
 _worker_thread: Optional[threading.Thread] = None
 _worker_stop_event = threading.Event()
+_SYNC_ADVISORY_LOCK_KEY = 0x42474353  # "BGCS"
+
+
+def _try_acquire_sync_lock(db) -> bool:
+    """Single-flight guard for the periodic sync tick (L6).
+
+    On PostgreSQL a session-level advisory lock ensures only one process
+    (worker/replica) runs the sync at a time. Non-Postgres dev databases are
+    single-process, so the tick always proceeds.
+    """
+    try:
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            return bool(
+                db.execute(
+                    text("SELECT pg_try_advisory_lock(:k)"),
+                    {"k": _SYNC_ADVISORY_LOCK_KEY},
+                ).scalar()
+            )
+    except Exception:
+        return True
+    return True
+
+
+def _release_sync_lock(db) -> None:
+    try:
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            db.execute(
+                text("SELECT pg_advisory_unlock(:k)"),
+                {"k": _SYNC_ADVISORY_LOCK_KEY},
+            )
+    except Exception:
+        pass
 
 
 def _periodic_sync_loop() -> None:
@@ -985,8 +1019,12 @@ def _periodic_sync_loop() -> None:
                 cfg = get_google_sheets_settings(db)
                 interval_sec = max(15, int(cfg.get("sync_interval_seconds") or 60))
                 if cfg.get("sync_enabled") and cfg.get("spreadsheet_id") and cfg.get("has_credentials"):
-                    sheet_sync_manager.flush_pending_queue(db=db)
-                    sheet_sync_manager.pull_changes_from_sheet(db=db)
+                    if _try_acquire_sync_lock(db):
+                        try:
+                            sheet_sync_manager.flush_pending_queue(db=db)
+                            sheet_sync_manager.pull_changes_from_sheet(db=db)
+                        finally:
+                            _release_sync_lock(db)
             finally:
                 db.close()
         except Exception as exc:

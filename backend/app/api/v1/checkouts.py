@@ -51,8 +51,15 @@ def update_checkout(
     if "payment_method" in update_data and update_data["payment_method"]:
         inv.payment_method = update_data["payment_method"]
     if "discount_amount" in update_data and update_data["discount_amount"] is not None:
-        inv.discount_amount = float(update_data["discount_amount"])
-        inv.final_amount = max(0.0, inv.subtotal - inv.discount_amount)
+        inv.discount_amount = max(0.0, float(update_data["discount_amount"]))
+        taxable_base = max(0.0, float(inv.subtotal or 0.0) - inv.discount_amount)
+        inv.taxable_base = taxable_base
+        if getattr(inv, "tax_enabled", False):
+            inv.tax_amount = round(taxable_base * (float(inv.tax_rate or 0.0) / 100.0))
+            inv.final_amount = taxable_base + inv.tax_amount
+        else:
+            inv.tax_amount = 0.0
+            inv.final_amount = taxable_base
     if "final_amount" in update_data and update_data["final_amount"] is not None:
         inv.final_amount = float(update_data["final_amount"])
 

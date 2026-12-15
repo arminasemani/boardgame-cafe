@@ -788,7 +788,7 @@ export default function CheckoutModal({
                   )}
                   {(settledResult.custom_discount_amount || 0) > 0 ? (
                     <div className="flex justify-between">
-                      <span>{settledResult.discount_summary_fa || customDiscountSummaryFa || 'تخفیف ویژه تسویه'}:</span>
+                      <span>{settledResult.discount_summary_fa || 'تخفیف ویژه تسویه'}:</span>
                       <span className="font-mono font-bold">- {formatPrice(settledResult.custom_discount_amount)}</span>
                     </div>
                   ) : (settledResult.membership_discount_amount || 0) === 0 ? (

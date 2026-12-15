@@ -7,7 +7,7 @@ from sqlalchemy import func
 from app.models.setting import AppSetting
 from app.models.customer import Customer, CustomerPointsTransaction, CustomerVisit, MembershipLevel
 from app.models.invoice import Invoice, InvoiceItem
-from app.core.config import settings
+from app.core.config import settings, DEFAULT_POINTS_AWARD_RATE
 
 def get_game_service_hourly_price(db: Session) -> float:
     for key in ["game_service_hourly_price_per_person", "hourly_rate_per_person", "non_member_hourly_rate"]:
@@ -110,7 +110,7 @@ def get_points_award_rate(db: Session) -> float:
             return float(row.value)
         except ValueError:
             pass
-    return float(getattr(settings, "POINTS_AWARD_RATE", 1.0))
+    return float(getattr(settings, "POINTS_AWARD_RATE", DEFAULT_POINTS_AWARD_RATE))
 
 def get_boardgame_team_cafe_share_rate(db: Session) -> float:
     for key in ["boardgame_team_cafe_share_rate", "cafe_share_rate"]:

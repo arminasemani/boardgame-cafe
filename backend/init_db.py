@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sqlalchemy as sa
 from sqlalchemy import text
 from app.core.database import SessionLocal, engine, Base
+from app.core.config import DEFAULT_POINTS_AWARD_RATE
 from app.core.security import get_password_hash
 from app.models.user import User
 from app.models.customer import MembershipLevel
@@ -49,6 +50,7 @@ _ADDED_COLUMNS = [
     ("payment_methods", "pos_port", "VARCHAR(100)", "VARCHAR(100)"),
     ("kitchen_printers", "is_invoice_selected", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
     ("cafe_tables", "non_boardgame_customer_id", "INTEGER", "INTEGER"),
+    ("cafe_tables", "is_real", "BOOLEAN NOT NULL DEFAULT TRUE", "BOOLEAN NOT NULL DEFAULT 1"),
     ("kitchen_printers", "usb_vendor_id", "VARCHAR(16)", "VARCHAR(16)"),
     ("kitchen_printers", "usb_product_id", "VARCHAR(16)", "VARCHAR(16)"),
     ("kitchen_printers", "usb_device_path", "VARCHAR(255)", "VARCHAR(255)"),
@@ -242,7 +244,7 @@ def init_db():
             ("billing_interval_minutes", "30", "بازه رند شدن زمان بازی (دقیقه به سمت بالا)"),
             ("hourly_rate_per_person", "80000.0", "هزینه ساعتی بازی بردگیم به ازای هر نفر"),
             ("rounding_minutes", "30", "بازه رند شدن زمان به سمت بالا"),
-            ("points_award_rate", "1.0", "نرخ تبدیل خرید به امتیاز باشگاه")
+            ("points_award_rate", str(DEFAULT_POINTS_AWARD_RATE), "نرخ تبدیل خرید به امتیاز باشگاه")
         ]
         for k, v, d in defaults:
             if not db.query(AppSetting).filter(AppSetting.key == k).first():

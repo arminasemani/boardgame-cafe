@@ -1,5 +1,5 @@
 # ---- Dependencies: install exactly what the lockfile pins ----
-FROM node:18-alpine AS deps
+FROM node:20-alpine AS deps
 
 WORKDIR /app
 
@@ -11,7 +11,7 @@ RUN npm ci
 
 
 # ---- Builder: compile the Next.js app to standalone output ----
-FROM node:18-alpine AS builder
+FROM node:20-alpine AS builder
 
 WORKDIR /app
 
@@ -31,7 +31,7 @@ RUN npm run build
 
 
 # ---- Runtime: only the standalone server, static assets and node ----
-FROM node:18-alpine AS runner
+FROM node:20-alpine AS runner
 
 WORKDIR /app
 

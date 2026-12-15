@@ -4,14 +4,6 @@ const nextConfig = {
   // production server which is run with the bundled node.exe.
   output: 'standalone',
   reactStrictMode: true,
-  typescript: {
-    // Allows production builds to successfully complete even if minor type discrepancies exist
-    ignoreBuildErrors: true,
-  },
-  eslint: {
-    // Allows production builds to successfully complete without lint blockers
-    ignoreDuringBuilds: true,
-  },
   images: {
     unoptimized: true,
   },

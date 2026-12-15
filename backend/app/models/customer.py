@@ -1,7 +1,9 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float, Text
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float, Text, Numeric
 from sqlalchemy.orm import relationship
 from app.core.database import Base
+
+MONEY = Numeric(14, 2, asdecimal=False)
 
 class MembershipLevel(Base):
     __tablename__ = "membership_levels"
@@ -13,7 +15,7 @@ class MembershipLevel(Base):
     min_points = Column(Integer, nullable=False, default=0)
     min_visits = Column(Integer, nullable=False, default=0)  # حداقل تعداد حضور برای سطوح حضور محور
     visit_period = Column(String(20), nullable=True, default="month")  # "week" | "month"
-    min_spend = Column(Float, nullable=False, default=0.0)  # حداقل مبلغ خرید یا هزینه خرید اشتراک به تومان
+    min_spend = Column(MONEY, nullable=False, default=0.0)  # حداقل مبلغ خرید یا هزینه خرید اشتراک به تومان
     discount_percent = Column(Float, nullable=False, default=0.0)
     description = Column(Text, nullable=True)               # توضیحات کامل سطح و شرایط احراز
     benefits = Column(Text, nullable=True)                  # مزایا و امکانات به صورت متن یا لیست
@@ -41,7 +43,7 @@ class Customer(Base):
     # Aggregated stats (auto-updated)
     total_visits = Column(Integer, default=0, nullable=False)
     total_game_hours = Column(Float, default=0.0, nullable=False)
-    total_spending = Column(Float, default=0.0, nullable=False)
+    total_spending = Column(MONEY, default=0.0, nullable=False)
 
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)

@@ -143,6 +143,8 @@ $PYTHON_CMD init_db.py || $PYTHON_CMD -c "from app.core.database import engine, 
 
 # Start backend in background
 echo -e "🚀 اجرای وب‌سرویس بک‌اند روی پورت 8000..."
+# Dev-only default: run without a signed licence unless the caller overrides it.
+export LICENSE_ENFORCEMENT_ENABLED="${LICENSE_ENFORCEMENT_ENABLED:-false}"
 $UVICORN_CMD app.main:app --host 0.0.0.0 --port 8000 &
 BACKEND_PID=$!
 

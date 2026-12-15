@@ -30,15 +30,19 @@ interface RequestOptions extends RequestInit {
 const DEFAULT_GET_CACHE_TTL_MS = 2000;
 const getResponseCache = new Map<string, { at: number; data: unknown }>();
 const inFlightGets = new Map<string, Promise<unknown>>();
+let cacheGeneration = 0;
 
 /** Drop cached GET responses after a mutation so the next read is fresh. */
 function clearGetResponseCache(): void {
+  cacheGeneration += 1;
   getResponseCache.clear();
+  inFlightGets.clear();
 }
 
 async function request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
   const { requiresAuth = true, headers = {}, cacheTtlMs = DEFAULT_GET_CACHE_TTL_MS, ...rest } = options;
   const token = getToken();
+  const requestGeneration = cacheGeneration;
 
   const reqHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -107,11 +111,19 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     }
 
     if (response.status === 401) {
-      if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+      const isLoginRequest = endpoint.startsWith('/auth/login') || endpoint.startsWith('/pos/auth/login');
+      if (
+        requiresAuth &&
+        !isLoginRequest &&
+        typeof window !== 'undefined' &&
+        !window.location.pathname.includes('/login')
+      ) {
         clearAuth();
         window.location.href = '/login';
+        throw new Error('نشست شما منقضی شده است. لطفاً مجدداً وارد شوید.');
       }
-      throw new Error('نشست شما منقضی شده است. لطفاً مجدداً وارد شوید.');
+      // Login / unauthenticated 401s fall through to normal error parsing so the
+      // server's credential message (e.g. wrong password) is surfaced.
     }
 
     if (!response.ok) {
@@ -153,7 +165,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 
   const promise = perform()
     .then((data) => {
-      if (cacheTtlMs > 0) {
+      if (cacheTtlMs > 0 && requestGeneration === cacheGeneration) {
         if (getResponseCache.size > 100) {
           const now = Date.now();
           getResponseCache.forEach((entry, key) => {
@@ -166,7 +178,9 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
       return data;
     })
     .finally(() => {
-      inFlightGets.delete(cacheKey);
+      if (inFlightGets.get(cacheKey) === promise) {
+        inFlightGets.delete(cacheKey);
+      }
     });
   inFlightGets.set(cacheKey, promise);
   return promise;
@@ -176,10 +190,10 @@ export const api = {
   auth: {
     login: (credentialsOrUsername: string | { username: string; password?: string }, password?: string) => {
       let bodyData: { username: string; password?: string };
-      if (typeof credentialsOrUsername === 'object' && credentialsOrUsername !== null) {
-        bodyData = credentialsOrUsername;
-      } else {
+      if (typeof credentialsOrUsername === 'string') {
         bodyData = { username: credentialsOrUsername, password };
+      } else {
+        bodyData = credentialsOrUsername;
       }
       return request<any>('/auth/login', {
         method: 'POST',
@@ -191,7 +205,7 @@ export const api = {
   },
 
   users: {
-    list: () => request<any[]>('/users'),
+    list: (activeOnly?: boolean) => request<any[]>(`/users${activeOnly ? '?active_only=true' : ''}`),
     create: (data: any) => request<any>('/users', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: any) => request<any>(`/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (id: number) => request<any>(`/users/${id}`, { method: 'DELETE' }),
@@ -399,7 +413,7 @@ export const api = {
       request<any>(`/sessions/${sessionId}/players/${playerId}/settle`, { method: 'POST', body: JSON.stringify(data || {}) }),
     registerPlayerToClub: (sessionId: number, playerId: number, data: { name?: string; phone?: string; customer_id?: number; notes?: string }) =>
       request<any>(`/sessions/${sessionId}/players/${playerId}/register-club`, { method: 'POST', body: JSON.stringify(data) }),
-    upgradePlayerSubscription: (sessionId: number, playerId: number, data: { level_name: string; phone?: string; name?: string; notes?: string }) =>
+    upgradePlayerSubscription: (sessionId: number, playerId: number, data: { level_id?: number; level_name: string; phone?: string; name?: string; notes?: string }) =>
       request<any>(`/sessions/${sessionId}/players/${playerId}/upgrade-subscription`, { method: 'POST', body: JSON.stringify(data) }),
   },
 
@@ -448,7 +462,7 @@ export const api = {
       const q = new URLSearchParams();
       if (params) {
         Object.entries(params).forEach(([k, v]) => {
-          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+          if (v !== undefined && v !== null && String(v) !== "") q.append(k, String(v));
         });
       }
       const token = getToken();
@@ -491,7 +505,7 @@ export const api = {
   },
 
   customers: {
-    list: (params?: string | { search?: string; level_id?: number | string; membership_level_id?: number | string; is_club_member?: boolean }) => {
+    list: (params?: string | { search?: string; level_id?: number | string; membership_level_id?: number | string; is_club_member?: boolean; limit?: number; skip?: number }) => {
       const q = new URLSearchParams();
       if (typeof params === 'string') {
         if (params) q.append('search', params);
@@ -499,6 +513,9 @@ export const api = {
         if (params.search) q.append('search', params.search);
         const lvl = params.membership_level_id ?? params.level_id;
         if (lvl) q.append('membership_level_id', String(lvl));
+        if (params.is_club_member !== undefined) q.append('is_club_member', String(params.is_club_member));
+        if (params.limit !== undefined) q.append('limit', String(params.limit));
+        if (params.skip !== undefined) q.append('skip', String(params.skip));
       }
       const qs = q.toString();
       return request<any[]>(`/customers${qs ? `?${qs}` : ''}`);
@@ -546,7 +563,7 @@ export const api = {
       a.remove();
       window.URL.revokeObjectURL(downloadUrl);
     },
-    removePaidLevel: (id: number, reason?: string) => request(`/customers/${id}/remove-paid-level`, { method: 'POST', body: JSON.stringify({ reason }) }),
+    removePaidLevel: (id: number, reason?: string) => request<any>(`/customers/${id}/remove-paid-level`, { method: 'POST', body: JSON.stringify({ reason }) }),
     upgradeSubscription: (id: number, levelIdentifier: string | number, notes?: string) => {
       const body = typeof levelIdentifier === 'number'
         ? { level_id: levelIdentifier, notes }
@@ -615,11 +632,11 @@ export const api = {
       const qs = q.toString();
       return request<any[]>(`/orders${qs ? `?${qs}` : ''}`);
     },
-    create: (data: { table_id?: number | null; session_id?: number | null; items: Array<{ product_id: number; quantity: number; participant_id?: number; is_shared?: boolean }>; notes?: string }) =>
+    create: (data: { table_id?: number | null; session_id?: number | null; items: Array<{ product_id: number; quantity: number; participant_id?: number; is_shared?: boolean; notes?: string }>; notes?: string }) =>
       request<any>('/orders', { method: 'POST', body: JSON.stringify(data) }),
-    updateItem: (orderId: number, itemId: number, data: { quantity: number; participant_id?: number; is_shared?: boolean }) =>
+    updateItem: (orderId: number, itemId: number, data: { quantity: number; participant_id?: number; is_shared?: boolean; notes?: string }) =>
       request<any>(`/orders/${orderId}/items/${itemId}`, { method: 'PUT', body: JSON.stringify(data) }),
-    addItem: (orderId: number, data: { product_id: number; quantity: number; participant_id?: number; is_shared?: boolean }) =>
+    addItem: (orderId: number, data: { product_id: number; quantity: number; participant_id?: number; is_shared?: boolean; notes?: string }) =>
       request<any>(`/orders/${orderId}/items`, { method: 'POST', body: JSON.stringify(data) }),
     deleteItem: (orderId: number, itemId: number, notifyKitchen: boolean = false) =>
       request<any>(`/orders/${orderId}/items/${itemId}?notify_kitchen=${notifyKitchen}`, { method: 'DELETE' }),
@@ -1009,7 +1026,7 @@ export const api = {
       const q = new URLSearchParams();
       if (params) {
         Object.entries(params).forEach(([k, v]) => {
-          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+          if (v !== undefined && v !== null && String(v) !== "") q.append(k, String(v));
         });
       }
       const qs = q.toString();
@@ -1025,7 +1042,7 @@ export const api = {
       const q = new URLSearchParams();
       if (params) {
         Object.entries(params).forEach(([k, v]) => {
-          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+          if (v !== undefined && v !== null && String(v) !== "") q.append(k, String(v));
         });
       }
       const qs = q.toString();
@@ -1036,7 +1053,7 @@ export const api = {
       const q = new URLSearchParams();
       if (params) {
         Object.entries(params).forEach(([k, v]) => {
-          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+          if (v !== undefined && v !== null && String(v) !== "") q.append(k, String(v));
         });
       }
       const qs = q.toString();
@@ -1070,7 +1087,7 @@ export const api = {
       const q = new URLSearchParams();
       if (params) {
         Object.entries(params).forEach(([k, v]) => {
-          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+          if (v !== undefined && v !== null && String(v) !== "") q.append(k, String(v));
         });
       }
       const qs = q.toString();
@@ -1081,7 +1098,7 @@ export const api = {
       const q = new URLSearchParams();
       if (params) {
         Object.entries(params).forEach(([k, v]) => {
-          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+          if (v !== undefined && v !== null && String(v) !== "") q.append(k, String(v));
         });
       }
       const qs = q.toString();
@@ -1094,7 +1111,7 @@ export const api = {
       const q = new URLSearchParams();
       if (params) {
         Object.entries(params).forEach(([k, v]) => {
-          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+          if (v !== undefined && v !== null && String(v) !== "") q.append(k, String(v));
         });
       }
       const qs = q.toString();
@@ -1127,7 +1144,7 @@ export const api = {
       const q = new URLSearchParams();
       if (params) {
         Object.entries(params).forEach(([k, v]) => {
-          if (v !== undefined && v !== null && v !== "") q.append(k, String(v));
+          if (v !== undefined && v !== null && String(v) !== "") q.append(k, String(v));
         });
       }
       const qs = q.toString();

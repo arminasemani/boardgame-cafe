@@ -1,7 +1,9 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text, Numeric
 from sqlalchemy.orm import relationship
 from app.core.database import Base
+
+MONEY = Numeric(14, 2, asdecimal=False)
 
 
 class GameServiceItem(Base):
@@ -11,7 +13,7 @@ class GameServiceItem(Base):
     name = Column(String(100), nullable=False, index=True)
     category = Column(String(50), default="رویداد و ایونت", nullable=False)  # رویداد و ایونت، مافیا، تورنمنت، آموزش
     description = Column(String(255), nullable=True)
-    price = Column(Float, nullable=False, default=0.0)  # قیمت به تومان
+    price = Column(MONEY, nullable=False, default=0.0)  # قیمت به تومان
     cafe_share_percent = Column(Float, nullable=False, default=100.0)  # سهم کافه (درصد)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
@@ -29,8 +31,8 @@ class SessionGameService(Base):
     game_service_id = Column(Integer, ForeignKey("game_service_items.id", ondelete="RESTRICT"), nullable=False, index=True)
     participant_id = Column(Integer, ForeignKey("session_participants.id", ondelete="SET NULL"), nullable=True, index=True)
     quantity = Column(Integer, default=1, nullable=False)
-    unit_price = Column(Float, nullable=False)
-    total_price = Column(Float, nullable=False)
+    unit_price = Column(MONEY, nullable=False)
+    total_price = Column(MONEY, nullable=False)
     is_paid = Column(Boolean, default=False, nullable=False)
     notes = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)

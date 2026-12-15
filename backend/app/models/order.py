@@ -1,8 +1,10 @@
 import datetime
 from typing import List, Dict, Any
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float, Text, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float, Text, UniqueConstraint, Numeric
 from sqlalchemy.orm import relationship
 from app.core.database import Base
+
+MONEY = Numeric(14, 2, asdecimal=False)
 
 
 class ProductPrinter(Base):
@@ -28,7 +30,7 @@ class Product(Base):
     name = Column(String(100), nullable=False)
     persian_name = Column(String(100), nullable=False, index=True)
     category = Column(String(50), default="Drinks", nullable=False)  # Drinks, Food, Snacks, Other
-    price = Column(Float, nullable=False, default=0.0)
+    price = Column(MONEY, nullable=False, default=0.0)
     is_available = Column(Boolean, default=True, nullable=False)
     has_custom_printers = Column(Boolean, default=False, nullable=False)
     description = Column(String(255), nullable=True)
@@ -73,7 +75,7 @@ class Order(Base):
 
     status = Column(String(30), default="delivered", nullable=False)  # pending, preparing, delivered, cancelled
     payment_status = Column(String(30), default="unpaid", nullable=False)  # unpaid, paid
-    total_price = Column(Float, default=0.0, nullable=False)
+    total_price = Column(MONEY, default=0.0, nullable=False)
     notes = Column(String(255), nullable=True)
     last_dispatched_kitchen_items = Column(Text, nullable=True)  # JSON snapshot of last kitchen dispatch
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
@@ -94,9 +96,9 @@ class OrderItem(Base):
     product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
     participant_id = Column(Integer, ForeignKey("session_participants.id", ondelete="SET NULL"), nullable=True, index=True)
     quantity = Column(Integer, default=1, nullable=False)
-    unit_price = Column(Float, nullable=False)
-    price_at_time_of_invoice = Column(Float, nullable=True)
-    total_price = Column(Float, nullable=False)
+    unit_price = Column(MONEY, nullable=False)
+    price_at_time_of_invoice = Column(MONEY, nullable=True)
+    total_price = Column(MONEY, nullable=False)
     is_shared = Column(Boolean, default=False, nullable=False)
     is_paid = Column(Boolean, default=False, nullable=False)
     notes = Column(String(300), nullable=True)

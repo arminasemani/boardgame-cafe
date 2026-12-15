@@ -159,10 +159,11 @@ def install_compat():
     class Numeric(_Type):
         sql_type = "NUMERIC"
 
-        def __init__(self, precision=14, scale=2, **kwargs):
+        def __init__(self, precision=14, scale=2, asdecimal=True, **kwargs):
             super().__init__(precision, scale, **kwargs)
             self.precision = precision
             self.scale = scale
+            self.asdecimal = asdecimal
 
     class DateTime(_Type):
         sql_type = "TEXT"
@@ -525,11 +526,10 @@ def install_compat():
                     return int(value)
                 return int(value)
             if isinstance(self.col_type, Numeric):
-                if isinstance(value, Decimal):
-                    q = Decimal("10") ** (-self.col_type.scale)
-                    return value.quantize(q)
                 q = Decimal("10") ** (-self.col_type.scale)
-                return Decimal(str(value)).quantize(q)
+                val = value if isinstance(value, Decimal) else Decimal(str(value))
+                quantized = val.quantize(q)
+                return quantized if getattr(self.col_type, "asdecimal", True) else float(quantized)
             if isinstance(self.col_type, Float):
                 if isinstance(value, Decimal):
                     return float(value)

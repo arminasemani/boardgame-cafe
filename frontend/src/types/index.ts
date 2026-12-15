@@ -76,6 +76,8 @@ export interface ShelfPosition {
   id: number;
   shelf_id: number;
   shelf_name: string;
+  level: number;
+  position: number;
   row_number: number;
   column_number: number;
   label: string;
@@ -85,6 +87,7 @@ export interface ShelfPosition {
 export interface Shelf {
   id: number;
   name: string;
+  description?: string;
   rows_count: number;
   columns_count: number;
   category_hint?: string;
@@ -125,6 +128,8 @@ export interface Boardgame {
   notes?: string;
   image_url?: string;
   qr_code_identifier: string;
+  barcode?: string;
+  qr_code?: string;
   qr_svg?: string;
   owner_name?: string;
   ownership_type?: OwnershipType;
@@ -160,6 +165,7 @@ export interface GameSessionSegment {
   boardgame_name?: string;
   start_time: string;
   end_time?: string;
+  is_active?: boolean;
   duration_minutes?: number;
   formatted_duration?: string;
   notes?: string;
@@ -224,6 +230,7 @@ export interface CafeTable {
   capacity: number;
   status: 'Available' | 'Occupied' | 'Non-boardgame' | 'غیر بردگیم' | 'Reserved' | 'Cleaning' | 'Out of service';
   custom_hourly_rate?: number;
+  is_real?: boolean;
   current_session_id?: number;
   notes?: string;
   created_at: string;
@@ -245,6 +252,16 @@ export interface TableVisual extends CafeTable {
   is_game_stopped?: boolean;
   participants?: SessionParticipant[];
   game_segments?: GameSessionSegment[];
+  upcoming_reservation?: {
+    id?: number;
+    status?: string;
+    start_time?: string;
+    end_time?: string;
+    customer_name?: string;
+    number_of_people?: number;
+    [key: string]: unknown;
+  } | null;
+  reservation_alert_state?: string;
 }
 
 export interface GameSession {
@@ -306,6 +323,7 @@ export interface OrderItem {
   order_id: number;
   product_id: number;
   participant_id?: number;
+  title?: string;
   quantity: number;
   unit_price: number;
   total_price: number;
@@ -313,7 +331,6 @@ export interface OrderItem {
   is_paid?: boolean;
   notes?: string | null;
   version?: number;
-  notes?: string | null;
   product?: Product;
 }
 
@@ -359,6 +376,14 @@ export interface CheckoutPreview {
   participants: SessionParticipant[];
   game_segments: GameSessionSegment[];
   is_non_boardgame?: boolean;
+  customer_id?: number;
+  tax_available?: boolean;
+  tax_rate?: number;
+  tax_label?: string;
+  taxable_base?: number;
+  tax_amount?: number;
+  total_payable_with_tax?: number;
+  total_payable_without_tax?: number;
 }
 
 export interface InvoiceItem {
@@ -385,6 +410,7 @@ export interface InvoicePayment {
   payment_method: string;
   status: string;
   reference_code?: string;
+  notes?: string;
   created_at: string;
 }
 
@@ -421,7 +447,6 @@ export interface Invoice {
   discount_amount: number;
   final_amount: number;
   points_earned: number;
-  payments?: Array<{ id: number; amount: number; payment_method: string; status: string; reference_code?: string; notes?: string; created_at: string }>;
   is_voided: boolean;
   voided_by_id?: number;
   voided_at?: string;
@@ -433,6 +458,7 @@ export interface Invoice {
   updated_at?: string;
   table?: CafeTable;
   customer?: Customer;
+  session?: GameSession;
   boardgame_id?: number;
   boardgame_name?: string;
   is_non_boardgame?: boolean;

@@ -250,7 +250,7 @@ export default function StartSessionModal({
                 ) : (
                   filteredGames.map((game) => {
                     const isSelected = selectedGame?.id === game.id;
-                    const isAvailable = !game.status || game.status === 'Available' || game.status === 'موجود';
+                    const isAvailable = !game.status || game.status === 'Available';
                     return (
                       <div
                         key={game.id}

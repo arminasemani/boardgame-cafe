@@ -542,13 +542,16 @@ export default function BackupPage() {
                   const tables = previewResult.tables || {};
                   const skipped = Object.entries(tables).filter(([, s]: any) => s.skipped > 0);
                   const nullified = Object.entries(tables).filter(([, s]: any) => s.nullified_fk > 0);
-                  const inserted = Object.values(tables).reduce((acc: number, s: any) => acc + (s.inserted || 0), 0);
+                  const inserted: number = (Object.values(tables) as any[]).reduce(
+                    (acc: number, s: any) => acc + (s.inserted || 0),
+                    0
+                  );
                   return (
                     <>
                       <div className="text-sky-900 font-bold">رکوردهای قابل بازیابی: {toPersianDigits(inserted)}</div>
                       {skipped.length > 0 && (
                         <div className="text-amber-800">
-                          ردیف‌های ردشده: {skipped.map(([t, s]: any) => `${tableLabels[t] || t} (${s.skipped})`).join('، ')}
+                          ردیف‌های ردشده: {skipped.map(([t, s]: [string, any]) => `${tableLabels[t] || t} (${s.skipped})`).join('، ')}
                         </div>
                       )}
                       {nullified.length > 0 && (

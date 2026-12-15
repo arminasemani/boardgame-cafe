@@ -1,7 +1,9 @@
 import datetime
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Boolean, Text
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Boolean, Text, Numeric
 from sqlalchemy.orm import relationship
 from app.core.database import Base
+
+MONEY = Numeric(14, 2, asdecimal=False)
 
 class GameSession(Base):
     __tablename__ = "game_sessions"
@@ -96,9 +98,9 @@ class SessionParticipant(Base):
     
     actual_minutes = Column(Float, default=0.0, nullable=False)
     billable_minutes = Column(Float, default=0.0, nullable=False)
-    applied_hourly_rate = Column(Float, default=80000.0, nullable=False)
-    price_at_time_of_invoice = Column(Float, nullable=True)
-    total_charge = Column(Float, default=0.0, nullable=False)
+    applied_hourly_rate = Column(MONEY, default=80000.0, nullable=False)
+    price_at_time_of_invoice = Column(MONEY, nullable=True)
+    total_charge = Column(MONEY, default=0.0, nullable=False)
     points_earned = Column(Integer, default=0, nullable=False)
     notes = Column(String(255), nullable=True)
 
@@ -198,11 +200,11 @@ class Checkout(Base):
     checkout_time = Column(DateTime, nullable=True)
     duration_minutes = Column(Float, nullable=False)
     
-    game_fee = Column(Float, default=0.0, nullable=False)
-    orders_fee = Column(Float, default=0.0, nullable=False)
-    total_amount = Column(Float, default=0.0, nullable=False)
-    discount_amount = Column(Float, default=0.0, nullable=False)
-    final_amount = Column(Float, default=0.0, nullable=False)
+    game_fee = Column(MONEY, default=0.0, nullable=False)
+    orders_fee = Column(MONEY, default=0.0, nullable=False)
+    total_amount = Column(MONEY, default=0.0, nullable=False)
+    discount_amount = Column(MONEY, default=0.0, nullable=False)
+    final_amount = Column(MONEY, default=0.0, nullable=False)
     points_earned = Column(Integer, default=0, nullable=False)
     
     is_manual = Column(Boolean, default=False, nullable=False)

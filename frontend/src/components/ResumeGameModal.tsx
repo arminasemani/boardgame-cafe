@@ -78,8 +78,17 @@ export default function ResumeGameModal({
     setSelectedGame(game);
   }
 
-  function handleScanSuccess(code: string) {
-    const cleanCode = code.trim();
+  function handleScanSuccess(gameOrCode: Boardgame | string) {
+    // QrScannerModal resolves a scanned code to a Boardgame and passes the object;
+    // keep accepting a raw string for manual-code callers.
+    if (typeof gameOrCode !== 'string') {
+      handleSelectGame(gameOrCode);
+      setResumeMode('change');
+      showToast(`بازی «${gameOrCode.persian_name}» با موفقیت شناسایی و انتخاب شد`, 'success');
+      setQrScannerOpen(false);
+      return;
+    }
+    const cleanCode = gameOrCode.trim();
     const found = boardgames.find(
       (bg) =>
         bg.barcode === cleanCode ||
@@ -254,7 +263,7 @@ export default function ResumeGameModal({
                 ) : (
                   filteredGames.map((bg) => {
                     const isSelected = selectedGameId === bg.id;
-                    const isAvailable = bg.status === 'Available' || bg.status === 'موجود';
+                    const isAvailable = bg.status === 'Available';
                     return (
                       <div
                         key={bg.id}

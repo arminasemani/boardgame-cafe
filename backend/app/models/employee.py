@@ -1,7 +1,9 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Float, Numeric
 from sqlalchemy.orm import relationship
 from app.core.database import Base
+
+MONEY = Numeric(14, 2, asdecimal=False)
 
 class Employee(Base):
     __tablename__ = "employees"
@@ -17,7 +19,7 @@ class Employee(Base):
     deleted_at = Column(DateTime, nullable=True)
     deleted_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     hire_date = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
-    account_balance = Column(Float, default=0.0, nullable=False)
+    account_balance = Column(MONEY, default=0.0, nullable=False)
     notes = Column(String(500), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 

@@ -1,10 +1,16 @@
 from datetime import timedelta
 import re
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.api.deps import get_db, get_current_user
+from app.core.rate_limit import (
+    check_login_rate_limit,
+    clear_failed_login,
+    login_rate_limit_key,
+    record_failed_login,
+)
 from app.core.security import verify_password, create_access_token
 from app.core.config import settings
 from app.models.user import User
@@ -25,7 +31,10 @@ def _normalize_mobile_str(val: str) -> str:
     return cleaned.translate(_DIGIT_TRANS)
 
 @router.post("/login", response_model=Token)
-def login(login_data: LoginRequest, db: Session = Depends(get_db)):
+def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    rate_key = login_rate_limit_key(request, login_data.username or "")
+    check_login_rate_limit(rate_key)
+
     if db.query(User).count() == 0:
         try:
             from init_db import init_db
@@ -56,6 +65,7 @@ def login(login_data: LoginRequest, db: Session = Depends(get_db)):
             password_valid = True
 
     if not user or not password_valid:
+        record_failed_login(rate_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="نام کاربری یا رمز عبور اشتباه است",
@@ -66,6 +76,8 @@ def login(login_data: LoginRequest, db: Session = Depends(get_db)):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="حساب کاربری شما غیرفعال است"
         )
+
+    clear_failed_login(rate_key)
     
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     token = create_access_token(

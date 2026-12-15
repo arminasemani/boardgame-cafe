@@ -24,6 +24,16 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_salon_or_above, require_staff_or_above
 from app.core.config import settings
+from app.core.rate_limit import (
+    _FAILED_ATTEMPTS,
+    _LOCK as _RATE_LOCK,
+    MAX_ATTEMPTS as _RATE_MAX_ATTEMPTS,
+    WINDOW_SEC as _RATE_WINDOW_SEC,
+    check_login_rate_limit as _check_login_rate_limit,
+    clear_failed_login as _clear_failed_login,
+    login_rate_limit_key,
+    record_failed_login as _record_failed_login,
+)
 from app.core.security import create_access_token, decode_access_token, verify_password
 from app.models.boardgame import Boardgame
 from app.models.customer import Customer
@@ -46,39 +56,11 @@ router = APIRouter()
 # ------------------------------------------------------------------
 # In-memory Rate Limiter (login) & Idempotency Store (double-tap)
 # ------------------------------------------------------------------
-_RATE_LOCK = threading.Lock()
-_FAILED_LOGINS: Dict[str, List[float]] = {}
-_RATE_WINDOW_SEC = 300.0
-_RATE_MAX_ATTEMPTS = 10
+_FAILED_LOGINS: Dict[str, List[float]] = _FAILED_ATTEMPTS
 
 _IDEM_LOCK = threading.Lock()
 _IDEM_CACHE: Dict[str, Tuple[float, Any]] = {}
 _IDEM_TTL_SEC = 60.0
-
-
-def _check_login_rate_limit(client_ip: str) -> None:
-    now = time.time()
-    with _RATE_LOCK:
-        attempts = [t for t in _FAILED_LOGINS.get(client_ip, []) if now - t < _RATE_WINDOW_SEC]
-        _FAILED_LOGINS[client_ip] = attempts
-        if len(attempts) >= _RATE_MAX_ATTEMPTS:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="تعداد تلاش‌های ناموفق بیش از حد مجاز است. لطفاً چند دقیقه دیگر دوباره تلاش کنید.",
-            )
-
-
-def _record_failed_login(client_ip: str) -> None:
-    now = time.time()
-    with _RATE_LOCK:
-        attempts = [t for t in _FAILED_LOGINS.get(client_ip, []) if now - t < _RATE_WINDOW_SEC]
-        attempts.append(now)
-        _FAILED_LOGINS[client_ip] = attempts
-
-
-def _clear_failed_login(client_ip: str) -> None:
-    with _RATE_LOCK:
-        _FAILED_LOGINS.pop(client_ip, None)
 
 
 def _get_idempotent_result(key: Optional[str], user_id: int) -> Tuple[bool, Any]:
@@ -226,8 +208,8 @@ class PosSettleIn(BaseModel):
 # ------------------------------------------------------------------
 @router.post("/auth/login")
 def pos_login(payload: PosLoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
-    client_ip = (request.client.host if request.client else None) or "unknown"
-    _check_login_rate_limit(client_ip)
+    rate_key = login_rate_limit_key(request, payload.username or "")
+    _check_login_rate_limit(rate_key)
 
     from app.api.v1.auth import _normalize_mobile_str
     from sqlalchemy import func
@@ -250,12 +232,12 @@ def pos_login(payload: PosLoginIn, request: Request, response: Response, db: Ses
             ok = True
 
     if not user or not ok:
-        _record_failed_login(client_ip)
+        _record_failed_login(rate_key)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="نام کاربری یا رمز عبور اشتباه است")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="حساب کاربری شما غیرفعال است")
 
-    _clear_failed_login(client_ip)
+    _clear_failed_login(rate_key)
     token = create_access_token(
         subject=user.username,
         expires_delta=datetime.timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
