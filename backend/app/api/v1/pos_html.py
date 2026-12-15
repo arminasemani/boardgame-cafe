@@ -1036,17 +1036,99 @@ _POS_HTML = r"""<!DOCTYPE html>
       font-weight: 400;
       line-height: 1.3;
     }
+    .menu-card { padding: 14px; }
+    .menu-title { font-weight: 700; font-size: 15px; margin-bottom: 8px; }
+    .menu-options { margin-bottom: 2px; }
+    .menu-options .field { margin-bottom: 8px; }
+    .menu-scroll {
+      height: 48vh;
+      min-height: 190px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+      border-top: 1px solid #f0f0f0;
+      margin-top: 6px;
+      padding-top: 8px;
+      padding-bottom: 12px;
+    }
+    .cat-chips {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      white-space: nowrap;
+      padding: 2px 2px 10px 2px;
+      margin-bottom: 2px;
+    }
+    .cat-chip {
+      display: inline-block;
+      min-height: 38px;
+      padding: 8px 16px;
+      margin-left: 8px;
+      border-radius: 9999px;
+      border: 1px solid #d2d2d7;
+      background: #ffffff;
+      color: #1d1d1f;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      -webkit-appearance: none;
+      appearance: none;
+      transition: transform 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+    }
+    .cat-chip:active { transform: scale(0.96); }
+    .cat-chip.active { background: #0066cc; color: #ffffff; border-color: #0066cc; }
+    @-webkit-keyframes menuAddPulse {
+      0% { background: #e8f2ff; border-color: #0066cc; }
+      100% { background: #ffffff; border-color: #e0e0e0; }
+    }
+    @keyframes menuAddPulse {
+      0% { background: #e8f2ff; border-color: #0066cc; }
+      100% { background: #ffffff; border-color: #e0e0e0; }
+    }
+    .item-card.just-added {
+      -webkit-animation: menuAddPulse 1.2s ease-out;
+      animation: menuAddPulse 1.2s ease-out;
+    }
+    .cart-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 50;
+      background: #ffffff;
+      border-top: 1px solid #e0e0e0;
+      box-shadow: 0 -8px 24px rgba(0,0,0,0.08);
+      padding: 10px 16px;
+      padding-bottom: calc(10px + env(safe-area-inset-bottom));
+    }
+    .cart-inner {
+      max-width: 980px;
+      margin: 0 auto;
+      display: -webkit-box;
+      display: -webkit-flex;
+      display: flex;
+      -webkit-align-items: center;
+      align-items: center;
+      -webkit-justify-content: space-between;
+      justify-content: space-between;
+    }
+    .cart-info { font-size: 13px; font-weight: 600; color: #1d1d1f; line-height: 1.35; }
+    .cart-last { display: block; font-size: 12px; color: #1d7a4d; margin-top: 2px; }
+    .cart-actions { white-space: nowrap; }
+    .cart-actions .btn { margin-right: 8px; }
+    body.has-cart-bar .container { padding-bottom: 96px; }
     @media (min-width: 600px) {
       .cat-card, .item-card {
         width: 31.33%;
         margin: 0 1% 10px 1%;
       }
+      .menu-scroll { height: 52vh; }
     }
     @media (min-width: 860px) {
       .cat-card, .item-card {
         width: 23%;
         margin: 0 1% 10px 1%;
       }
+      .menu-scroll { height: 54vh; }
     }
     .container { padding: 16px; max-width: 980px; margin: 0 auto; }
     .card {
@@ -1193,6 +1275,7 @@ _POS_HTML = r"""<!DOCTYPE html>
         <button type="button" class="btn btn-sm" onclick="backToDash()">→ بازگشت به میزها</button>
       </div>
       <div id="detailContent"></div>
+      <div id="cartBar" class="cart-bar" style="display:none;" role="status" aria-live="polite"></div>
     </div>
   </div>
 
@@ -1223,6 +1306,10 @@ _POS_HTML = r"""<!DOCTYPE html>
     var pendingSettlePm = null;
     var pendingSettleDisc = '0';
     var pendingPrePrinterId = null;
+    var lastAddedProductId = null;
+    var lastAddedName = '';
+    var lastAddedTimer = null;
+    var lastUserActivityAt = 0;
 
     function el(id) { return document.getElementById(id); }
 
@@ -1273,6 +1360,7 @@ _POS_HTML = r"""<!DOCTYPE html>
 
     function isUserInteracting() {
       if (hasPendingDraft() || formDirty) return true;
+      if (lastUserActivityAt && (new Date().getTime() - lastUserActivityAt) < 8000) return true;
       var ae = document.activeElement;
       if (ae && ae.tagName) {
         var tag = ae.tagName.toUpperCase();
@@ -1281,6 +1369,10 @@ _POS_HTML = r"""<!DOCTYPE html>
         }
       }
       return false;
+    }
+
+    function markUserActivity() {
+      lastUserActivityAt = new Date().getTime();
     }
 
     function resetTableLocalState() {
@@ -1300,6 +1392,8 @@ _POS_HTML = r"""<!DOCTYPE html>
       pendingSettlePm = null;
       pendingSettleDisc = '0';
       pendingPrePrinterId = null;
+      lastAddedProductId = null;
+      lastAddedName = '';
     }
 
     function showMsg(text, isErr) {
@@ -1363,6 +1457,7 @@ _POS_HTML = r"""<!DOCTYPE html>
       el('dashView').style.display = 'none';
       el('detailView').style.display = 'none';
       el('topActions').style.display = 'none';
+      renderCartBar();
     }
 
     function startPolling() {
@@ -1412,7 +1507,9 @@ _POS_HTML = r"""<!DOCTYPE html>
       apiCall('POST', '/pos/auth/logout', {}, function () {
         state = null;
         selectedTableId = null;
+        tableDetail = null;
         resetTableLocalState();
+        renderCartBar();
         showLogin();
       });
     };
@@ -1505,6 +1602,8 @@ _POS_HTML = r"""<!DOCTYPE html>
     window.openTable = function (tableId) {
       selectedTableId = tableId;
       resetTableLocalState();
+      tableDetail = null;
+      renderCartBar();
       el('dashView').style.display = 'none';
       el('detailView').style.display = 'block';
       el('detailContent').innerHTML = '<div class="card">در حال بارگذاری اطلاعات میز...</div>';
@@ -1518,6 +1617,7 @@ _POS_HTML = r"""<!DOCTYPE html>
       selectedTableId = null;
       tableDetail = null;
       resetTableLocalState();
+      renderCartBar();
       el('detailView').style.display = 'none';
       el('dashView').style.display = 'block';
       refreshState(false);
@@ -1569,9 +1669,202 @@ _POS_HTML = r"""<!DOCTYPE html>
       e = el('preInvPrinterId'); if (e) pendingPrePrinterId = e.value;
     }
 
+    function buildMenuBodyHtml() {
+      var h = '';
+      var cats = getCategories();
+      var qSearch = normNote(itemSearchText).toLowerCase();
+      var i, j, cname, cnt, pr, pCat, cls, found;
+
+      if (selectedCategory !== null) {
+        found = false;
+        for (i = 0; i < cats.length; i++) {
+          if (cats[i] === selectedCategory) found = true;
+        }
+        if (!found) selectedCategory = null;
+      }
+
+      h += '<div class="cat-chips" role="group" aria-label="دسته‌بندی‌ها">';
+      h += '<button type="button" class="cat-chip ' + (selectedCategory === null ? 'active' : '') + '" aria-pressed="' + (selectedCategory === null ? 'true' : 'false') + '" aria-label="همه دسته‌ها" title="بازگشت به دسته‌بندی‌ها" onclick="selectCategory(null)">همه</button>';
+      for (i = 0; i < cats.length; i++) {
+        cname = cats[i];
+        cnt = 0;
+        for (j = 0; j < state.products.length; j++) {
+          if ((state.products[j].category || 'سایر') === cname) cnt++;
+        }
+        if (cnt === 0) continue;
+        h += '<button type="button" class="cat-chip ' + (selectedCategory === cname ? 'active' : '') + '" aria-pressed="' + (selectedCategory === cname ? 'true' : 'false') + '" onclick="selectCategory(\'' + esc(cname).replace(/'/g, "\\'") + '\')">' + esc(cname) + ' <span style="opacity:0.65;">(' + toFaDigits(cnt) + ')</span></button>';
+      }
+      h += '</div>';
+
+      h += '<div class="menu-scroll" id="menuScroll" role="region" aria-label="لیست کالاها">';
+      var shown = 0;
+      h += '<div class="pos-grid">';
+      for (i = 0; i < state.products.length; i++) {
+        pr = state.products[i];
+        pCat = pr.category || 'سایر';
+        if (selectedCategory !== null && pCat !== selectedCategory) continue;
+        if (qSearch !== '' && String(pr.name || '').toLowerCase().indexOf(qSearch) === -1) continue;
+        shown++;
+        cls = 'item-card' + (lastAddedProductId === pr.id ? ' just-added' : '');
+        h += '<button type="button" class="' + cls + '" onclick="addDraftItem(' + pr.id + ')">';
+        h += '<span class="card-title-wrap">' + esc(pr.name) + '</span>';
+        h += '<span class="card-meta-wrap">' + fmtPrice(pr.price) + '</span>';
+        h += '</button>';
+      }
+      h += '</div>';
+      if (shown === 0) {
+        h += '<div style="color:#7a7a7a;padding:8px 0;">کالایی یافت نشد.</div>';
+      }
+      h += '</div>';
+      return h;
+    }
+
+    function buildMenuInnerHtml() {
+      var h = '';
+      h += '<div class="menu-title">افزودن سفارش کافه</div>';
+      h += '<div class="field"><input id="itemSearchInput" type="text" class="input" placeholder="جستجوی سریع نام کالا..." aria-label="جستجوی کالا" value="' + esc(itemSearchText) + '" oninput="onSearchInput(this.value)" /></div>';
+      h += '<div class="menu-options">';
+      h += '<div class="field"><label for="addQty">تعداد پیش‌فرض برای هر لمس:</label><input id="addQty" type="number" class="input" value="' + esc(pendingAddQty || 1) + '" min="1" oninput="onFormInput()" /></div>';
+      h += '<div class="field"><label for="addNote">توضیح آشپزخانه (اختیاری):</label><input id="addNote" type="text" class="input" value="' + esc(pendingNote) + '" placeholder="مثلاً بدون شکر" oninput="onFormInput()" /></div>';
+      h += '</div>';
+      h += '<div id="menuBody">' + buildMenuBodyHtml() + '</div>';
+      return h;
+    }
+
+    function buildDraftInnerHtml() {
+      if (!hasPendingDraft()) return '';
+      var tid = tableDetail ? tableDetail.table_id : 0;
+      var h = '<div class="card draft-card"><div style="font-weight:600;margin-bottom:8px;color:#0066cc;">پیش‌نویس سفارش (ارسال‌نشده به سرور)</div>';
+      var di, dn, ek, qe;
+      for (di = 0; di < pendingNewItems.length; di++) {
+        dn = pendingNewItems[di];
+        h += '<div class="row-line">';
+        h += '<div><strong>' + esc(dn.name) + '</strong> — ' + fmtPrice(dn.unit_price * dn.quantity) + '</div>';
+        if (dn.notes) h += '<div style="font-size:12px;color:#6e6e73;">توضیح: ' + esc(dn.notes) + '</div>';
+        h += '<div style="margin-top:6px;"><span class="qty-box">';
+        h += '<button type="button" onclick="stepDraftNew(' + di + ',-1)">−</button>';
+        h += '<span>' + toFaDigits(dn.quantity) + '</span>';
+        h += '<button type="button" onclick="stepDraftNew(' + di + ',1)">+</button>';
+        h += '</span></div></div>';
+      }
+      for (ek in pendingQtyEdits) {
+        if (!pendingQtyEdits.hasOwnProperty(ek)) continue;
+        qe = pendingQtyEdits[ek];
+        h += '<div class="row-line" style="font-size:13px;">تغییر تعداد «' + esc(qe.title) + '»: از ' + toFaDigits(qe.committed_qty) + ' به <strong>' + toFaDigits(qe.new_qty) + '</strong></div>';
+      }
+      h += '<div style="margin-top:10px;">';
+      h += '<button type="button" class="btn btn-green" style="width:100%;margin-bottom:6px;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posSubmitBatchOrder(' + tid + ')">ارسال به سرور (ثبت نهایی و چاپ آشپزخانه)</button>';
+      h += '<button type="button" class="btn btn-sm" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="discardDraft()">انصراف از پیش‌نویس</button>';
+      h += '</div></div>';
+      return h;
+    }
+
+    function buildCommittedInnerHtml() {
+      var h = '<div style="font-weight:bold;margin-bottom:8px;">اقلام سفارش ثبت‌شده روی میز</div>';
+      var pv = (tableDetail && tableDetail.preview) || {};
+      var orders = pv.orders_items || pv.orders || [];
+      var canCancel = !!(state && state.user && state.user.can_cancel_or_transfer);
+      var canDecrement = !!(state && state.user && state.user.can_decrement_or_delete);
+      var unpaidOrders = [];
+      var oi, ui, it, committedQ, editRec, displayQ, disableMinus, title;
+      for (oi = 0; oi < orders.length; oi++) {
+        if (!orders[oi].is_paid) unpaidOrders.push(orders[oi]);
+      }
+      if (unpaidOrders.length === 0) {
+        h += '<div style="color:#7a7a7a;">سفارش ثبت‌شده‌ای وجود ندارد.</div>';
+        return h;
+      }
+      for (ui = 0; ui < unpaidOrders.length; ui++) {
+        it = unpaidOrders[ui];
+        committedQ = Math.max(1, Number(it.quantity || 1));
+        editRec = pendingQtyEdits[it.id];
+        displayQ = editRec ? editRec.new_qty : committedQ;
+        disableMinus = (!canDecrement && displayQ <= committedQ) || (canDecrement && displayQ <= 0);
+        title = esc(it.product_name || it.title).replace(/'/g, "\\'");
+        h += '<div class="row-line">';
+        h += '<div style="font-weight:bold;">' + esc(it.product_name || it.title) + ' — ' + toFaDigits(displayQ) + ' عدد (' + fmtPrice(it.total_price) + ')</div>';
+        if (it.notes) h += '<div style="font-size:12px;color:#6e6e73;">توضیح: ' + esc(it.notes) + '</div>';
+        h += '<div style="margin-top:6px;">';
+        h += '<span class="qty-box">';
+        h += '<button type="button" ' + (disableMinus ? 'disabled="disabled"' : '') + ' onclick="stepCommittedQty(' + it.order_id + ',' + it.id + ',' + committedQ + ',-1,\'' + title + '\')">−</button>';
+        h += '<span>' + toFaDigits(displayQ) + '</span>';
+        h += '<button type="button" onclick="stepCommittedQty(' + it.order_id + ',' + it.id + ',' + committedQ + ',1,\'' + title + '\')">+</button>';
+        h += '</span>';
+        if (canCancel && it.order_id) {
+          h += ' <button type="button" class="btn btn-sm btn-red" style="float:left;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posDeleteItem(' + it.order_id + ',' + it.id + ')">حذف</button>';
+        }
+        h += '<div class="clearfix"></div></div></div>';
+      }
+      return h;
+    }
+
+    function renderMenuBody(preserveScroll) {
+      var host = el('menuBody');
+      if (!host) return;
+      var oldScroll = el('menuScroll');
+      var top = oldScroll ? oldScroll.scrollTop : 0;
+      host.innerHTML = buildMenuBodyHtml();
+      var newScroll = el('menuScroll');
+      if (newScroll) newScroll.scrollTop = preserveScroll ? top : 0;
+    }
+
+    function setBodyCartClass(on) {
+      var cls = document.body.className || '';
+      cls = cls.replace(/(^|\s)has-cart-bar(\s|$)/g, ' ');
+      if (on) cls += ' has-cart-bar';
+      document.body.className = cls.replace(/^\s+|\s+$/g, '');
+    }
+
+    function renderCartBar() {
+      var bar = el('cartBar');
+      if (!bar) return;
+      var detail = el('detailView');
+      if (!tableDetail || !tableDetail.is_active || !hasPendingDraft() || !detail || detail.style.display !== 'block') {
+        bar.style.display = 'none';
+        bar.innerHTML = '';
+        setBodyCartClass(false);
+        return;
+      }
+      var count = 0;
+      var total = 0;
+      var i;
+      for (i = 0; i < pendingNewItems.length; i++) {
+        count += pendingNewItems[i].quantity;
+        total += pendingNewItems[i].unit_price * pendingNewItems[i].quantity;
+      }
+      var editCount = 0;
+      for (var k in pendingQtyEdits) {
+        if (pendingQtyEdits.hasOwnProperty(k)) editCount++;
+      }
+      var info = toFaDigits(count) + ' قلم • ' + fmtPrice(total);
+      if (editCount > 0) info += ' • ' + toFaDigits(editCount) + ' تغییر تعداد';
+      var last = lastAddedName ? '<span class="cart-last">«' + esc(lastAddedName) + '» اضافه شد</span>' : '';
+      bar.innerHTML = '<div class="cart-inner"><div class="cart-info">' + info + last + '</div>' +
+        '<div class="cart-actions">' +
+        '<button type="button" class="btn btn-sm" onclick="scrollToDraft()">پیش‌نویس</button>' +
+        '<button type="button" class="btn btn-sm btn-green" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posSubmitBatchOrder(' + tableDetail.table_id + ')">ارسال به سرور</button>' +
+        '</div></div>';
+      bar.style.display = 'block';
+      setBodyCartClass(true);
+    }
+
+    function renderDraftSlot() {
+      var host = el('draftSlot');
+      if (host) host.innerHTML = buildDraftInnerHtml();
+      renderCartBar();
+    }
+
+    function renderCommittedSlot() {
+      var host = el('committedCard');
+      if (host) host.innerHTML = buildCommittedInnerHtml();
+    }
+
     function renderTableDetail() {
       if (!tableDetail || !state) return;
       var d = tableDetail;
+      var oldMenu = el('menuScroll');
+      var oldMenuTop = oldMenu ? oldMenu.scrollTop : 0;
+      var oldPageY = window.pageYOffset || document.documentElement.scrollTop || 0;
       var h = '';
       h += '<div class="card"><strong style="font-size:17px;">' + esc(d.display_name) + '</strong>';
       if (!d.is_active) {
@@ -1590,13 +1883,12 @@ _POS_HTML = r"""<!DOCTYPE html>
         }
         h += '</div></div>';
         el('detailContent').innerHTML = h;
+        renderCartBar();
         return;
       }
 
       var pv = d.preview || {};
-      var orders = pv.orders_items || pv.orders || [];
       var canCancel = !!(state.user && state.user.can_cancel_or_transfer);
-      var canDecrement = !!(state.user && state.user.can_decrement_or_delete);
 
       h += '<div style="margin-top:6px;font-size:13px;">مبلغ کل فعلی: <strong style="color:#0066cc;">' + fmtPrice(pv.final_amount || 0) + '</strong></div>';
       if (d.current_boardgame_name && !state.normal_cafe_mode) {
@@ -1626,84 +1918,8 @@ _POS_HTML = r"""<!DOCTYPE html>
         h += '</div>';
       }
 
-      // 1. Category-first Menu Selection (adds to local draft; NO immediate server send)
-      h += '<div class="card"><div style="font-weight:bold;margin-bottom:8px;">افزودن سفارش کافه (انتخاب بر اساس دسته‌بندی)</div>';
-      h += '<div class="field"><input id="itemSearchInput" type="text" class="input" placeholder="جستجوی سریع نام کالا..." value="' + esc(itemSearchText) + '" oninput="onSearchInput(this.value)" /></div>';
-      h += '<div class="field"><label>تعداد پیش‌فرض برای هر لمس:</label><input id="addQty" type="number" class="input" value="' + esc(pendingAddQty || 1) + '" min="1" oninput="onFormInput()" /></div>';
-      h += '<div class="field"><label>توضیح آشپزخانه (اختیاری):</label><input id="addNote" type="text" class="input" value="' + esc(pendingNote) + '" placeholder="مثلاً بدون شکر" oninput="onFormInput()" /></div>';
-
-      var qSearch = normNote(itemSearchText).toLowerCase();
-      var cats = getCategories();
-      if (qSearch !== '' || selectedCategory !== null) {
-        if (selectedCategory !== null) {
-          h += '<div style="margin-bottom:8px;overflow:hidden;">';
-          h += '<button type="button" class="btn btn-sm btn-amber" onclick="selectCategory(null)">→ بازگشت به دسته‌بندی‌ها</button>';
-          h += ' <strong style="margin-right:8px;">دسته: ' + esc(selectedCategory) + '</strong>';
-          h += '</div>';
-        }
-        var shownItems = 0;
-        h += '<div class="pos-grid">';
-        for (var pi = 0; pi < state.products.length; pi++) {
-          var pr = state.products[pi];
-          var pCat = pr.category || 'سایر';
-          if (selectedCategory !== null && pCat !== selectedCategory) continue;
-          if (qSearch !== '' && String(pr.name || '').toLowerCase().indexOf(qSearch) === -1) continue;
-          shownItems++;
-          h += '<button type="button" class="item-card" onclick="addDraftItem(' + pr.id + ')">';
-          h += '<span class="card-title-wrap">' + esc(pr.name) + '</span>';
-          h += '<span class="card-meta-wrap">' + fmtPrice(pr.price) + '</span>';
-          h += '</button>';
-        }
-        h += '</div>';
-        if (shownItems === 0) {
-          h += '<div style="color:#7a7a7a;padding:8px 0;">کالایی یافت نشد.</div>';
-        }
-      } else {
-        if (cats.length === 0) {
-          h += '<div style="color:#7a7a7a;">دسته‌بندی فعالی یافت نشد.</div>';
-        } else {
-          h += '<div class="pos-grid">';
-          for (var ci2 = 0; ci2 < cats.length; ci2++) {
-            var cname = cats[ci2];
-            var cnt = 0;
-            for (var p2 = 0; p2 < state.products.length; p2++) {
-              if ((state.products[p2].category || 'سایر') === cname) cnt++;
-            }
-            if (cnt === 0) continue;
-            h += '<button type="button" class="cat-card" onclick="selectCategory(\'' + esc(cname).replace(/'/g, "\\'") + '\')">';
-            h += '<span class="card-title-wrap">' + esc(cname) + '</span>';
-            h += '<span class="card-meta-wrap">' + toFaDigits(cnt) + ' کالا</span>';
-            h += '</button>';
-          }
-          h += '</div>';
-        }
-      }
-      h += '</div>';
-
-      // 2. Pending Local Draft + Explicit "ارسال به سرور" Button
-      if (hasPendingDraft()) {
-        h += '<div class="card draft-card"><div style="font-weight:600;margin-bottom:8px;color:#0066cc;">پیش‌نویس سفارش (ارسال‌نشده به سرور)</div>';
-        for (var di = 0; di < pendingNewItems.length; di++) {
-          var dn = pendingNewItems[di];
-          h += '<div class="row-line">';
-          h += '<div><strong>' + esc(dn.name) + '</strong> — ' + fmtPrice(dn.unit_price * dn.quantity) + '</div>';
-          if (dn.notes) h += '<div style="font-size:12px;color:#6e6e73;">توضیح: ' + esc(dn.notes) + '</div>';
-          h += '<div style="margin-top:6px;"><span class="qty-box">';
-          h += '<button type="button" onclick="stepDraftNew(' + di + ',-1)">−</button>';
-          h += '<span>' + toFaDigits(dn.quantity) + '</span>';
-          h += '<button type="button" onclick="stepDraftNew(' + di + ',1)">+</button>';
-          h += '</span></div></div>';
-        }
-        for (var ek in pendingQtyEdits) {
-          if (!pendingQtyEdits.hasOwnProperty(ek)) continue;
-          var qe = pendingQtyEdits[ek];
-          h += '<div class="row-line" style="font-size:13px;">تغییر تعداد «' + esc(qe.title) + '»: از ' + toFaDigits(qe.committed_qty) + ' به <strong>' + toFaDigits(qe.new_qty) + '</strong></div>';
-        }
-        h += '<div style="margin-top:10px;">';
-        h += '<button type="button" class="btn btn-green" style="width:100%;margin-bottom:6px;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posSubmitBatchOrder(' + d.table_id + ')">ارسال به سرور (ثبت نهایی و چاپ آشپزخانه)</button>';
-        h += '<button type="button" class="btn btn-sm" style="width:100%;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="discardDraft()">انصراف از پیش‌نویس</button>';
-        h += '</div></div>';
-      }
+      // 1. Menu pane: category chips + independently scrollable item grid
+      h += '<div class="card menu-card" id="menuCard">' + buildMenuInnerHtml() + '</div>';
 
       if (lastKitchenError) {
         h += '<div class="card" style="border-color:#f0c0bc;background:#fdeceb;">';
@@ -1712,37 +1928,11 @@ _POS_HTML = r"""<!DOCTYPE html>
         h += '</div>';
       }
 
-      // 3. Committed Order Items with + / - Quantity Controls (NO partial settlement!)
-      h += '<div class="card"><div style="font-weight:bold;margin-bottom:8px;">اقلام سفارش ثبت‌شده روی میز</div>';
-      var unpaidOrders = [];
-      for (var oi = 0; oi < orders.length; oi++) {
-        if (!orders[oi].is_paid) unpaidOrders.push(orders[oi]);
-      }
-      if (unpaidOrders.length === 0) {
-        h += '<div style="color:#7a7a7a;">سفارش ثبت‌شده‌ای وجود ندارد.</div>';
-      } else {
-        for (var ui = 0; ui < unpaidOrders.length; ui++) {
-          var it = unpaidOrders[ui];
-          var committedQ = Math.max(1, Number(it.quantity || 1));
-          var editRec = pendingQtyEdits[it.id];
-          var displayQ = editRec ? editRec.new_qty : committedQ;
-          var disableMinus = (!canDecrement && displayQ <= committedQ) || (canDecrement && displayQ <= 0);
-          h += '<div class="row-line">';
-          h += '<div style="font-weight:bold;">' + esc(it.product_name || it.title) + ' — ' + toFaDigits(displayQ) + ' عدد (' + fmtPrice(it.total_price) + ')</div>';
-          if (it.notes) h += '<div style="font-size:12px;color:#6e6e73;">توضیح: ' + esc(it.notes) + '</div>';
-          h += '<div style="margin-top:6px;">';
-          h += '<span class="qty-box">';
-          h += '<button type="button" ' + (disableMinus ? 'disabled="disabled"' : '') + ' onclick="stepCommittedQty(' + it.order_id + ',' + it.id + ',' + committedQ + ',-1,\'' + esc(it.product_name || it.title).replace(/'/g, "\\'") + '\')">−</button>';
-          h += '<span>' + toFaDigits(displayQ) + '</span>';
-          h += '<button type="button" onclick="stepCommittedQty(' + it.order_id + ',' + it.id + ',' + committedQ + ',1,\'' + esc(it.product_name || it.title).replace(/'/g, "\\'") + '\')">+</button>';
-          h += '</span>';
-          if (canCancel && it.order_id) {
-            h += ' <button type="button" class="btn btn-sm btn-red" style="float:left;" ' + (busyFlag ? 'disabled="disabled"' : '') + ' onclick="posDeleteItem(' + it.order_id + ',' + it.id + ')">حذف</button>';
-          }
-          h += '<div class="clearfix"></div></div></div>';
-        }
-      }
-      h += '</div>';
+      // 2. Committed Order Items with + / - Quantity Controls (NO partial settlement!)
+      h += '<div class="card" id="committedCard">' + buildCommittedInnerHtml() + '</div>';
+
+      // 3. Pending Local Draft + Explicit "ارسال به سرور" Button
+      h += '<div id="draftSlot">' + buildDraftInnerHtml() + '</div>';
 
       // 4. Customer Selection
       h += '<div class="card"><div style="font-weight:bold;margin-bottom:8px;">مشتری فاکتور</div>';
@@ -1800,6 +1990,12 @@ _POS_HTML = r"""<!DOCTYPE html>
       }
 
       el('detailContent').innerHTML = h;
+      var newMenu = el('menuScroll');
+      if (newMenu) newMenu.scrollTop = oldMenuTop;
+      if (oldPageY) {
+        try { window.scrollTo(0, oldPageY); } catch (e) {}
+      }
+      renderCartBar();
     }
 
     window.onFormInput = function () {
@@ -1808,21 +2004,15 @@ _POS_HTML = r"""<!DOCTYPE html>
     };
 
     window.onSearchInput = function (val) {
-      formDirty = true;
       captureFormInputs();
       itemSearchText = val;
-      renderTableDetail();
-      var inp = el('itemSearchInput');
-      if (inp) {
-        inp.focus();
-        try { inp.setSelectionRange(val.length, val.length); } catch (e) {}
-      }
+      renderMenuBody(false);
     };
 
     window.selectCategory = function (cat) {
       captureFormInputs();
       selectedCategory = cat;
-      renderTableDetail();
+      renderMenuBody(false);
     };
 
     window.addDraftItem = function (productId) {
@@ -1853,8 +2043,22 @@ _POS_HTML = r"""<!DOCTYPE html>
       }
       pendingAddQty = 1;
       pendingNote = '';
+      var qtyInput = el('addQty');
+      if (qtyInput) qtyInput.value = '1';
+      var noteInput = el('addNote');
+      if (noteInput) noteInput.value = '';
+      lastAddedProductId = productId;
+      lastAddedName = prod.name;
+      if (lastAddedTimer) clearTimeout(lastAddedTimer);
+      lastAddedTimer = setTimeout(function () {
+        lastAddedProductId = null;
+        lastAddedName = '';
+        renderMenuBody(true);
+        renderCartBar();
+      }, 1800);
       showMsg('«' + prod.name + '» به پیش‌نویس اضافه شد. برای ثبت نهایی «ارسال به سرور» را بزنید.', false);
-      renderTableDetail();
+      renderMenuBody(true);
+      renderDraftSlot();
     };
 
     window.stepDraftNew = function (idx, delta) {
@@ -1867,7 +2071,7 @@ _POS_HTML = r"""<!DOCTYPE html>
       } else {
         pendingNewItems[idx].quantity = nq;
       }
-      renderTableDetail();
+      renderDraftSlot();
     };
 
     window.stepCommittedQty = function (orderId, itemId, committedQty, delta, title) {
@@ -1892,14 +2096,21 @@ _POS_HTML = r"""<!DOCTYPE html>
           title: title
         };
       }
-      renderTableDetail();
+      renderCommittedSlot();
+      renderDraftSlot();
     };
 
     window.discardDraft = function () {
       pendingNewItems = [];
       pendingQtyEdits = {};
       activeSubmitIdemKey = null;
-      renderTableDetail();
+      renderCommittedSlot();
+      renderDraftSlot();
+    };
+
+    window.scrollToDraft = function () {
+      var ds = el('draftSlot');
+      if (ds && ds.scrollIntoView) ds.scrollIntoView();
     };
 
     window.posSubmitBatchOrder = function (tableId) {
@@ -1944,6 +2155,8 @@ _POS_HTML = r"""<!DOCTYPE html>
         pendingQtyEdits = {};
         activeSubmitIdemKey = null;
         formDirty = false;
+        lastAddedName = '';
+        renderDraftSlot();
         if (res && res.kitchen_dispatched === false) {
           lastKitchenError = res.kitchen_error || res.message;
           showMsg(res.message, true);
@@ -2110,6 +2323,7 @@ _POS_HTML = r"""<!DOCTYPE html>
         selectedTableId = null;
         tableDetail = null;
         resetTableLocalState();
+        renderCartBar();
         el('detailView').style.display = 'none';
         el('dashView').style.display = 'block';
         refreshState(false);
@@ -2135,6 +2349,7 @@ _POS_HTML = r"""<!DOCTYPE html>
         selectedTableId = null;
         tableDetail = null;
         resetTableLocalState();
+        renderCartBar();
         el('detailView').style.display = 'none';
         el('dashView').style.display = 'block';
         refreshState(false);
@@ -2155,11 +2370,19 @@ _POS_HTML = r"""<!DOCTYPE html>
         selectedTableId = null;
         tableDetail = null;
         resetTableLocalState();
+        renderCartBar();
         el('detailView').style.display = 'none';
         el('dashView').style.display = 'block';
         refreshState(false);
       }, genIdemKey());
     };
+
+    if (document.addEventListener) {
+      document.addEventListener('touchstart', markUserActivity, true);
+      document.addEventListener('mousedown', markUserActivity, true);
+      document.addEventListener('keydown', markUserActivity, true);
+      document.addEventListener('scroll', markUserActivity, true);
+    }
 
     // Initial boot: try /pos/api/state; if 401, showLogin() runs automatically
     refreshState(false);

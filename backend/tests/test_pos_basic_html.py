@@ -203,6 +203,12 @@ class TestPosBasicHtml(unittest.TestCase):
         # Responsive Lollipop-safe grid cards (no CSS Grid) + safe Persian text wrapping
         self.assertIn(".pos-grid", body)
         self.assertIn(".cat-card, .item-card", body)
+        self.assertIn(".menu-scroll", body)
+        self.assertIn(".cart-bar", body)
+        self.assertIn('id="cartBar"', body)
+        self.assertIn("buildMenuBodyHtml", body)
+        self.assertIn("renderMenuBody", body)
+        self.assertIn('title="بازگشت به دسته‌بندی‌ها"', body)
         self.assertIn("display: inline-block;", body)
         self.assertIn("vertical-align: top;", body)
         self.assertIn("width: 48%;", body)
