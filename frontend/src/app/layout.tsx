@@ -50,12 +50,12 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className={`${vazirmatn.variable} bg-[var(--bg-canvas)] text-[var(--text-primary)] min-h-screen flex flex-col font-vazir antialiased transition-colors duration-200`}>
+      <body className={`${vazirmatn.variable} bg-[var(--bg-canvas)] text-[var(--text-primary)] app-shell flex flex-col font-vazir antialiased transition-colors duration-200`}>
         <SettingsProvider>
           <Header />
-          <div className="flex-1 flex w-full">
+          <div className="flex-1 flex w-full min-h-0 overflow-hidden">
             <Sidebar />
-            <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-7xl mx-auto w-full pb-24 lg:pb-10 overflow-y-auto">
+            <main className="flex-1 min-w-0 p-4 md:p-6 lg:p-8 max-w-7xl mx-auto w-full pb-24 lg:pb-10 overflow-y-auto">
               <AppGuard>{children}</AppGuard>
             </main>
           </div>

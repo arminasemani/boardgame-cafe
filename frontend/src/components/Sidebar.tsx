@@ -66,7 +66,7 @@ export default function Sidebar() {
   return (
     <aside
       aria-label="منوی ناوبری اصلی"
-      className="hidden lg:flex flex-col w-64 bg-[var(--bg-surface)] border-l border-[var(--border-default)] min-h-[calc(100vh-65px)] p-4 shrink-0 transition-colors"
+      className="hidden lg:flex flex-col w-64 bg-[var(--bg-surface)] border-l border-[var(--border-default)] h-full overflow-y-auto overscroll-contain p-4 shrink-0 transition-colors"
     >
       <div className="space-y-6 flex-1">
         <div>

@@ -97,6 +97,14 @@ body {
   transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), color 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+/* App shell: lock the viewport so the sidebar and main content scroll
+   independently (wheel events go to whichever pane the pointer is over). */
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
 /* Tabular numerals for financial figures, timers, and codes */
 .font-mono,
 input[type="number"],
@@ -537,6 +545,20 @@ table td {
   button:not(.print\:show) {
     display: none !important;
     visibility: hidden !important;
+  }
+
+  /* Unlock the app shell scroll containers so full pages paginate when printed */
+  html,
+  body,
+  .app-shell {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  main {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
   }
 
   /* 4. Modal Isolation: When any printable modal (.print-modal-root) is open,
