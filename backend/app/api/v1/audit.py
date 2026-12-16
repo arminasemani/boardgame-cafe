@@ -12,7 +12,8 @@ from app.models.user import User
 from app.models.audit import AuditLog
 from app.schemas.audit import AuditLogOut
 from app.services.audit_service import log_action
-from app.core import format_datetime_shamsi
+from app.core.jalali import format_datetime_shamsi_local
+from app.core.time_utils import to_tehran_naive
 
 router = APIRouter()
 
@@ -69,8 +70,8 @@ def export_audit_logs(
     ])
 
     for log in logs:
-        shamsi_dt = format_datetime_shamsi(log.created_at) if log.created_at else ""
-        greg_dt = log.created_at.strftime("%Y-%m-%d %H:%M:%S") if log.created_at else ""
+        shamsi_dt = format_datetime_shamsi_local(log.created_at) if log.created_at else ""
+        greg_dt = to_tehran_naive(log.created_at).strftime("%Y-%m-%d %H:%M:%S") if log.created_at else ""
         writer.writerow([
             log.id,
             shamsi_dt,

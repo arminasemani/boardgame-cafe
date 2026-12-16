@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_admin
-from app.core.jalali import format_datetime_shamsi
+from app.core.jalali import format_datetime_shamsi_local
 from app.models.license import LicenseAuditLog
 from app.models.user import User
 from app.services.audit_service import log_action
@@ -90,7 +90,7 @@ def list_license_audit_logs(
             "client_ip": r.client_ip,
             "details": r.details,
             "created_at": r.created_at.isoformat() + "Z" if r.created_at else None,
-            "created_at_jalali": format_datetime_shamsi(r.created_at) if r.created_at else None,
+            "created_at_jalali": format_datetime_shamsi_local(r.created_at) if r.created_at else None,
         }
         for r in rows
     ]

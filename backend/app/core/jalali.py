@@ -132,3 +132,21 @@ def format_date_shamsi(dt: Optional[datetime]) -> str:
         return ""
     jy, jm, jd = gregorian_to_jalali(dt.year, dt.month, dt.day)
     return f"{jy:04d}/{jm:02d}/{jd:02d}"
+
+
+# Asia/Tehran is permanently GMT+03:30 (Iran has no daylight saving time).
+TEHRAN_OFFSET = timedelta(hours=3, minutes=30)
+
+
+def format_datetime_shamsi_local(dt: Optional[datetime]) -> str:
+    """Format a stored naive-UTC datetime as Tehran (GMT+03:30) Shamsi wall-clock."""
+    if not dt:
+        return ""
+    return format_datetime_shamsi(dt + TEHRAN_OFFSET)
+
+
+def format_date_shamsi_local(dt: Optional[datetime]) -> str:
+    """Format a stored naive-UTC datetime as its Tehran (GMT+03:30) Shamsi date."""
+    if not dt:
+        return ""
+    return format_date_shamsi(dt + TEHRAN_OFFSET)

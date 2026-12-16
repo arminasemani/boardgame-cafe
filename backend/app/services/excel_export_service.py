@@ -4,6 +4,8 @@ from typing import List, Any, Dict
 import xml.sax.saxutils
 
 from app.core.currency import currency_label, normalize_currency_mode, to_display
+from app.core.jalali import format_date_shamsi_local
+from app.core.time_utils import to_tehran_naive
 
 
 def _extract_invoice_and_items_data(invoices: List[Any], currency_mode: str = "toman"):
@@ -16,8 +18,9 @@ def _extract_invoice_and_items_data(invoices: List[Any], currency_mode: str = "t
         cust_name = inv.customer.name if getattr(inv, "customer", None) and inv.customer else "مشتری آزاد / مهمان"
         
         c_at = getattr(inv, "created_at", None) or datetime.datetime.utcnow()
-        date_str = c_at.strftime("%Y-%m-%d")
-        time_str = c_at.strftime("%H:%M")
+        c_at_tehran = to_tehran_naive(c_at)
+        date_str = c_at_tehran.strftime("%Y-%m-%d")
+        time_str = c_at_tehran.strftime("%H:%M")
         
         table_str = ""
         if getattr(inv, "table", None) and inv.table:
@@ -733,8 +736,6 @@ def build_employee_shifts_excel(
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
-    from app.core.jalali import format_date_shamsi
-
     role_labels = {
         "admin": "مدیرکل",
         "manager": "مدیر",
@@ -813,10 +814,10 @@ def build_employee_shifts_excel(
         total_minutes += dur_min
         dur_hrs = round(dur_min / 60.0, 2) if dur_min else 0.0
 
-        st_date = format_date_shamsi(st) if st else "—"
-        st_time = st.strftime("%H:%M") if st else "—"
-        et_date = format_date_shamsi(et) if et else "—"
-        et_time = et.strftime("%H:%M") if et else "—"
+        st_date = format_date_shamsi_local(st) if st else "—"
+        st_time = to_tehran_naive(st).strftime("%H:%M") if st else "—"
+        et_date = format_date_shamsi_local(et) if et else "—"
+        et_time = to_tehran_naive(et).strftime("%H:%M") if et else "—"
         status_label = "تکمیل‌شده" if et else "در حال انجام"
         role_code = sh.get("employee_role") or "staff"
         role_fa = role_labels.get(role_code, role_code)
@@ -899,8 +900,6 @@ def build_customers_excel(
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
-    from app.core.jalali import format_date_shamsi
-
     tier_type_labels = {
         "purchase": "اشتراک خریدنی",
         "attendance": "حضور محور",
@@ -969,7 +968,7 @@ def build_customers_excel(
             int(cust.get("total_visits") or 0),
             round(float(cust.get("total_game_hours") or 0.0), 1),
             int(round(to_display(float(cust.get("total_spending") or 0.0), mode))),
-            format_date_shamsi(reg_dt) if reg_dt else "—",
+            format_date_shamsi_local(reg_dt) if reg_dt else "—",
             cust.get("notes") or "—",
         ]
         for ci, v in enumerate(vals, start=1):

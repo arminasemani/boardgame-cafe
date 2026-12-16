@@ -9,9 +9,10 @@ Two independent modes:
                         upgraded remediation status section (prints
                         ``bugfix report verification passed``).
 
-Only findings that were fixed are checked. The intentionally out-of-scope,
-time/UTC-related findings (H3, H4, H5, M10) are asserted to be *documented as
-out of scope* by the ``--report`` mode rather than silently dropped.
+Every finding in the report is checked, including the time/UTC cluster
+(H3, H4, H5, M10) fixed on 2026-12-16. The ``--report`` mode asserts the
+upgraded status section marks all 26 findings FIXED and records no finding as
+out of scope.
 """
 from __future__ import annotations
 
@@ -27,12 +28,11 @@ DOC = REPO_ROOT / "docs" / "BUG_HUNT_REPORT_2026-12-13.md"
 
 # Findings fixed by this remediation (see the report for details).
 FIXED_IDS = [
-    "C1", "C2", "H1", "H2",
-    "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9",
+    "C1", "C2",
+    "H1", "H2", "H3", "H4", "H5",
+    "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10",
     "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9",
 ]
-# Findings the user explicitly excluded because they are time (UTC) related.
-OUT_OF_SCOPE_IDS = ["H3", "H4", "H5", "M10"]
 
 
 @dataclass
@@ -89,6 +89,37 @@ CHECKS: List[Check] = [
     Check("H2", "void/delete share the guarded session-effects helper",
           "backend/app/api/v1/invoices.py",
           contains=["def _apply_invoice_cancellation_session_effects"]),
+    Check("H3", "dashboard today window starts at Tehran midnight",
+          "backend/app/services/dashboard_service.py",
+          contains=["tehran_day_start_utc_naive", "tehran_date_of"],
+          not_contains=["today_start = now.replace"]),
+    Check("H4", "a Tehran local formatter exists alongside the UTC formatter",
+          "backend/app/core/jalali.py",
+          contains=["TEHRAN_OFFSET", "def format_datetime_shamsi_local",
+                    "def format_date_shamsi_local"]),
+    Check("H4", "printed receipts/kitchen tickets render Tehran wall-clock time",
+          "backend/app/services/kitchen_printer_service.py",
+          contains=["format_datetime_shamsi_local(datetime.datetime.utcnow())"]),
+    Check("H4", "receipt renderer converts UTC to Tehran before formatting",
+          "backend/app/services/receipt_renderer.py",
+          contains=["TEHRAN_OFFSET"]),
+    Check("H4", "kitchen ticket jalali fields use the local formatter",
+          "backend/app/api/v1/kitchen_tickets.py",
+          contains=["format_datetime_shamsi_local"]),
+    Check("H4", "Excel exports use Tehran dates/times",
+          "backend/app/services/excel_export_service.py",
+          contains=["format_date_shamsi_local", "to_tehran_naive"]),
+    Check("H4", "audit export uses the local formatter",
+          "backend/app/api/v1/audit.py",
+          contains=["format_datetime_shamsi_local"]),
+    Check("H4", "inventory transaction jalali fields use the local formatter",
+          "backend/app/api/v1/inventory.py",
+          contains=["format_datetime_shamsi_local", "to_tehran_naive"]),
+    Check("H5", "report date filters and buckets use Tehran day boundaries",
+          "backend/app/api/v1/reports.py",
+          contains=["tehran_day_bounds_utc_naive", "tehran_month_bounds_utc_naive",
+                    "_tehran_start_utc", "_tehran_end_utc"],
+          not_contains=["datetime.combine("]),
     # ---- Medium -------------------------------------------------------------
     Check("M1", "CORS no longer reflects arbitrary origins",
           "backend/app/main.py",
@@ -127,6 +158,26 @@ CHECKS: List[Check] = [
     Check("M9", "backend reads the repository-root .env",
           "backend/app/core/config.py",
           contains=["_REPO_ROOT", "env_file=(", "str(_REPO_ROOT / \".env\")"]),
+    Check("M10", "shared UTC/Tehran time helpers module exists",
+          "backend/app/core/time_utils.py",
+          contains=["def now_utc_naive", "def to_utc_naive",
+                    "def tehran_local_to_utc_naive", "def tehran_date_of"]),
+    Check("M10", "reservation writes convert Tehran input to UTC-naive",
+          "backend/app/api/v1/reservations.py",
+          contains=["tehran_local_to_utc_naive", "created_at=now_utc_naive()"]),
+    Check("M10", "reservation conflict checks compare in UTC",
+          "backend/app/services/reservation_service.py",
+          contains=["to_utc_naive", "now_utc_naive"]),
+    Check("M10", "reservation API payloads serialize UTC with a Z suffix",
+          "backend/app/api/v1/tables.py",
+          contains=['"start_time": res.start_time.isoformat() + "Z"',
+                    '"end_time": res.end_time.isoformat() + "Z"']),
+    Check("M10", "reservation response schema serializes UTC with a Z suffix",
+          "backend/app/schemas/reservation.py",
+          contains=["field_serializer", 'dt.isoformat() + "Z"']),
+    Check("M10", "a migration shifts existing reservation rows to UTC",
+          "backend/alembic/versions/024_reservations_utc.py",
+          contains=['revision = "024_reservations_utc"', "def upgrade", "def downgrade"]),
     # ---- Low ----------------------------------------------------------------
     Check("L1", "invoice money columns use exact NUMERIC(14,2)",
           "backend/app/models/invoice.py",
@@ -207,7 +258,7 @@ def run_source_checks() -> int:
     return 0
 
 
-STATUS_HEADER = "## 10. Remediation Status (2026-12-15)"
+STATUS_HEADER = "## 10. Remediation Status (2026-12-16)"
 
 
 def run_report_checks() -> int:
@@ -221,8 +272,10 @@ def run_report_checks() -> int:
         failures.append(f"missing section header {STATUS_HEADER!r}")
     if "Awaiting approval to implement" in text:
         failures.append("stale 'awaiting approval' footer still present")
-    if "2026-12-15" not in text:
-        failures.append("remediation date 2026-12-15 not recorded")
+    if "2026-12-16" not in text:
+        failures.append("remediation date 2026-12-16 not recorded")
+    if "⛔ OUT OF SCOPE" in text:
+        failures.append("stale '⛔ OUT OF SCOPE' marker still present")
 
     rows: dict[str, str] = {}
     for line in text.splitlines():
@@ -236,20 +289,15 @@ def run_report_checks() -> int:
             failures.append(f"status table has no row for {fid}")
         elif "FIXED" not in row:
             failures.append(f"status row for {fid} is not marked FIXED")
-    for oid in OUT_OF_SCOPE_IDS:
-        row = rows.get(oid)
-        if row is None:
-            failures.append(f"status table has no row for {oid}")
-        elif "OUT OF SCOPE" not in row.upper():
-            failures.append(f"status row for {oid} is not marked OUT OF SCOPE")
+        elif "OUT OF SCOPE" in row.upper():
+            failures.append(f"status row for {fid} still marked OUT OF SCOPE")
 
     if failures:
         print("bugfix report verification FAILED")
         for line in failures:
             print("  - " + line)
         return 1
-    print(f"verified {len(FIXED_IDS)} fixed and {len(OUT_OF_SCOPE_IDS)} "
-          "out-of-scope findings in the report...")
+    print(f"verified all {len(FIXED_IDS)} findings marked FIXED in the report...")
     print("bugfix report verification passed")
     return 0
 

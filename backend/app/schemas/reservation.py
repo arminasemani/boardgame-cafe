@@ -1,6 +1,6 @@
 from typing import Optional, Literal
 from datetime import datetime, date
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 from app.schemas.boardgame import BoardgameOut
 from app.schemas.table import TableOut
 from app.schemas.customer import CustomerOut
@@ -57,3 +57,12 @@ class ReservationOut(ReservationBase):
     customer: Optional[CustomerOut] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_serializer("start_time", "end_time", "created_at", when_used="json")
+    def _serialize_utc(self, dt: Optional[datetime]) -> Optional[str]:
+        """Reservation datetimes are stored naive-UTC; emit an explicit UTC marker."""
+        if dt is None:
+            return None
+        if getattr(dt, "tzinfo", None) is None:
+            return dt.isoformat() + "Z"
+        return dt.isoformat()

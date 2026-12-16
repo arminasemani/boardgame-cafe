@@ -15,7 +15,11 @@ from app.schemas.reservation import (
 from app.services.reservation_service import (
     find_reservation_conflicts,
     to_tehran_naive,
-    now_tehran_naive,
+)
+from app.core.time_utils import (
+    now_utc_naive,
+    tehran_local_to_utc_naive,
+    to_utc_naive,
 )
 from app.services.audit_service import log_action
 
@@ -54,8 +58,8 @@ def create_reservation(
     if not table:
         raise HTTPException(status_code=404, detail="میز مورد نظر یافت نشد")
         
-    res_in.start_time = to_tehran_naive(res_in.start_time)
-    res_in.end_time = to_tehran_naive(res_in.end_time)
+    res_in.start_time = tehran_local_to_utc_naive(res_in.start_time)
+    res_in.end_time = tehran_local_to_utc_naive(res_in.end_time)
     if res_in.end_time <= res_in.start_time:
         raise HTTPException(status_code=400, detail="زمان پایان رزرو باید بعد از زمان شروع باشد")
     # Check double-booking conflicts for both Table and Boardgame copies
@@ -68,8 +72,8 @@ def create_reservation(
     )
     if conflict_data["table_conflicts"]:
         conflict = conflict_data["table_conflicts"][0]
-        start_str = conflict.start_time.strftime("%H:%M")
-        end_str = conflict.end_time.strftime("%H:%M")
+        start_str = to_tehran_naive(conflict.start_time).strftime("%H:%M")
+        end_str = to_tehran_naive(conflict.end_time).strftime("%H:%M")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"تداخل زمانی در رزرو: میز {table.table_number} در بازه زمانی {start_str} تا {end_str} توسط {conflict.customer_name} رزرو شده است."
@@ -101,7 +105,7 @@ def create_reservation(
         end_time=res_in.end_time,
         status=res_in.status,
         notes=res_in.notes,
-        created_at=now_tehran_naive()
+        created_at=now_utc_naive()
     )
     db.add(reservation)
     db.commit()
@@ -132,12 +136,12 @@ def update_reservation(
     update_data = res_in.dict(exclude_unset=True)
     
     if "start_time" in update_data and update_data["start_time"] is not None:
-        update_data["start_time"] = to_tehran_naive(update_data["start_time"])
+        update_data["start_time"] = tehran_local_to_utc_naive(update_data["start_time"])
     if "end_time" in update_data and update_data["end_time"] is not None:
-        update_data["end_time"] = to_tehran_naive(update_data["end_time"])
+        update_data["end_time"] = tehran_local_to_utc_naive(update_data["end_time"])
     target_table_id = update_data.get("table_id", res.table_id)
-    target_start = to_tehran_naive(update_data.get("start_time", res.start_time))
-    target_end = to_tehran_naive(update_data.get("end_time", res.end_time))
+    target_start = to_utc_naive(update_data.get("start_time", res.start_time))
+    target_end = to_utc_naive(update_data.get("end_time", res.end_time))
     if target_start and target_end and target_end <= target_start:
         raise HTTPException(status_code=400, detail="زمان پایان رزرو باید بعد از زمان شروع باشد")
     target_bg_id = update_data.get("boardgame_id", res.boardgame_id)

@@ -6,7 +6,7 @@
 - **Method:** repo mapping → targeted code tracing → empirical reproduction (in-process `starlette.testclient.TestClient`, crafted SQLite fixtures in `/tmp`, `tsc --noEmit`). No source files were modified during the hunt.
 - **Tag legend:** `[L]` = Logical bug (wrong behavior vs. intent), `[T]` = Technical bug (crash / race / misconfig / build / package).
 
-> **Read me first (updated 2026-12-15):** This document started as *findings + remediation plan only*. The remediation pass is now **complete for every in-scope finding**. Status is recorded per finding in the findings table (§3) and consolidated in **§10 Remediation Status**. ✅ **FIXED** marks an implemented fix with a paired regression test; ⛔ **OUT OF SCOPE** marks the time/UTC findings that were intentionally excluded from this pass (see §10 for the rationale). The original reproduction appendix (§9) and implementation sketches (§8) are retained for provenance.
+> **Read me first (updated 2026-12-16):** This document started as *findings + remediation plan only*. The remediation pass is now **complete for every finding**, including the time/UTC cluster (H3, H4, H5, M10) fixed on 2026-12-16. Status is recorded per finding in the findings table (§3) and consolidated in **§10 Remediation Status**. ✅ **FIXED** marks an implemented fix with a paired regression test. The original reproduction appendix (§9) and implementation sketches (§8) are retained for provenance.
 
 ---
 
@@ -77,9 +77,9 @@ A second tier (Medium) covers CORS reflection with credentials, missing login ra
 | C2 | Critical | Technical | Deployment / Security | `render.yaml`, `backend/app/core/config.py:11` | **✅ FIXED (2026-12-15)** — Render ships the **default public `SECRET_KEY`** ⇒ JWT forgery; and no licence key ⇒ app unusable in prod |
 | H1 | High | Technical | Backend auth | `backend/app/api/v1/boardgames.py:413` | **✅ FIXED (2026-12-15)** — Unauthenticated `POST /boardgames/google-sheets/webhook` mutates boardgame data |
 | H2 | High | Logical | Billing / Invoices | `backend/app/api/v1/invoices.py:1396-1438`, `checkouts.py` | **✅ FIXED (2026-12-13)** — Voiding/deleting one early-settlement invoice cancelled the whole session, freed the table and deleted other players' orders; now gated on a genuine full-session close |
-| H3 | High | Logical | Reports / Dashboard | `backend/app/services/dashboard_service.py:285-287` | **⛔ OUT OF SCOPE (2026-12-15)** — "Today" revenue uses **UTC midnight**, not Tehran ⇒ wrong sales window (time/UTC finding, intentionally excluded) |
-| H4 | High | Logical | Printing / Exports | `backend/app/services/kitchen_printer_service.py:1142`, `core/jalali.py` | **⛔ OUT OF SCOPE (2026-12-15)** — Printed receipts / kitchen tickets / Excel / audit show **UTC** times (3.5 h off) (time/UTC finding, intentionally excluded) |
-| H5 | High | Logical | Reports | `backend/app/api/v1/reports.py:627-640` | **⛔ OUT OF SCOPE (2026-12-15)** — Daily / Jalali-month financial buckets use **UTC days** ⇒ misattributed revenue (time/UTC finding, intentionally excluded) |
+| H3 | High | Logical | Reports / Dashboard | `backend/app/services/dashboard_service.py:285-287` | **✅ FIXED (2026-12-16)** — "Today" revenue now starts at Tehran midnight via `tehran_day_start_utc_naive()` |
+| H4 | High | Logical | Printing / Exports | `backend/app/services/kitchen_printer_service.py:1142`, `core/jalali.py` | **✅ FIXED (2026-12-16)** — Printed receipts / kitchen tickets / Excel / audit render Tehran wall-clock time (`format_datetime_shamsi_local`, `to_tehran_naive`) |
+| H5 | High | Logical | Reports | `backend/app/api/v1/reports.py:627-640` | **✅ FIXED (2026-12-16)** — Daily / Jalali-month buckets use Tehran day boundaries (`tehran_day_bounds_utc_naive`, `tehran_month_bounds_utc_naive`) |
 | M1 | Medium | Technical | Security / CORS | `backend/app/main.py:42-43` | **✅ FIXED (2026-12-15)** — Any origin reflected with `allow_credentials=true` |
 | M2 | Medium | Technical | Auth | `backend/app/api/v1/auth.py:27` | **✅ FIXED (2026-12-15)** — `/auth/login` has no rate-limit / lockout |
 | M3 | Medium | Logical | POS / Auth | `backend/app/api/v1/pos_html.py:229`, `frontend/src/app/pos/_proxy.ts` | **✅ FIXED (2026-12-15)** — POS login limiter keyed on proxy IP ⇒ global lockout |
@@ -89,7 +89,7 @@ A second tier (Medium) covers CORS reflection with credentials, missing login ra
 | M7 | Medium | Logical | Billing | `backend/app/api/v1/tables.py:1508-1530` | **✅ FIXED (2026-12-15)** — Non-boardgame café invoices omit `tax_enabled`/`taxable_base` ⇒ tax hidden on print though charged |
 | M8 | Medium | Technical | Build | `frontend/next.config.js:9,13` | **✅ FIXED (2026-12-15)** — TS/ESLint errors ignored; ~40 real type errors hidden |
 | M9 | Medium | Technical | Config | `backend/app/core/config.py:75`, `local.sh` | **✅ FIXED (2026-12-15)** — Root `.env` ignored by backend (CWD=`backend/`) |
-| M10 | Medium | Logical | Data model | `backend/app/services/reservation_service.py:9` | **⛔ OUT OF SCOPE (2026-12-15)** — Reservations are Tehran-naive while sessions/invoices are UTC-naive ⇒ mixed time bases (time/UTC finding, intentionally excluded) |
+| M10 | Medium | Logical | Data model | `backend/app/services/reservation_service.py:9` | **✅ FIXED (2026-12-16)** — Reservations now store naive UTC, serialize with `Z`, compare in UTC, and migrate existing rows (`024_reservations_utc.py`) |
 | L1 | Low | Technical | Money | `backend/app/models/invoice.py:39` | **✅ FIXED (2026-12-15)** — All money stored as `Float` |
 | L2 | Low | Technical | Packaging | `frontend/Dockerfile:2`, `package.json:6` | **✅ FIXED (2026-12-15)** — Docker `node:18` vs `engines`/`.nvmrc` `20` |
 | L3 | Low | Logical | Billing | `backend/app/api/v1/checkouts.py:53-58` | **✅ FIXED (2026-12-15)** — Editing `discount_amount` recomputes `final_amount`, silently dropping tax |
@@ -473,7 +473,7 @@ Add these as automated tests (pytest for backend, a small Node/Playwright check 
 
 ## 7. Phased Remediation Roadmap
 
-> **Status (2026-12-15):** every roadmap item is implemented except the time/UTC findings **H3, H5, H4** and **M10**, which are intentionally out of scope for this pass.
+> **Status (2026-12-16):** every roadmap item is implemented, including the time/UTC findings **H3, H5, H4** and **M10** (fixed 2026-12-16).
 
 **Phase 0 — Unblock dev & secure prod (do first)**
 1. **C1** — disable licence enforcement in `local.sh` + `.env.example`; document dev key path.
@@ -482,8 +482,8 @@ Add these as automated tests (pytest for backend, a small Node/Playwright check 
 
 **Phase 1 — Money & data integrity**
 4. ✅ **H2 — DONE.** Void/delete flow now gates session teardown on a genuine full-session close, so per-participant and early-settlement invoices no longer cancel the session or delete orders.
-5. **H3 + H5** — introduce a single Tehran-day helper; use it in dashboard + reports.
-6. **H4** — add `format_datetime_shamsi_local`; apply to print/export/audit.
+5. ✅ **H3 + H5 — DONE.** Shared Tehran-day helpers in `app/core/time_utils.py`; used by dashboard + reports.
+6. ✅ **H4 — DONE.** Added `format_datetime_shamsi_local` / `format_date_shamsi_local`; applied to print/export/audit.
 
 **Phase 2 — Auth & UX correctness**
 7. **M1** — lock CORS to known origins.
@@ -496,7 +496,7 @@ Add these as automated tests (pytest for backend, a small Node/Playwright check 
 **Phase 3 — Hardening & hygiene**
 13. **M8** — fix ~40 TS errors; stop ignoring build errors.
 14. **M9** — load root `.env` from backend.
-15. **M10** — standardize storage on UTC; migrate reservations.
+15. ✅ **M10 — DONE.** Reservations store naive UTC, serialize with `Z`, compare in UTC; migration `024_reservations_utc.py` shifts existing rows.
 16. **L1** — migrate money to `Numeric`.
 17. **L2–L9** — remaining low items (base image, discount/tax recompute, points default, settings exposure, worker single-flight, session lock, cache generation, doc fix).
 
@@ -682,12 +682,13 @@ PY
 
 ---
 
-## 10. Remediation Status (2026-12-15)
+## 10. Remediation Status (2026-12-16)
 
-**Result: 22 findings FIXED · 4 findings OUT OF SCOPE (time/UTC) · 0 abandoned.**
+**Result: 26 findings FIXED · 0 findings out of scope · 0 abandoned.**
 
-The remediation pass is complete for every in-scope finding. Each fix shipped with a
-regression test and a static source invariant; see the verification tooling note below.
+The remediation pass is complete for every finding, including the time/UTC cluster
+(H3, H4, H5, M10) fixed on 2026-12-16. Each fix shipped with a regression test and a
+static source invariant; see the verification tooling note below.
 
 | ID | Status | Fix / evidence |
 |----|--------|----------------|
@@ -695,9 +696,9 @@ regression test and a static source invariant; see the verification tooling note
 | C2 | ✅ FIXED | `validate_production_settings()` fails fast on the default key; `render.yaml` adds `ENV=production` + `SECRET_KEY`/`LICENSE_PUBLIC_KEY` (`sync: false`); `test_c2_*` |
 | H1 | ✅ FIXED | Webhook now `Depends(require_staff_or_above)`; `test_h1_*` |
 | H2 | ✅ FIXED | Shared guarded `_apply_invoice_cancellation_session_effects()`; `tests/test_h2_void_invoice_session_lifecycle.py` |
-| H3 | ⛔ OUT OF SCOPE | Time/UTC finding — excluded by request. |
-| H4 | ⛔ OUT OF SCOPE | Time/UTC finding — excluded by request. |
-| H5 | ⛔ OUT OF SCOPE | Time/UTC finding — excluded by request. |
+| H3 | ✅ FIXED | Dashboard "today" window starts at Tehran midnight (`tehran_day_start_utc_naive`); `test_h3_*` |
+| H4 | ✅ FIXED | `format_datetime_shamsi_local` / `format_date_shamsi_local` applied to receipts, kitchen tickets, Excel exports, audit, inventory, licence; `test_h4_*` |
+| H5 | ✅ FIXED | Report date filters and daily/Jalali-month buckets use Tehran day boundaries (`tehran_day_bounds_utc_naive`, `tehran_month_bounds_utc_naive`); `test_h5_*` |
 | M1 | ✅ FIXED | CORS uses `settings.BACKEND_CORS_ORIGINS` instead of `allow_origin_regex=".*"` |
 | M2 | ✅ FIXED | Shared limiter applied to `/auth/login`; `test_m2_*` |
 | M3 | ✅ FIXED | Limiter keyed on trusted-proxy-aware client IP + username; `test_m3_*` |
@@ -707,7 +708,7 @@ regression test and a static source invariant; see the verification tooling note
 | M7 | ✅ FIXED | Table checkout + order payment set `tax_enabled`/`taxable_base`; `test_m7_*` |
 | M8 | ✅ FIXED | All type errors fixed; `ignoreBuildErrors`/`ignoreDuringBuilds` removed; `npx tsc --noEmit` clean |
 | M9 | ✅ FIXED | `config.py` reads the repo-root `.env` (then `backend/.env`); `test_m9_*` |
-| M10 | ⛔ OUT OF SCOPE | Time/UTC finding — excluded by request. |
+| M10 | ✅ FIXED | Reservations store naive UTC, serialize with `Z`, compare in UTC; migration `024_reservations_utc.py`; `test_m10_*` |
 | L1 | ✅ FIXED | Money columns migrated to `Numeric(14, 2, asdecimal=False)` + migration `022_money_numeric.py` |
 | L2 | ✅ FIXED | `frontend/Dockerfile` builds on `node:20-alpine` |
 | L3 | ✅ FIXED | Discount edits recompute taxable base/tax/final; `test_l3_*` |
@@ -718,34 +719,38 @@ regression test and a static source invariant; see the verification tooling note
 | L8 | ✅ FIXED | Cache generation counter prevents post-mutation cache repopulation |
 | L9 | ✅ FIXED | `RENDER_GUIDE.md` / `RENDER_DEPLOYMENT_GUIDE.md` corrected |
 
-### Excluded findings (intentional)
+### Time/UTC cluster (H3, H4, H5, M10) — fixed 2026-12-16
 
-The user scope for this pass was "fix everything except time (UTC) related bugs".
-The following findings are all the same root cause — a UTC-vs-Tehran day/time basis — and
-were deliberately left untouched:
+The four time/UTC findings shared one root cause — a UTC-vs-Tehran day/time basis — and
+were fixed together with a single shared helper module:
 
-- **H3** dashboard "today" window (UTC midnight).
-- **H4** printed receipts / kitchen tickets / exports show UTC clock time.
-- **H5** daily / Jalali-month report buckets use UTC days.
-- **M10** reservations stored Tehran-naive while sessions/invoices are UTC-naive.
-
-They remain accurate, reproducible findings and are still open; the recommended shared
-fix (one Tehran-day helper used by dashboard, reports and formatters) is sketched in §8.
+- **New `backend/app/core/time_utils.py`** — `now_utc_naive`, `to_utc_naive`,
+  `to_tehran_naive`, `tehran_local_to_utc_naive`, `tehran_date_of`,
+  `tehran_day_start_utc_naive`, `tehran_day_bounds_utc_naive`,
+  `tehran_month_bounds_utc_naive`.
+- **H3** — dashboard "today" window now starts at Tehran midnight.
+- **H4** — `format_datetime_shamsi_local` / `format_date_shamsi_local` added to
+  `core/jalali.py` and applied to receipts, kitchen tickets, Excel exports, audit,
+  inventory, and licence timestamps.
+- **H5** — report date filters and daily/Jalali-month buckets use Tehran day boundaries.
+- **M10** — reservations now store naive UTC, serialize with a `Z` suffix, compare in
+  UTC, and existing rows are shifted by migration `024_reservations_utc.py`.
 
 ### Verification
 
 - **Static invariants:** `python3 tools/verify_bugfixes.py` → `bugfix source verification passed`
-  (asserts all 22 in-scope fixes are present and that no reverted pattern reappears).
+  (asserts all 26 fixes are present and that no reverted pattern reappears).
 - **Behavioural regressions:** `backend/tests/test_bugfix_regressions.py` (10 tests covering C1, C2,
-  H1, M2, M3, M7, L3, L4, L5, M9).
+  H1, M2, M3, M7, L3, L4, L5, M9) plus `backend/tests/test_time_utc_regressions.py`
+  (11 tests covering the time helpers, H3, H4, H5, M10 and the migration shift).
 - **Report contract:** `python3 tools/verify_bugfixes.py --report` → `bugfix report verification passed`
-  (asserts this section and every status row).
+  (asserts this section and every status row marks all 26 findings FIXED).
 - **No regressions:** the backend test-suite failure set in the fixed tree is byte-identical to a clean
   `git archive HEAD` baseline (27 pre-existing stale-test failures + 3 collection errors, all unrelated
-  to these findings); the adjacent billing/invoice/session/backup suites (36 tests) and
+  to these findings); the adjacent billing/invoice/session/backup suites and
   `npx tsc --noEmit` are green. Cross-cutting gates live in `GATES.md`.
 
 ---
 
-*End of report. Remediation pass completed 2026-12-15 for all in-scope findings; the time/UTC findings
-(H3, H4, H5, M10) were excluded by request and remain open.*
+*End of report. Remediation pass completed 2026-12-16: all 26 findings fixed, including the
+time/UTC cluster (H3, H4, H5, M10).*

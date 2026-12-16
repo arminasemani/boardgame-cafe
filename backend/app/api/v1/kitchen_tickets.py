@@ -32,7 +32,7 @@ from app.services.receipt_renderer import (
 )
 from app.services.print_template_service import get_print_template_settings
 from app.services.audit_service import log_action
-from app.core.jalali import format_datetime_shamsi, parse_jalali_or_gregorian_date
+from app.core.jalali import format_datetime_shamsi_local, parse_jalali_or_gregorian_date
 
 router = APIRouter()
 
@@ -351,7 +351,7 @@ def dispatch_kitchen_ticket(
             recipient_name=recipient,
             items=pr_diffs,
             is_correction=is_correction,
-            created_at=datetime.datetime.now(),
+            created_at=datetime.datetime.utcnow(),
             printer_names=[pr_obj.name],
             printer_ids=[pr_obj.id],
         )
@@ -363,7 +363,7 @@ def dispatch_kitchen_ticket(
         recipient_name=recipient,
         items=diffs,
         is_correction=is_correction,
-        created_at=datetime.datetime.now(),
+        created_at=datetime.datetime.utcnow(),
         printer_names=[p.name for p in target_printers],
         printer_ids=[p.id for p in target_printers],
     )
@@ -517,7 +517,7 @@ def list_kitchen_receipt_history(
                 "error_message": d.error_message,
                 "attempt_count": d.attempt_count,
                 "dispatched_at": d.dispatched_at.isoformat() + "Z" if d.dispatched_at else None,
-                "dispatched_at_jalali": format_datetime_shamsi(d.dispatched_at) if d.dispatched_at else None,
+                "dispatched_at_jalali": format_datetime_shamsi_local(d.dispatched_at) if d.dispatched_at else None,
             }
             for d in (t.dispatches or [])
         ]
@@ -536,7 +536,7 @@ def list_kitchen_receipt_history(
             "printer_names": snap.get("printer_names") or list({d["printer_name"] for d in dispatches_out}),
             "dispatches": dispatches_out,
             "created_at": t.created_at.isoformat() + "Z" if t.created_at else None,
-            "created_at_jalali": format_datetime_shamsi(t.created_at) if t.created_at else None,
+            "created_at_jalali": format_datetime_shamsi_local(t.created_at) if t.created_at else None,
         })
     return results
 

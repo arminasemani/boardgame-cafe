@@ -33,7 +33,7 @@ from app.models.session import Checkout, GameSession, SessionParticipant
 from app.models.setting import AppSetting
 from app.models.table import CafeTable
 from app.schemas.report import DashboardStats
-from app.services.reservation_service import now_tehran_naive
+from app.core.time_utils import now_utc_naive, tehran_date_of, tehran_day_start_utc_naive
 
 _EPOCH = datetime(1970, 1, 1)
 
@@ -286,9 +286,10 @@ def _legacy_checkout_totals(db: Session, today_start: datetime) -> Tuple[float, 
 
 
 def compute_dashboard_stats(db: Session, current_user) -> DashboardStats:
-    now = datetime.utcnow()
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    tehran_today = now_tehran_naive().date()
+    now = now_utc_naive()
+    # Business day boundaries are Tehran midnight, stored as naive UTC.
+    today_start = tehran_day_start_utc_naive(now)
+    tehran_today = tehran_date_of(now)
 
     role = getattr(current_user, "role", None)
     is_salon = role == "salon"

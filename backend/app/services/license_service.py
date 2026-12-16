@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import settings
-from app.core.jalali import format_date_shamsi, format_datetime_shamsi
+from app.core.jalali import format_date_shamsi_local, format_datetime_shamsi_local
 from app.models.license import LicenseAuditLog, LicenseState
 
 logger = logging.getLogger("app.license")
@@ -323,15 +323,15 @@ def _build_status_response(
         "customer_id": state.customer_id,
         "customer_name": state.customer_name,
         "issued_at": state.issued_at.isoformat() + "Z" if state.issued_at else None,
-        "issued_at_jalali": format_date_shamsi(state.issued_at) if state.issued_at else None,
+        "issued_at_jalali": format_date_shamsi_local(state.issued_at) if state.issued_at else None,
         "expires_at": state.expires_at.isoformat() + "Z" if state.expires_at else None,
-        "expires_at_jalali": format_date_shamsi(state.expires_at) if state.expires_at else None,
+        "expires_at_jalali": format_date_shamsi_local(state.expires_at) if state.expires_at else None,
         "days_remaining": days_remaining,
         "clock_tampered": bool(state.clock_tampered),
         "tamper_reason": state.tamper_reason,
         "last_seen_utc": state.last_seen_utc.isoformat() + "Z" if state.last_seen_utc else None,
         "activated_at": state.activated_at.isoformat() + "Z" if state.activated_at else None,
-        "activated_at_jalali": format_datetime_shamsi(state.activated_at) if state.activated_at else None,
+        "activated_at_jalali": format_datetime_shamsi_local(state.activated_at) if state.activated_at else None,
         "activated_by": state.activated_by,
         "server_time_utc": now_utc.replace(microsecond=0).isoformat() + "Z",
         "enforcement_enabled": bool(settings.LICENSE_ENFORCEMENT_ENABLED),
@@ -625,7 +625,7 @@ def evaluate_license_status(
             state,
             status_code="expired",
             is_valid=False,
-            message=f"مهلت لایسنس در تاریخ {format_date_shamsi(expires_dt)} به پایان رسیده است. لطفاً لایسنس جدید ثبت کنید.",
+            message=f"مهلت لایسنس در تاریخ {format_date_shamsi_local(expires_dt)} به پایان رسیده است. لطفاً لایسنس جدید ثبت کنید.",
             now_utc=now_utc,
             days_remaining=0,
         )
@@ -637,7 +637,7 @@ def evaluate_license_status(
         state,
         status_code="active",
         is_valid=True,
-        message=f"لایسنس معتبر و فعال است ({days_remaining} روز باقی‌مانده تا {format_date_shamsi(expires_dt)}).",
+        message=f"لایسنس معتبر و فعال است ({days_remaining} روز باقی‌مانده تا {format_date_shamsi_local(expires_dt)}).",
         now_utc=now_utc,
         days_remaining=days_remaining,
     )
@@ -744,7 +744,7 @@ def activate_license(
     expires_dt = _parse_iso_utc(payload["expires_at"])
 
     if now_utc >= expires_dt:
-        msg = f"این لایسنس در تاریخ {format_date_shamsi(expires_dt)} منقضی شده و قابل فعال‌سازی نیست."
+        msg = f"این لایسنس در تاریخ {format_date_shamsi_local(expires_dt)} منقضی شده و قابل فعال‌سازی نیست."
         record_license_audit(
             db,
             event_type="LICENSE_ACTIVATE_FAILED",
@@ -827,7 +827,7 @@ def activate_license(
         license_id=state.license_id,
         actor_username=actor_username,
         client_ip=client_ip,
-        details=f"فعال‌سازی موفق لایسنس برای {state.customer_name} تا تاریخ {format_date_shamsi(expires_dt)}",
+        details=f"فعال‌سازی موفق لایسنس برای {state.customer_name} تا تاریخ {format_date_shamsi_local(expires_dt)}",
     )
 
     status_data = evaluate_license_status(

@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw
 
-from app.core.jalali import gregorian_to_jalali
+from app.core.jalali import TEHRAN_OFFSET, gregorian_to_jalali
 
 _ASCII_TO_PERSIAN = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
@@ -52,8 +52,11 @@ def format_jalali_date_and_time(dt: Optional[datetime.datetime] = None) -> Tuple
     Formats Jalali date and time matching the reference PDFs:
     Date: '۱۴۰۵ - ۹ - ۱۳'
     Time: '۱۸:۳۰'
+
+    ``dt`` is a stored naive-UTC timestamp; the display is Tehran wall-clock
+    (GMT+03:30).
     """
-    ref = dt or datetime.datetime.now()
+    ref = (dt or datetime.datetime.utcnow()) + TEHRAN_OFFSET
     jy, jm, jd = gregorian_to_jalali(ref.year, ref.month, ref.day)
     date_str = to_persian_digits(f"{jy} - {jm} - {jd}")
     time_str = to_persian_digits(f"{ref.hour:02d}:{ref.minute:02d}")

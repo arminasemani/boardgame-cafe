@@ -1,5 +1,5 @@
 from app.services.cafe_mode_service import is_normal_cafe_mode
-from app.core import format_datetime_shamsi
+from app.core.jalali import format_datetime_shamsi_local
 from typing import List, Optional, Any
 from datetime import datetime, date, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -867,7 +867,7 @@ def create_manual_invoice(
         action="CREATE_MANUAL_INVOICE",
         entity="Invoice",
         entity_id=str(invoice.id),
-        details=f"ثبت فاکتور دستی/قدیمی {invoice.invoice_number} برای تاریخ {format_datetime_shamsi(inv_created_at)} به مبلغ نهایی {int(final_amount):,} تومان",
+        details=f"ثبت فاکتور دستی/قدیمی {invoice.invoice_number} برای تاریخ {format_datetime_shamsi_local(inv_created_at)} به مبلغ نهایی {int(final_amount):,} تومان",
         user_id=current_user.id,
     )
 

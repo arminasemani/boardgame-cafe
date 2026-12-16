@@ -40,9 +40,10 @@ from app.services.inventory_service import (
 from app.core.jalali import (
     gregorian_to_jalali,
     jalali_to_gregorian,
-    format_datetime_shamsi,
+    format_datetime_shamsi_local,
     format_date_shamsi
 )
+from app.core.time_utils import to_tehran_naive
 from app.services.audit_service import log_action
 
 router = APIRouter(dependencies=[Depends(require_admin)])
@@ -1178,7 +1179,7 @@ def get_item_movement_report(
         tout.item_unit = item.unit
         tout.created_by_name = tx.created_by.username if tx.created_by else None
         tout.product_name = tx.product.persian_name if tx.product else None
-        tout.created_at_jalali = format_datetime_shamsi(tx.created_at)
+        tout.created_at_jalali = format_datetime_shamsi_local(tx.created_at)
         tx_outs.append(tout)
 
     # Reconciled Closing Quantity = Opening + Receipts + Increases + Reversals - Consumption - Decreases
@@ -1257,8 +1258,8 @@ def export_movement_report_csv(
             f"فاکتور #{tx.invoice_id}" if tx.invoice_id else (f"رسید #{tx.receipt_id}" if tx.receipt_id else "-"),
             tx.reason or tx.notes or "-",
             tx.created_by_name or "-",
-            format_datetime_shamsi(tx.created_at),
-            tx.created_at.strftime("%Y-%m-%d %H:%M:%S")
+            format_datetime_shamsi_local(tx.created_at),
+            to_tehran_naive(tx.created_at).strftime("%Y-%m-%d %H:%M:%S")
         ])
 
     csv_data = "\ufeff" + output.getvalue()  # Add UTF-8 BOM for Excel Persian text display
@@ -1311,10 +1312,10 @@ def list_inventory_transactions(
         out.item_unit = tx.item.unit if tx.item else None
         out.created_by_name = tx.created_by.username if tx.created_by else None
         out.product_name = tx.product.persian_name if tx.product else None
-        out.created_at_jalali = format_datetime_shamsi(tx.created_at)
+        out.created_at_jalali = format_datetime_shamsi_local(tx.created_at)
         out.is_deleted = tx.is_deleted
         out.deleted_at = tx.deleted_at
-        out.deleted_at_jalali = format_datetime_shamsi(tx.deleted_at) if tx.deleted_at else None
+        out.deleted_at_jalali = format_datetime_shamsi_local(tx.deleted_at) if tx.deleted_at else None
         out.deleted_by_id = tx.deleted_by_id
         out.deletion_reason = tx.deletion_reason
         results.append(out)
@@ -1335,10 +1336,10 @@ def get_inventory_transaction(
     out.item_unit = tx.item.unit if tx.item else None
     out.created_by_name = tx.created_by.username if tx.created_by else None
     out.product_name = tx.product.persian_name if tx.product else None
-    out.created_at_jalali = format_datetime_shamsi(tx.created_at)
+    out.created_at_jalali = format_datetime_shamsi_local(tx.created_at)
     out.is_deleted = tx.is_deleted
     out.deleted_at = tx.deleted_at
-    out.deleted_at_jalali = format_datetime_shamsi(tx.deleted_at) if tx.deleted_at else None
+    out.deleted_at_jalali = format_datetime_shamsi_local(tx.deleted_at) if tx.deleted_at else None
     out.deleted_by_id = tx.deleted_by_id
     out.deletion_reason = tx.deletion_reason
     return out

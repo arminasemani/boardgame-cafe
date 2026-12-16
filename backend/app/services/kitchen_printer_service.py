@@ -25,10 +25,12 @@ except ImportError:
     User = Any
 
 try:
-    from app.core.jalali import format_datetime_shamsi
+    from app.core.jalali import format_datetime_shamsi, format_datetime_shamsi_local
 except ImportError:
     def format_datetime_shamsi(dt: Optional[datetime.datetime]) -> str:
         return dt.strftime("%Y/%m/%d %H:%M") if dt else ""
+    def format_datetime_shamsi_local(dt: Optional[datetime.datetime]) -> str:
+        return (dt + datetime.timedelta(hours=3, minutes=30)).strftime("%Y/%m/%d %H:%M") if dt else ""
 
 from app.core.currency import currency_label, normalize_currency_mode, to_display, RIAL_PER_TOMAN
 
@@ -332,7 +334,7 @@ def format_kitchen_ticket_text(
     ticket_type: str = "change",
     printer_name: Optional[str] = None,
 ) -> str:
-    now_str = format_datetime_shamsi(datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
+    now_str = format_datetime_shamsi_local(datetime.datetime.utcnow()).translate(_ASCII_TO_PERSIAN_DIGITS)
     header_title = f"فیش سفارش {printer_name}" if printer_name else "فیش سفارش آشپزخانه / بار"
     lines = [
         "========================================",
@@ -905,7 +907,7 @@ def test_printer_connection(printer: Any, db: Optional[Any] = None) -> Dict[str,
             pass
 
     p_width = getattr(printer, "paper_width", "80mm") or "80mm"
-    now_str = format_datetime_shamsi(datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
+    now_str = format_datetime_shamsi_local(datetime.datetime.utcnow()).translate(_ASCII_TO_PERSIAN_DIGITS)
 
     if printer.connection_type == "os":
         os_name = getattr(printer, "os_printer_name", None) or ""
@@ -1211,7 +1213,7 @@ def format_invoice_receipt_text(inv: Any, cafe_name: str = "کافه بردگی�
     def money(x: Any) -> str:
         return f"{int(round(to_display(x, mode))):,}"
 
-    now_str = format_datetime_shamsi(getattr(inv, "created_at", None) or datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
+    now_str = format_datetime_shamsi_local(getattr(inv, "created_at", None) or datetime.datetime.utcnow()).translate(_ASCII_TO_PERSIAN_DIGITS)
     lines = [
         "========================================",
         f"             {cafe_name}",
@@ -1451,7 +1453,7 @@ def format_provisional_invoice_receipt_text(preview: Dict[str, Any], cafe_name: 
     def money(x: Any) -> str:
         return f"{int(round(to_display(x, mode))):,}"
 
-    now_str = format_datetime_shamsi(datetime.datetime.now()).translate(_ASCII_TO_PERSIAN_DIGITS)
+    now_str = format_datetime_shamsi_local(datetime.datetime.utcnow()).translate(_ASCII_TO_PERSIAN_DIGITS)
     table_label = preview.get("table_name") or f"میز {preview.get('table_number', '')}"
     lines = [
         "========================================",
@@ -2048,7 +2050,7 @@ def dispatch_cancel_or_transfer_kitchen_receipt(
         target_table_label=target_table_label,
         reference_number=reference_number,
         reason_note=reason_note,
-        created_at=datetime.datetime.now(),
+        created_at=datetime.datetime.utcnow(),
         printer_names=[p.name for p in active_kitchen_printers],
         printer_ids=[p.id for p in active_kitchen_printers],
     )

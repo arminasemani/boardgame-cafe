@@ -98,12 +98,12 @@ def run_table_maintenance(
     return result
 
 
-def _build_reservation_map(db: Session, now_tehran: datetime, horizon: datetime) -> Dict[int, Reservation]:
+def _build_reservation_map(db: Session, now_utc: datetime, horizon: datetime) -> Dict[int, Reservation]:
     rows = (
         db.query(Reservation)
         .filter(
             Reservation.status.in_(["Pending", "Confirmed"]),
-            Reservation.end_time >= now_tehran,
+            Reservation.end_time >= now_utc,
             Reservation.start_time <= horizon,
         )
         .order_by(Reservation.start_time.asc())
@@ -115,15 +115,15 @@ def _build_reservation_map(db: Session, now_tehran: datetime, horizon: datetime)
     return res_by_table
 
 
-def _reservation_payload(res: Reservation, now_tehran: datetime):
-    mins_until = round((res.start_time - now_tehran).total_seconds() / 60.0, 1)
+def _reservation_payload(res: Reservation, now_utc: datetime):
+    mins_until = round((res.start_time - now_utc).total_seconds() / 60.0, 1)
     in_alert_window = mins_until <= 30.0
     payload = {
         "id": res.id,
         "customer_name": res.customer_name,
         "customer_phone": res.customer_phone,
-        "start_time": res.start_time.isoformat(),
-        "end_time": res.end_time.isoformat(),
+        "start_time": res.start_time.isoformat() + "Z",
+        "end_time": res.end_time.isoformat() + "Z",
         "status": res.status,
         "number_of_people": res.number_of_people,
         "minutes_until_start": mins_until,
@@ -132,11 +132,11 @@ def _reservation_payload(res: Reservation, now_tehran: datetime):
     return payload, in_alert_window
 
 
-def _apply_reservation_alert(table_status: str, res: Optional[Reservation], now_tehran: datetime):
+def _apply_reservation_alert(table_status: str, res: Optional[Reservation], now_utc: datetime):
     """Return (adjusted_status, upcoming_payload, alert_state)."""
     if res is None:
         return table_status, None, None
-    payload, in_alert_window = _reservation_payload(res, now_tehran)
+    payload, in_alert_window = _reservation_payload(res, now_utc)
     alert_state = None
     if in_alert_window:
         if table_status in ("Occupied", "Non-boardgame", "غیر بردگیم"):
@@ -149,11 +149,10 @@ def _apply_reservation_alert(table_status: str, res: Optional[Reservation], now_
 
 def _build_visual_tables(db: Session) -> List[TableVisualOut]:
     from datetime import timedelta as _td
-    from app.services.reservation_service import now_tehran_naive
+    from app.core.time_utils import now_utc_naive
 
-    now = datetime.utcnow()
-    now_tehran = now_tehran_naive()
-    horizon = now_tehran + _td(hours=6)
+    now = now_utc_naive()
+    horizon = now + _td(hours=6)
 
     tables = (
         db.query(CafeTable)
@@ -169,7 +168,7 @@ def _build_visual_tables(db: Session) -> List[TableVisualOut]:
     grace_minutes = billing["grace_minutes"]
     normal_cafe_mode = is_normal_cafe_mode(db)
 
-    res_by_table = _build_reservation_map(db, now_tehran, horizon)
+    res_by_table = _build_reservation_map(db, now, horizon)
 
     session_ids = [t.current_session_id for t in tables if t.current_session_id]
     sessions: Dict[int, GameSession] = {}
@@ -242,7 +241,7 @@ def _build_visual_tables(db: Session) -> List[TableVisualOut]:
     results: List[TableVisualOut] = []
     for t in tables:
         table_status, upcoming_res_payload, reservation_alert_state = _apply_reservation_alert(
-            t.status, res_by_table.get(t.id), now_tehran
+            t.status, res_by_table.get(t.id), now
         )
 
         session = sessions.get(t.current_session_id) if t.current_session_id else None
@@ -448,11 +447,10 @@ def _build_visual_tables(db: Session) -> List[TableVisualOut]:
 def _build_tables_summary(db: Session) -> List[TableSummaryOut]:
     from datetime import timedelta as _td
     from sqlalchemy import func
-    from app.services.reservation_service import now_tehran_naive
+    from app.core.time_utils import now_utc_naive
 
-    now = datetime.utcnow()
-    now_tehran = now_tehran_naive()
-    horizon = now_tehran + _td(hours=6)
+    now = now_utc_naive()
+    horizon = now + _td(hours=6)
 
     tables = (
         db.query(CafeTable)
@@ -461,7 +459,7 @@ def _build_tables_summary(db: Session) -> List[TableSummaryOut]:
         .all()
     )
     normal_cafe_mode = is_normal_cafe_mode(db)
-    res_by_table = _build_reservation_map(db, now_tehran, horizon)
+    res_by_table = _build_reservation_map(db, now, horizon)
 
     session_ids = [t.current_session_id for t in tables if t.current_session_id]
     sessions: Dict[int, GameSession] = {}
@@ -550,7 +548,7 @@ def _build_tables_summary(db: Session) -> List[TableSummaryOut]:
     results: List[TableSummaryOut] = []
     for t in tables:
         table_status, upcoming_res_payload, reservation_alert_state = _apply_reservation_alert(
-            t.status, res_by_table.get(t.id), now_tehran
+            t.status, res_by_table.get(t.id), now
         )
         session = sessions.get(t.current_session_id) if t.current_session_id else None
 

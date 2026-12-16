@@ -1,4 +1,10 @@
-from app.core.jalali import gregorian_to_jalali, get_jalali_month_date_range, JALALI_MONTH_NAMES
+from app.core.jalali import gregorian_to_jalali, JALALI_MONTH_NAMES
+from app.core.time_utils import (
+    now_utc_naive,
+    tehran_date_of,
+    tehran_day_bounds_utc_naive,
+    tehran_month_bounds_utc_naive,
+)
 from app.services.session_service import to_utc_naive
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta, date
@@ -30,6 +36,16 @@ from app.schemas.report import (
 )
 
 router = APIRouter()
+
+
+def _tehran_start_utc(day: date) -> datetime:
+    """Inclusive start of a Tehran business day as naive UTC."""
+    return tehran_day_bounds_utc_naive(day)[0]
+
+
+def _tehran_end_utc(day: date) -> datetime:
+    """Inclusive end of a Tehran business day as naive UTC."""
+    return tehran_day_bounds_utc_naive(day)[1]
 
 @router.get("/dashboard", response_model=DashboardStats)
 def get_dashboard_stats(
@@ -180,9 +196,9 @@ def get_valid_completed_sessions(
         Invoice.payment_status.in_(["paid", "PAID"])
     )
     if start_date:
-        inv_query = inv_query.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+        inv_query = inv_query.filter(Invoice.created_at >= _tehran_start_utc(start_date))
     if end_date:
-        inv_query = inv_query.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+        inv_query = inv_query.filter(Invoice.created_at <= _tehran_end_utc(end_date))
     paid_invoices = inv_query.all()
 
     valid_sessions_map: Dict[int, GameSession] = {}
@@ -214,9 +230,9 @@ def get_valid_completed_sessions(
 
     sess_query = db.query(GameSession).filter(GameSession.status == "completed")
     if start_date:
-        sess_query = sess_query.filter(GameSession.created_at >= datetime.combine(start_date, datetime.min.time()))
+        sess_query = sess_query.filter(GameSession.created_at >= _tehran_start_utc(start_date))
     if end_date:
-        sess_query = sess_query.filter(GameSession.created_at <= datetime.combine(end_date, datetime.max.time()))
+        sess_query = sess_query.filter(GameSession.created_at <= _tehran_end_utc(end_date))
     completed_without_inv = sess_query.all()
     for sess in completed_without_inv:
         if sess.id not in valid_sessions_map:
@@ -428,9 +444,9 @@ def get_table_reports(
             Invoice.table_id.isnot(None),
         )
         if start_date:
-            inv_q = inv_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+            inv_q = inv_q.filter(Invoice.created_at >= _tehran_start_utc(start_date))
         if end_date:
-            inv_q = inv_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+            inv_q = inv_q.filter(Invoice.created_at <= _tehran_end_utc(end_date))
         paid_invs = inv_q.all()
         total_cafe_rev_all = 0.0
         total_invs_all = 0
@@ -511,9 +527,9 @@ def export_tables_report_excel(
             Invoice.table_id.isnot(None),
         )
         if start_date:
-            inv_q = inv_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+            inv_q = inv_q.filter(Invoice.created_at >= _tehran_start_utc(start_date))
         if end_date:
-            inv_q = inv_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+            inv_q = inv_q.filter(Invoice.created_at <= _tehran_end_utc(end_date))
         paid_invs = inv_q.all()
         for t in tables:
             t_invs = [inv for inv in paid_invs if inv.table_id == t.id]
@@ -650,8 +666,9 @@ def get_financial_reports(
     db: Session = Depends(get_db),
     manager: User = Depends(require_manager_or_admin)
 ):
-    now = datetime.utcnow()
-    cur_jy, _, _ = gregorian_to_jalali(now.year, now.month, now.day)
+    now = now_utc_naive()
+    today_tehran = tehran_date_of(now)
+    cur_jy, _, _ = gregorian_to_jalali(today_tehran.year, today_tehran.month, today_tehran.day)
     target_jy = jalali_year or cur_jy
 
     from app.services.cafe_mode_service import is_normal_cafe_mode
@@ -661,9 +678,8 @@ def get_financial_reports(
     max_days = max(30, days)
     all_daily = []
     for i in range(max_days - 1, -1, -1):
-        target_day = (now - timedelta(days=i)).date()
-        start = datetime.combine(target_day, datetime.min.time())
-        end = datetime.combine(target_day, datetime.max.time())
+        target_day = today_tehran - timedelta(days=i)
+        start, end = tehran_day_bounds_utc_naive(target_day)
         rev_info = _compute_period_revenue(db, start, end)
         jy, jm, jd = gregorian_to_jalali(target_day.year, target_day.month, target_day.day)
         all_daily.append({
@@ -681,7 +697,7 @@ def get_financial_reports(
     # 12-month Jalali income report for target_jy (always includes all 12 months including 0-income months)
     monthly_revenue_jalali = []
     for jm in range(1, 13):
-        m_start, m_end = get_jalali_month_date_range(target_jy, jm)
+        m_start, m_end = tehran_month_bounds_utc_naive(target_jy, jm)
         m_info = _compute_period_revenue(db, m_start, m_end)
         monthly_revenue_jalali.append({
             "month_number": jm,
@@ -695,7 +711,11 @@ def get_financial_reports(
 
     # Available Jalali years from existing invoices + current year
     min_inv_dt = db.query(func.min(Invoice.created_at)).filter(Invoice.is_deleted == False).scalar()
-    min_jy = gregorian_to_jalali(min_inv_dt.year, min_inv_dt.month, min_inv_dt.day)[0] if min_inv_dt else cur_jy
+    if min_inv_dt:
+        min_inv_day = tehran_date_of(min_inv_dt)
+        min_jy = gregorian_to_jalali(min_inv_day.year, min_inv_day.month, min_inv_day.day)[0]
+    else:
+        min_jy = cur_jy
     start_yr = min(min_jy, cur_jy - 2, target_jy)
     end_yr = max(cur_jy, target_jy)
     available_jalali_years = list(range(end_yr, start_yr - 1, -1))
@@ -713,13 +733,13 @@ def get_financial_reports(
         Order.session_id.is_(None), Order.table_id.is_(None)
     )
     if start_date:
-        gf_q = gf_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
-        of_q = of_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
-        so_q = so_q.filter(Order.created_at >= datetime.combine(start_date, datetime.min.time()))
+        gf_q = gf_q.filter(Invoice.created_at >= _tehran_start_utc(start_date))
+        of_q = of_q.filter(Invoice.created_at >= _tehran_start_utc(start_date))
+        so_q = so_q.filter(Order.created_at >= _tehran_start_utc(start_date))
     if end_date:
-        gf_q = gf_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
-        of_q = of_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
-        so_q = so_q.filter(Order.created_at <= datetime.combine(end_date, datetime.max.time()))
+        gf_q = gf_q.filter(Invoice.created_at <= _tehran_end_utc(end_date))
+        of_q = of_q.filter(Invoice.created_at <= _tehran_end_utc(end_date))
+        so_q = so_q.filter(Order.created_at <= _tehran_end_utc(end_date))
 
     game_fees_total = gf_q.scalar()
     orders_fees_total = of_q.scalar()
@@ -746,9 +766,9 @@ def get_financial_reports(
         Invoice.payment_status.in_(["paid", "PAID"])
     )
     if start_date:
-        fin_inv_q = fin_inv_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+        fin_inv_q = fin_inv_q.filter(Invoice.created_at >= _tehran_start_utc(start_date))
     if end_date:
-        fin_inv_q = fin_inv_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+        fin_inv_q = fin_inv_q.filter(Invoice.created_at <= _tehran_end_utc(end_date))
     paid_invoices = fin_inv_q.all()
 
     total_sales_paid_invoices = sum(float(inv.taxable_base if (getattr(inv, "taxable_base", None) is not None and float(inv.taxable_base) > 0) else (float(inv.final_amount or 0.0) - float(getattr(inv, "tax_amount", 0.0) or 0.0))) for inv in paid_invoices)
@@ -816,9 +836,9 @@ def get_popular_cafe_reports(
         )
     )
     if start_date:
-        cafe_inv_q = cafe_inv_q.filter(Invoice.created_at >= datetime.combine(start_date, datetime.min.time()))
+        cafe_inv_q = cafe_inv_q.filter(Invoice.created_at >= _tehran_start_utc(start_date))
     if end_date:
-        cafe_inv_q = cafe_inv_q.filter(Invoice.created_at <= datetime.combine(end_date, datetime.max.time()))
+        cafe_inv_q = cafe_inv_q.filter(Invoice.created_at <= _tehran_end_utc(end_date))
     valid_invoices = cafe_inv_q.all()
 
     all_products = {p.id: p for p in db.query(Product).all()}
