@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { api } from '@/lib/api';
 import { Boardgame } from '@/types';
 import { showToast } from '@/components/Toast';
+import Modal from '@/components/ui/Modal';
 import { toPersianDigits } from '@/lib/utils';
 import { decodeQrFromImageData } from '@/lib/qrDecoder';
 
@@ -356,25 +357,15 @@ export default function QrScannerModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-sm animate-fadeIn" style={{ zIndex: 9999 }}>
-      <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200 dark:border-slate-800">
-        {/* Header */}
-        <div className="bg-slate-900 text-white p-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <span className="text-xl">📷</span>
-            <div>
-              <h3 className="font-extrabold text-sm">{title}</h3>
-              <p className="text-[11px] text-slate-400">اسکن دوربین موبایل (آیفون/اندروید) و بارکدخوان</p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-sm font-bold transition-colors"
-          >
-            ✕
-          </button>
-        </div>
-
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      title={title}
+      description="اسکن دوربین موبایل (آیفون/اندروید) و بارکدخوان"
+      size="md"
+      headerActions={<span className="text-xl" aria-hidden="true">📷</span>}
+      bodyClassName="p-0"
+    >
         {/* Mode Selector Tabs */}
         <div className="flex border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs font-bold">
           <button
@@ -585,7 +576,6 @@ export default function QrScannerModal({
             بستن
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

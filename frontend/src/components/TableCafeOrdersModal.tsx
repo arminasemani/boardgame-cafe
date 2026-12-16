@@ -1,9 +1,12 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { TableVisual, Order, Product, ProductCategory } from '@/types';
 import { showToast } from '@/components/Toast';
+import Modal from '@/components/ui/Modal';
 import { useNormalCafeMode } from '@/lib/cafeMode';
 import { getStoredUser, canRemoveTableItems } from '@/lib/auth';
 import { toPersianDigits, formatPrice, useCurrencyMode } from '@/lib/utils';
@@ -146,7 +149,7 @@ export default function TableCafeOrdersModal({
     const newQty = currentQty + delta;
     try {
       if (newQty <= 0) {
-        if (!confirm('آیا از حذف این قلم سفارش اطمینان دارید؟')) return;
+        if (!await confirmAction('آیا از حذف این قلم سفارش اطمینان دارید؟')) return;
         await api.orders.deleteItem(orderId, itemId);
         setHasMadeEdits(true);
         showToast('آیتم از سفارش حذف شد', 'success');
@@ -163,8 +166,8 @@ export default function TableCafeOrdersModal({
   }
 
   async function handleDeleteItem(orderId: number, itemId: number) {
-    if (!confirm('آیا از حذف این قلم سفارش اطمینان دارید؟')) return;
-    const notifyKitchen = confirm('آیا مایل به ارسال فیش لغو این قلم به چاپگرهای آشپزخانه هستید؟');
+    if (!await confirmAction('آیا از حذف این قلم سفارش اطمینان دارید؟')) return;
+    const notifyKitchen = await confirmAction('آیا مایل به ارسال فیش لغو این قلم به چاپگرهای آشپزخانه هستید؟');
     try {
       await api.orders.deleteItem(orderId, itemId, notifyKitchen);
       setHasMadeEdits(true);
@@ -280,29 +283,15 @@ export default function TableCafeOrdersModal({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-6 border border-slate-100 max-h-[92vh] overflow-y-auto text-xs space-y-4">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-2.5">
-            <span className="text-2xl">☕</span>
-            <div>
-              <h2 className="font-extrabold text-base text-slate-900">
-                مدیریت اقلام سفارش کافه — {table.name ? `${table.name} (میز ${toPersianDigits(table.table_number)})` : `میز شماره ${toPersianDigits(table.table_number)}`}
-              </h2>
-              <p className="text-[11px] text-slate-500">
-                مشاهده، تغییر تعداد (+ و -)، حذف یا ثبت اقلام جدید بوفه و کافه برای این نشست
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleRequestClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg text-sm"
-          >
-            ✕
-          </button>
-        </div>
+    <Modal
+      open={isOpen}
+      onClose={handleRequestClose}
+      title={`مدیریت اقلام سفارش کافه — ${table.name ? `${table.name} (میز ${toPersianDigits(table.table_number)})` : `میز شماره ${toPersianDigits(table.table_number)}`}`}
+      description="مشاهده، تغییر تعداد (+ و -)، حذف یا ثبت اقلام جدید بوفه و کافه برای این نشست"
+      size="lg"
+      headerActions={<span className="text-2xl" aria-hidden="true">☕</span>}
+      bodyClassName="space-y-4 text-xs"
+    >
 
         {/* Total Summary Strip */}
         <div className="bg-amber-50/80 border border-amber-200/90 rounded-xl p-3 flex justify-between items-center text-xs">
@@ -535,25 +524,16 @@ export default function TableCafeOrdersModal({
             بستن پنجره
           </button>
         </div>
-      </div>
 
       {/* Kitchen Order Confirmation Modal (Option 1 vs Option 2) */}
-      {kitchenConfirmModal.isOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-100 text-xs space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
-                <span>🍳</span>
-                <span>ارسال تغییرات اقلام کافه به آشپزخانه</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setKitchenConfirmModal({ isOpen: false, diffs: [], dispatching: false })}
-                className="p-1 text-slate-400 hover:text-slate-700"
-              >
-                ✕
-              </button>
-            </div>
+      <Modal
+        open={kitchenConfirmModal.isOpen}
+        onClose={() => setKitchenConfirmModal({ isOpen: false, diffs: [], dispatching: false })}
+        title="ارسال تغییرات اقلام کافه به آشپزخانه"
+        size="sm"
+        headerActions={<span aria-hidden="true">🍳</span>}
+        bodyClassName="space-y-4 text-xs"
+      >
 
             <p className="text-slate-600 leading-relaxed text-[11px]">
               تغییراتی در اقلام سفارش این میز ثبت شده است. لطفاً تعیین فرمایید آیا این تغییرات برای آماده‌سازی به آشپزخانه ارسال شوند یا خیر:
@@ -615,10 +595,8 @@ export default function TableCafeOrdersModal({
                 ادامه ویرایش اقلام
               </button>
             </div>
-          </div>
-        </div>
-      )}
+      </Modal>
 
-    </div>
+    </Modal>
   );
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
@@ -405,7 +407,7 @@ export default function SettingsPage() {
   }
 
   async function handleDeleteTier(lvl: MembershipLevel) {
-    if (!confirm(`آیا از حذف سطح عضویت «${lvl.persian_name}» اطمینان دارید؟`)) return;
+    if (!await confirmAction(`آیا از حذف سطح عضویت «${lvl.persian_name}» اطمینان دارید؟`)) return;
     try {
       await api.customers.deleteMembershipLevel(lvl.id);
       showToast(`سطح عضویت «${lvl.persian_name}» با موفقیت حذف شد`, 'success');
@@ -489,7 +491,7 @@ export default function SettingsPage() {
   }
 
   async function handleDeleteMethod(pm: PaymentMethod) {
-    if (!confirm(`آیا از حذف یا غیرفعال‌سازی روش پرداخت «${pm.name}» اطمینان دارید؟`)) return;
+    if (!await confirmAction(`آیا از حذف یا غیرفعال‌سازی روش پرداخت «${pm.name}» اطمینان دارید؟`)) return;
     try {
       const res = await api.paymentMethods.delete(pm.id);
       showToast(res.message || 'عملیات با موفقیت انجام شد', 'info');
@@ -642,7 +644,7 @@ export default function SettingsPage() {
   }
 
   async function handleDeletePrinter(pr: KitchenPrinter) {
-    if (!confirm(`آیا از حذف یا غیرفعال‌سازی چاپگر «${pr.name}» اطمینان دارید؟`)) return;
+    if (!await confirmAction(`آیا از حذف یا غیرفعال‌سازی چاپگر «${pr.name}» اطمینان دارید؟`)) return;
     try {
       const res = await api.printers.delete(pr.id);
       showToast(res.message || 'چاپگر حذف شد', 'info');

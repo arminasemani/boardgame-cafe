@@ -914,7 +914,7 @@ _POS_HTML = r"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>POS سبک کافه</title>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: rgba(0,0,0,0.06); }
@@ -1212,6 +1212,32 @@ _POS_HTML = r"""<!DOCTYPE html>
     .qty-box button:disabled { opacity: 0.35; }
     .qty-box span { display: inline-block; min-width: 34px; text-align: center; font-weight: 600; font-size: 16px; }
     .clearfix { clear: both; }
+    .pos-confirm-overlay {
+      position: fixed;
+      top: 0; right: 0; bottom: 0; left: 0;
+      z-index: 200;
+      background: rgba(15, 23, 42, 0.55);
+      display: -webkit-box;
+      display: -webkit-flex;
+      display: flex;
+      -webkit-align-items: center;
+      align-items: center;
+      -webkit-justify-content: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .pos-confirm-dialog {
+      width: 100%;
+      max-width: 420px;
+      background: #ffffff;
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.25);
+    }
+    .pos-confirm-title { margin: 0 0 8px 0; font-size: 16px; font-weight: 700; color: #1d1d1f; }
+    .pos-confirm-message { margin: 0 0 18px 0; font-size: 14px; line-height: 1.7; color: #3a3a3c; white-space: pre-line; }
+    .pos-confirm-actions { display: -webkit-box; display: -webkit-flex; display: flex; gap: 10px; }
+    .pos-confirm-actions .btn { min-height: 44px; -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; }
   </style>
 </head>
 <body>
@@ -1226,6 +1252,17 @@ _POS_HTML = r"""<!DOCTYPE html>
 
   <div class="container">
     <div id="msgBar" class="msg-bar"></div>
+
+    <div id="posConfirmOverlay" class="pos-confirm-overlay" style="display:none;" role="presentation">
+      <div id="posConfirmDialog" class="pos-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="posConfirmTitle" aria-describedby="posConfirmMessage">
+        <h3 id="posConfirmTitle" class="pos-confirm-title">تایید عملیات</h3>
+        <p id="posConfirmMessage" class="pos-confirm-message"></p>
+        <div class="pos-confirm-actions">
+          <button type="button" id="posConfirmCancel" class="btn">انصراف</button>
+          <button type="button" id="posConfirmOk" class="btn btn-primary">تایید</button>
+        </div>
+      </div>
+    </div>
 
     <!-- Login View -->
     <div id="loginView" class="card login-box" style="display:none;">
@@ -1388,6 +1425,36 @@ _POS_HTML = r"""<!DOCTYPE html>
       }, 6500);
     }
 
+    function posConfirm(message) {
+      return new Promise(function (resolve) {
+        var overlay = el('posConfirmOverlay');
+        var msgEl = el('posConfirmMessage');
+        var okBtn = el('posConfirmOk');
+        var cancelBtn = el('posConfirmCancel');
+        var prevFocus = document.activeElement;
+        msgEl.textContent = message || 'آیا مطمئن هستید؟';
+        overlay.style.display = 'flex';
+        function cleanup(result) {
+          overlay.style.display = 'none';
+          okBtn.removeEventListener('click', onOk);
+          cancelBtn.removeEventListener('click', onCancel);
+          overlay.removeEventListener('mousedown', onBackdrop);
+          document.removeEventListener('keydown', onKey);
+          if (prevFocus && prevFocus.focus) { try { prevFocus.focus(); } catch (e) {} }
+          resolve(result);
+        }
+        function onOk() { cleanup(true); }
+        function onCancel() { cleanup(false); }
+        function onBackdrop(e) { if (e.target === overlay) cleanup(false); }
+        function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); cleanup(false); } }
+        okBtn.addEventListener('click', onOk);
+        cancelBtn.addEventListener('click', onCancel);
+        overlay.addEventListener('mousedown', onBackdrop);
+        document.addEventListener('keydown', onKey);
+        okBtn.focus();
+      });
+    }
+
     function apiCall(method, url, body, cb, idemKey) {
       var xhr = new XMLHttpRequest();
       var done = false;
@@ -1483,8 +1550,8 @@ _POS_HTML = r"""<!DOCTYPE html>
       return false;
     };
 
-    window.doLogout = function () {
-      if (hasPendingDraft() && !confirm('سفارش ارسال‌نشده دارید. آیا از خروج مطمئن هستید؟')) return;
+    window.doLogout = async function () {
+      if (hasPendingDraft() && !(await posConfirm('سفارش ارسال‌نشده دارید. آیا از خروج مطمئن هستید؟'))) return;
       stopPolling();
       apiCall('POST', '/pos/auth/logout', {}, function () {
         state = null;
@@ -1592,8 +1659,8 @@ _POS_HTML = r"""<!DOCTYPE html>
       loadTableDetail(tableId, false);
     };
 
-    window.backToDash = function () {
-      if (hasPendingDraft() && !confirm('سفارش‌های انتخاب‌شده هنوز به سرور ارسال نشده‌اند. آیا بازگشت و لغو پیش‌نویس را تایید می‌کنید؟')) {
+    window.backToDash = async function () {
+      if (hasPendingDraft() && !(await posConfirm('سفارش‌های انتخاب‌شده هنوز به سرور ارسال نشده‌اند. آیا بازگشت و لغو پیش‌نویس را تایید می‌کنید؟'))) {
         return;
       }
       selectedTableId = null;
@@ -2228,10 +2295,10 @@ _POS_HTML = r"""<!DOCTYPE html>
       }, genIdemKey());
     };
 
-    window.posDeleteItem = function (orderId, itemId) {
+    window.posDeleteItem = async function (orderId, itemId) {
       if (busyFlag) return;
-      if (!confirm('آیا از حذف این آیتم اطمینان دارید؟')) return;
-      var notify = confirm('آیا فیش لغو به آشپزخانه ارسال شود؟');
+      if (!(await posConfirm('آیا از حذف این آیتم اطمینان دارید؟'))) return;
+      var notify = await posConfirm('آیا فیش لغو به آشپزخانه ارسال شود؟');
       busyFlag = true;
       renderTableDetail();
       apiCall('DELETE', '/pos/api/orders/' + orderId + '/items/' + itemId + '?notify_kitchen=' + (notify ? 'true' : 'false'), null, function (err, res) {
@@ -2277,9 +2344,9 @@ _POS_HTML = r"""<!DOCTYPE html>
       }, genIdemKey());
     };
 
-    window.posSettle = function (tableId) {
+    window.posSettle = async function (tableId) {
       if (busyFlag) return;
-      if (hasPendingDraft() && !confirm('پیش‌نویس سفارش ارسال‌نشده دارید که در صورت تسویه نادیده گرفته می‌شود. آیا ادامه می‌دهید؟')) {
+      if (hasPendingDraft() && !(await posConfirm('پیش‌نویس سفارش ارسال‌نشده دارید که در صورت تسویه نادیده گرفته می‌شود. آیا ادامه می‌دهید؟'))) {
         return;
       }
       captureFormInputs();
@@ -2312,12 +2379,12 @@ _POS_HTML = r"""<!DOCTYPE html>
       }, genIdemKey());
     };
 
-    window.posTransfer = function (tableId) {
+    window.posTransfer = async function (tableId) {
       if (busyFlag) return;
       captureFormInputs();
       var targetEl = el('transferTargetId');
       if (!targetEl) return;
-      var notify = confirm('آیا فیش انتقال میز به آشپزخانه ارسال شود؟');
+      var notify = await posConfirm('آیا فیش انتقال میز به آشپزخانه ارسال شود؟');
       busyFlag = true;
       renderTableDetail();
       apiCall('POST', '/pos/api/tables/' + tableId + '/transfer', {
@@ -2338,10 +2405,10 @@ _POS_HTML = r"""<!DOCTYPE html>
       }, genIdemKey());
     };
 
-    window.posCancelTable = function (tableId) {
+    window.posCancelTable = async function (tableId) {
       if (busyFlag) return;
-      if (!confirm('آیا از لغو کامل این میز اطمینان دارید؟')) return;
-      var notify = confirm('آیا فیش لغو سفارش به آشپزخانه ارسال شود؟');
+      if (!(await posConfirm('آیا از لغو کامل این میز اطمینان دارید؟'))) return;
+      var notify = await posConfirm('آیا فیش لغو سفارش به آشپزخانه ارسال شود؟');
       busyFlag = true;
       renderTableDetail();
       apiCall('POST', '/pos/api/tables/' + tableId + '/cancel', { notify_kitchen: notify }, function (err, res) {

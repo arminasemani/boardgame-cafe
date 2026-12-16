@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { TableVisual, SessionParticipant, Customer, MembershipLevel, PaymentMethod } from '@/types';
@@ -185,7 +187,7 @@ export default function TablePlayersModal({
       return;
     }
     const pName = p.name || p.player_name || 'این بازیکن';
-    if (!confirm(`آیا از حذف بازیکن «${pName}» بدون تسویه اطمینان دارید؟ ورودی این بازیکن کاملاً از صورت‌حساب کسر خواهد شد (استفاده در صورت ثبت اشتباه تعداد).`)) {
+    if (!await confirmAction(`آیا از حذف بازیکن «${pName}» بدون تسویه اطمینان دارید؟ ورودی این بازیکن کاملاً از صورت‌حساب کسر خواهد شد (استفاده در صورت ثبت اشتباه تعداد).`)) {
       return;
     }
     try {

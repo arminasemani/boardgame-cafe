@@ -1,9 +1,12 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { TableVisual, GameServiceItem, SessionGameService } from '@/types';
 import { showToast } from '@/components/Toast';
+import Modal from '@/components/ui/Modal';
 import { toPersianDigits, formatPrice, formatDateTime, useCurrencyMode } from '@/lib/utils';
 
 interface TableGameServicesModalProps {
@@ -83,7 +86,7 @@ export default function TableGameServicesModal({
   }
 
   async function handleRemoveService(serviceId: number, serviceName: string) {
-    if (!confirm(`آیا از حذف خدمت «${serviceName}» از میز اطمینان دارید؟`)) return;
+    if (!await confirmAction(`آیا از حذف خدمت «${serviceName}» از میز اطمینان دارید؟`)) return;
 
     try {
       await api.gameServices.removeServiceFromTable(table.id, serviceId);
@@ -100,31 +103,15 @@ export default function TableGameServicesModal({
   const totalServicesPrice = tableServices.reduce((acc, s) => acc + (s.total_price || 0), 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-6 border border-slate-100 flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
-          <div className="flex items-center gap-2">
-            <span className="text-2xl">🎭</span>
-            <div>
-              <h2 className="font-extrabold text-base text-slate-900">
-                خدمات بردگیم، مافیا و ایونت‌ها • میز {toPersianDigits(table.table_number)}
-              </h2>
-              <p className="text-xs text-slate-500">
-                ثبت ورودی بازی‌های گروهی، مافیا، ایونت‌ها و آموزش‌های ویژه
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg text-sm"
-          >
-            ✕
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="overflow-y-auto flex-1 py-4 space-y-4">
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      title={`خدمات بردگیم، مافیا و ایونت‌ها • میز ${toPersianDigits(table.table_number)}`}
+      description="ثبت ورودی بازی‌های گروهی، مافیا، ایونت‌ها و آموزش‌های ویژه"
+      size="md"
+      headerActions={<span className="text-2xl" aria-hidden="true">🎭</span>}
+      bodyClassName="space-y-4"
+    >
           {/* Add Service Form */}
           <form onSubmit={handleAddService} className="p-3.5 bg-indigo-50/70 border border-purple-200 rounded-xl space-y-3">
             <div className="font-bold text-xs text-purple-950 flex items-center gap-1.5">
@@ -261,7 +248,6 @@ export default function TableGameServicesModal({
               </div>
             )}
           </div>
-        </div>
 
         {/* Footer */}
         <div className="pt-3 border-t border-slate-100 flex justify-end shrink-0">
@@ -273,7 +259,6 @@ export default function TableGameServicesModal({
             بستن
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

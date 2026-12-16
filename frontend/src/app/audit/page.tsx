@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { AuditLog } from '@/types';
@@ -42,7 +44,13 @@ export default function AuditPage() {
   }
 
   async function handleClearLogs() {
-    if (!confirm('آیا از پاک‌سازی لاگ‌های سیستم اطمینان دارید؟ تمام لاگ‌های ثبت‌شده از پایگاه داده حذف می‌شوند تا فضای سرور آزاد و خلوت گردد.')) {
+    if (!await confirmAction({
+      title: 'پاک‌سازی لاگ‌های سیستم',
+      description: 'تمام لاگ‌های ثبت‌شده از پایگاه داده حذف می‌شوند. این عملیات قابل بازگشت نیست.',
+      confirmLabel: 'پاک‌سازی لاگ‌ها',
+      tone: 'danger',
+      requireText: 'پاک‌سازی',
+    })) {
       return;
     }
     setClearing(true);

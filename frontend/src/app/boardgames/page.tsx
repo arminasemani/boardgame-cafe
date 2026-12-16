@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
@@ -256,7 +258,7 @@ export default function BoardgamesPage() {
   }
 
   async function handleDeleteGame(gameId: number) {
-    if (!confirm('آیا از حذف این بردگیم اطمینان دارید؟')) return;
+    if (!await confirmAction('آیا از حذف این بردگیم اطمینان دارید؟')) return;
     try {
       await api.boardgames.delete(gameId);
       showToast('بردگیم با موفقیت حذف شد', 'success');

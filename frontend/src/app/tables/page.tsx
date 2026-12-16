@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { api } from '@/lib/api';
@@ -224,7 +226,7 @@ export default function TablesPage() {
     if (assignedCount > 0) {
       msg = `این بخش دارای ${assignedCount} میز است. با حذف آن، میزها پاک نمی‌شوند و به حالت «بدون دسته‌بندی» منتقل می‌گردند. آیا اطمینان دارید؟`;
     }
-    if (!confirm(msg)) return;
+    if (!await confirmAction(msg)) return;
     try {
       await api.tableGroups.delete(grp.id);
       showToast(`بخش «${grp.name}» با موفقیت حذف شد`, 'success');
@@ -339,7 +341,7 @@ export default function TablesPage() {
     const confirmMsg = table.current_session_id
       ? `آیا از لغو این نشست و بستن میز شماره ${toPersianDigits(table.table_number)} بدون تسویه حساب اطمینان دارید؟`
       : `آیا از آزادسازی میز شماره ${toPersianDigits(table.table_number)} و حذف سفارشات تسویه‌نشده آن اطمینان دارید؟`;
-    if (!confirm(confirmMsg)) return;
+    if (!await confirmAction(confirmMsg)) return;
 
     try {
       if (table.current_session_id) {
@@ -369,7 +371,7 @@ export default function TablesPage() {
   }
 
   async function handleStopGame(table: TableVisual) {
-    if (!confirm(`آیا از توقف بازی روی میز شماره ${toPersianDigits(table.table_number)} اطمینان دارید؟ زمان بازی بازیکنان متوقف شده و بردگیم به قفسه بازمی‌گردد اما میز تا تسویه نهایی باز خواهد ماند.`)) {
+    if (!await confirmAction(`آیا از توقف بازی روی میز شماره ${toPersianDigits(table.table_number)} اطمینان دارید؟ زمان بازی بازیکنان متوقف شده و بردگیم به قفسه بازمی‌گردد اما میز تا تسویه نهایی باز خواهد ماند.`)) {
       return;
     }
     try {
@@ -386,7 +388,7 @@ export default function TablesPage() {
       showToast('نمی‌توان میزی که دارای بازی فعال است را حذف کرد. ابتدا بازی را تسویه کنید.', 'error');
       return;
     }
-    if (!confirm(`آیا از حذف میز شماره ${tableNumber} اطمینان دارید؟`)) return;
+    if (!await confirmAction(`آیا از حذف میز شماره ${tableNumber} اطمینان دارید؟`)) return;
     try {
       await api.tables.delete(tableId);
       showToast(`میز شماره ${tableNumber} با موفقیت حذف شد`, 'info');

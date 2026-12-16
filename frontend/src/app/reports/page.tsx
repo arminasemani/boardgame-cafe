@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { toPersianDigits, formatPrice, formatDurationPersian, formatDateTime, useCurrencyMode, currencyLabel } from '@/lib/utils';
@@ -190,7 +192,7 @@ export default function ReportsPage() {
   }
 
   async function handleDeleteCompletedSession(sessionId: number, bgName: string) {
-    if (!confirm(`آیا از حذف نشست شماره ${toPersianDigits(sessionId)} مربوط به بازی "${bgName}" اطمینان دارید؟\nاین نشست از آمار کل نشست‌ها و محبوبیت بردگیم‌ها و گردش میزها حذف خواهد شد.`)) {
+    if (!await confirmAction(`آیا از حذف نشست شماره ${toPersianDigits(sessionId)} مربوط به بازی "${bgName}" اطمینان دارید؟\nاین نشست از آمار کل نشست‌ها و محبوبیت بردگیم‌ها و گردش میزها حذف خواهد شد.`)) {
       return;
     }
     setDeletingSessionId(sessionId);

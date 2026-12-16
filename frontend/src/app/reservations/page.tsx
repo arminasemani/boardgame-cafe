@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { Reservation, CafeTable, Boardgame } from '@/types';
@@ -221,7 +223,7 @@ export default function ReservationsPage() {
   }
 
   async function handleDelete(resId: number) {
-    if (!confirm('آیا از حذف این رزرو اطمینان دارید؟')) return;
+    if (!await confirmAction('آیا از حذف این رزرو اطمینان دارید؟')) return;
     try {
       await api.reservations.delete(resId);
       showToast('رزرو حذف شد', 'success');

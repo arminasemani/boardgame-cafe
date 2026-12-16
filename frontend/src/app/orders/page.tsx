@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect, useMemo } from 'react';
 import { api } from '@/lib/api';
 import { Product, Order, TableVisual, ProductCategory, SessionParticipant, KitchenPrinter } from '@/types';
@@ -23,6 +25,7 @@ export default function OrdersPage() {
 
   // New Order State
   const [activeCategory, setActiveCategory] = useState<ProductCategory | 'ALL'>('ALL');
+  const [productSearch, setProductSearch] = useState('');
   const [selectedTableId, setSelectedTableId] = useState<number | ''>('');
   const [selectedParticipantId, setSelectedParticipantId] = useState<number | ''>('');
   const [cart, setCart] = useState<Array<{ product: Product; quantity: number; participant_id?: number; is_shared: boolean }>>([]);
@@ -113,9 +116,6 @@ export default function OrdersPage() {
       setPrinters(printersData || []);
       setTables(tblsData);
       setOrders(ordsData);
-      if (tblsData.length > 0 && selectedTableId === '') {
-        setSelectedTableId(tblsData[0].id);
-      }
     } catch {
       // Ignored
     } finally {
@@ -302,7 +302,7 @@ export default function OrdersPage() {
   }
 
   async function handleDeleteOrderItem(orderId: number, itemId: number) {
-    if (!confirm('آیا از حذف این قلم سفارش اطمینان دارید؟')) return;
+    if (!await confirmAction('آیا از حذف این قلم سفارش اطمینان دارید؟')) return;
     try {
       await api.orders.deleteItem(orderId, itemId);
       showToast('آیتم از سفارش حذف شد', 'success');
@@ -320,9 +320,16 @@ export default function OrdersPage() {
   const isMgmt = canAccessManagement(user?.role);
 
   const activeMenuProducts = products.filter((p) => p.is_available !== false);
-  const filteredProducts = activeCategory === 'ALL'
-    ? activeMenuProducts
-    : activeMenuProducts.filter((p) => p.category === activeCategory);
+  const filteredProducts = activeMenuProducts.filter((p) => {
+    const matchesCategory = activeCategory === 'ALL' || p.category === activeCategory;
+    const term = productSearch.trim().toLowerCase();
+    const matchesSearch =
+      !term ||
+      (p.persian_name || '').toLowerCase().includes(term) ||
+      (p.name || '').toLowerCase().includes(term) ||
+      (p.description || '').toLowerCase().includes(term);
+    return matchesCategory && matchesSearch;
+  });
 
   const dynamicCategories = useMemo(() => {
     const unique = Array.from(new Set(products.map((p) => p.category))).filter(Boolean);
@@ -381,6 +388,16 @@ export default function OrdersPage() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Menu & Products */}
           <div className="lg:col-span-2 space-y-4">
+            <div>
+              <input
+                type="search"
+                value={productSearch}
+                onChange={(e) => setProductSearch(e.target.value)}
+                placeholder="جستجوی نام محصول..."
+                aria-label="جستجوی محصول"
+                className="w-full px-4 py-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
             <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
               {dynamicCategories.map((c) => (
                 <button
@@ -397,6 +414,11 @@ export default function OrdersPage() {
               ))}
             </div>
 
+            {filteredProducts.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400 bg-white border border-dashed border-slate-200 rounded-2xl">
+                محصولی با این مشخصات یافت نشد.
+              </div>
+            ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {filteredProducts.map((p) => (
                 <div
@@ -414,7 +436,8 @@ export default function OrdersPage() {
                     <span className="text-xs font-black text-slate-800">{formatPrice(p.price)}</span>
                     <button
                       onClick={() => addToCart(p)}
-                      className="w-7 h-7 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold flex items-center justify-center transition-colors text-sm"
+                      className="w-11 h-11 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold flex items-center justify-center transition-colors text-lg"
+                      aria-label={`افزودن ${p.persian_name} به سبد`}
                       title="افزودن به سبد"
                     >
                       +
@@ -423,10 +446,11 @@ export default function OrdersPage() {
                 </div>
               ))}
             </div>
+            )}
           </div>
 
           {/* Cart & Table Selection */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs h-fit space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs h-fit space-y-4 lg:sticky lg:top-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-black text-sm text-slate-900 flex items-center gap-2">
                 <span>🛒</span> سبد سفارش جدید
@@ -505,14 +529,16 @@ export default function OrdersPage() {
                       <div className="flex items-center gap-1.5">
                         <button
                           onClick={() => updateCartQty(idx, -1)}
-                          className="w-6 h-6 rounded bg-slate-100 font-bold text-slate-700 hover:bg-slate-200"
+                          className="w-11 h-11 rounded-lg bg-slate-100 font-bold text-slate-700 hover:bg-slate-200"
+                          aria-label={`کاهش تعداد ${it.product.persian_name}`}
                         >
                           -
                         </button>
-                        <span className="font-bold text-xs w-5 text-center">{toPersianDigits(it.quantity)}</span>
+                        <span className="font-bold text-xs w-6 text-center">{toPersianDigits(it.quantity)}</span>
                         <button
                           onClick={() => updateCartQty(idx, 1)}
-                          className="w-6 h-6 rounded bg-slate-100 font-bold text-slate-700 hover:bg-slate-200"
+                          className="w-11 h-11 rounded-lg bg-slate-100 font-bold text-slate-700 hover:bg-slate-200"
+                          aria-label={`افزایش تعداد ${it.product.persian_name}`}
                         >
                           +
                         </button>
@@ -536,6 +562,22 @@ export default function OrdersPage() {
               {submitting ? 'در حال ثبت...' : 'ثبت نهایی سفارش'}
             </button>
           </div>
+          {cart.length > 0 && (
+            <div className="fixed bottom-[68px] left-4 right-4 z-30 flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-white px-4 py-3 shadow-lg lg:hidden">
+              <div className="text-xs font-bold text-slate-800">
+                <div>{toPersianDigits(cart.reduce((acc, it) => acc + it.quantity, 0))} قلم در سبد</div>
+                <div className="text-amber-900">{formatPrice(cartTotal)}</div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCreateOrder}
+                disabled={submitting || !selectedTableId}
+                className="rounded-xl bg-amber-800 px-4 py-2.5 text-xs font-black text-white shadow-md transition-all hover:bg-amber-900 disabled:opacity-50"
+              >
+                {submitting ? 'در حال ثبت...' : 'ثبت سفارش'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

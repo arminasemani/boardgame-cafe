@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
 import { Employee, UserRole } from "@/types";
@@ -164,7 +166,13 @@ export default function EmployeesPage() {
   }
 
   async function handlePermanentDeleteEmployee(empId: number, empName: string) {
-    if (!confirm(`هشدار: آیا از حذف دائمی و برگشت‌ناپذیر کارمند «${empName}» مطمئن هستید؟`)) {
+    if (!await confirmAction({
+      title: 'حذف دائمی کارمند',
+      description: `کارمند «${empName}» به‌صورت دائمی و برگشت‌ناپذیر حذف می‌شود.`,
+      confirmLabel: 'حذف دائمی',
+      tone: 'danger',
+      requireText: empName,
+    })) {
       return;
     }
     try {
@@ -194,7 +202,7 @@ export default function EmployeesPage() {
   }
 
   async function handleDeleteEmployee(empId: number, empName: string) {
-    if (!confirm(`آیا از حذف کارمند "${empName}" اطمینان دارید؟`)) return;
+    if (!await confirmAction(`آیا از حذف کارمند "${empName}" اطمینان دارید؟`)) return;
     try {
       await api.employees.delete(empId);
       loadTrashEmployees();
@@ -354,7 +362,7 @@ function safeIsoString(val?: any): string {
   }
 
   async function handleDeleteShift(shiftId: number, empName: string) {
-    if (!confirm(`آیا از حذف شیفت کاری مربوط به "${empName}" اطمینان دارید؟`)) return;
+    if (!await confirmAction(`آیا از حذف شیفت کاری مربوط به "${empName}" اطمینان دارید؟`)) return;
     try {
       await api.employees.deleteShift(shiftId);
       showToast("شیفت کاری با موفقیت حذف شد", "info");

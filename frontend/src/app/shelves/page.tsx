@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { api } from '@/lib/api';
 import { Shelf, Boardgame, ShelfPosition } from '@/types';
@@ -83,7 +85,7 @@ export default function ShelvesPage() {
   
   async function handleDeleteEmptyPosition(shelfId: number, pos: ShelfPosition, e: React.MouseEvent) {
     e.stopPropagation();
-    if (!confirm(`آیا از حذف جایگاه خالی شماره ${toPersianDigits(pos.position)} مطمئن هستید؟ شماره جایگاه‌های باقی‌مانده این طبقه دوباره از ۱ مرتب خواهند شد.`)) {
+    if (!await confirmAction(`آیا از حذف جایگاه خالی شماره ${toPersianDigits(pos.position)} مطمئن هستید؟ شماره جایگاه‌های باقی‌مانده این طبقه دوباره از ۱ مرتب خواهند شد.`)) {
       return;
     }
     try {
@@ -96,7 +98,7 @@ export default function ShelvesPage() {
   }
 
   async function handleDeleteShelf(shelfId: number, name: string) {
-    if (!confirm(`آیا از حذف قفسه "${name}" اطمینان دارید؟ در صورت وجود بردگیم، موقعیت فیزیکی آن‌ها خالی خواهد شد.`)) return;
+    if (!await confirmAction(`آیا از حذف قفسه "${name}" اطمینان دارید؟ در صورت وجود بردگیم، موقعیت فیزیکی آن‌ها خالی خواهد شد.`)) return;
     try {
       await api.shelves.delete(shelfId);
       showToast(`قفسه "${name}" با موفقیت حذف شد`, 'success');

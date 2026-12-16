@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { CheckoutPreview, Customer, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
+import Modal from '@/components/ui/Modal';
 import { getStoredUser, canRemoveTableItems, canAccessManagement } from '@/lib/auth';
 import { useNormalCafeMode } from '@/lib/cafeMode';
 import { useSettingsContext } from '@/lib/settingsContext';
@@ -643,7 +644,18 @@ export default function CheckoutModal({
       : (settledResult.preview?.game_services_items || []).filter((gs: any) => !gs.is_paid);
 
     return (
-      <div className="print-modal-root fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn print:p-0 print:bg-transparent print:static">
+      <Modal
+        open={isOpen}
+        onClose={() => {
+          setSettledResult(null);
+          onClose();
+        }}
+        title="پیش‌نمایش فیش تسویه"
+        description="فیش تسویه حساب آماده چاپ است."
+        size="md"
+        className="print-modal-root"
+        bodyClassName="p-0"
+      >
         <style media="print">{`
           @page {
             size: 80mm auto;
@@ -656,7 +668,7 @@ export default function CheckoutModal({
             padding: 0 !important;
           }
         `}</style>
-        <div className="printable-modal-box bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-100 max-h-[92vh] overflow-y-auto print:max-w-none print:w-full print:p-0 print:border-none print:shadow-none print:m-0 print:overflow-visible">
+        <div className="printable-modal-box bg-white p-5 print:max-w-none print:w-full print:p-0 print:border-none print:shadow-none print:m-0 print:overflow-visible">
           
           {/* Printable POS Receipt (Standard 80mm / 58mm POS Paper Structure) */}
           <div id="printable-receipt" className="printable-receipt-card max-w-[310px] mx-auto p-3.5 border border-slate-300 rounded-xl bg-white text-[11px] space-y-2.5 font-vazir print:border-black print:rounded-none" dir="rtl">
@@ -864,7 +876,7 @@ export default function CheckoutModal({
             </button>
           </div>
         </div>
-      </div>
+      </Modal>
     );
   }
 
@@ -949,29 +961,22 @@ export default function CheckoutModal({
   const attachedCustomers = preview?.customers || [];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 max-h-[95vh] overflow-y-auto border border-slate-100">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
-          <div className="flex items-center gap-2">
-            <span className="text-2xl">🧾</span>
-            <div>
-              <h2 className="font-extrabold text-lg text-slate-900">
-                {preview?.is_non_boardgame
-                  ? `تسویه فاکتور ${table?.name || (preview as any)?.table_name || `میز ${toPersianDigits(preview?.table_number || '')}`}${normalCafeMode ? '' : ' (غیر بردگیم)'}`
-                  : `تسویه حساب ${table?.name || (preview as any)?.table_name || `میز ${toPersianDigits(preview?.table_number || '')}`}`}
-              </h2>
-              <p className="text-xs text-slate-500">
-                {preview?.is_non_boardgame
-                  ? 'صدور فاکتور اقلام کافه بدون احتساب سرویس بازی'
-                  : (normalCafeMode ? 'محاسبه دقیق سفارشات کافه و تخفیف تسویه' : 'محاسبه دقیق زمان، تخفیف عضویت هر بازیکن و سفارشات باز کافه')}
-              </p>
-            </div>
-          </div>
-          <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-700 rounded-lg">
-            ✕
-          </button>
-        </div>
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      title={
+        preview?.is_non_boardgame
+          ? `تسویه فاکتور ${table?.name || (preview as any)?.table_name || `میز ${toPersianDigits(preview?.table_number || '')}`}${normalCafeMode ? '' : ' (غیر بردگیم)'}`
+          : `تسویه حساب ${table?.name || (preview as any)?.table_name || `میز ${toPersianDigits(preview?.table_number || '')}`}`
+      }
+      description={
+        preview?.is_non_boardgame
+          ? 'صدور فاکتور اقلام کافه بدون احتساب سرویس بازی'
+          : (normalCafeMode ? 'محاسبه دقیق سفارشات کافه و تخفیف تسویه' : 'محاسبه دقیق زمان، تخفیف عضویت هر بازیکن و سفارشات باز کافه')
+      }
+      size="md"
+      headerActions={<span className="text-2xl" aria-hidden="true">🧾</span>}
+    >
 
         {loadingPreview ? (
           <div className="py-12 text-center text-slate-500 text-sm">در حال محاسبه هزینه و زمان بازی...</div>
@@ -2059,7 +2064,6 @@ export default function CheckoutModal({
             </div>
           </div>
         ) : null}
-      </div>
-    </div>
+    </Modal>
   );
 }

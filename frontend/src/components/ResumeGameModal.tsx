@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { api } from '@/lib/api';
 import { Boardgame, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
+import Modal from '@/components/ui/Modal';
 import { toPersianDigits } from '@/lib/utils';
 const QrScannerModal = dynamic(() => import('@/components/QrScannerModal'), { ssr: false });
 
@@ -164,32 +165,16 @@ export default function ResumeGameModal({
   });
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200"
-      dir="rtl"
-    >
-      <div className="relative w-full max-w-xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-800 bg-amber-50/60 dark:bg-amber-950/30">
-          <div className="flex items-center gap-3">
-            <span className="text-2xl">▶️</span>
-            <div>
-              <h3 className="font-black text-lg text-slate-900 dark:text-slate-100">
-                ادامه بازی روی میز شماره {toPersianDigits(table.table_number)}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                تایمر بازی برای بازیکنان مجدداً فعال خواهد شد.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-all"
-          >
-            ✕
-          </button>
-        </div>
+    <>
+      <Modal
+        open={isOpen}
+        onClose={onClose}
+        title={`ادامه بازی روی میز شماره ${toPersianDigits(table.table_number)}`}
+        description="تایمر بازی برای بازیکنان مجدداً فعال خواهد شد."
+        size="lg"
+        headerActions={<span className="text-2xl" aria-hidden="true">▶️</span>}
+        bodyClassName="p-0"
+      >
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-5">
@@ -339,7 +324,7 @@ export default function ResumeGameModal({
             </button>
           </div>
         </form>
-      </div>
+      </Modal>
 
       {/* QR Scanner Modal */}
       {qrScannerOpen && (
@@ -349,6 +334,6 @@ export default function ResumeGameModal({
           onScanSuccess={handleScanSuccess}
         />
       )}
-    </div>
+    </>
   );
 }

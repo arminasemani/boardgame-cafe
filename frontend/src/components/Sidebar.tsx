@@ -7,6 +7,11 @@ import { useState, useEffect } from 'react';
 import { User } from '@/types';
 import { useNormalCafeMode, isRouteBlockedInNormalCafeMode } from '@/lib/cafeMode';
 
+function isNavActive(pathname: string, href: string) {
+  if (href === '/') return pathname === '/';
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
 export default function Sidebar() {
   const pathname = usePathname();
   const [user, setUser] = useState<User | null>(null);
@@ -79,7 +84,7 @@ export default function Sidebar() {
           </div>
           <nav className="space-y-1">
             {mainNav.map((item) => {
-              const isActive = pathname === item.href;
+              const isActive = isNavActive(pathname, item.href);
               return (
                 <Link
                   key={item.href}
@@ -110,7 +115,7 @@ export default function Sidebar() {
             </div>
             <nav className="space-y-1">
               {inventoryNav.map((item) => {
-                const isActive = pathname === item.href;
+                const isActive = isNavActive(pathname, item.href);
                 return (
                   <Link
                     key={item.href}
@@ -138,7 +143,7 @@ export default function Sidebar() {
             </div>
             <nav className="space-y-1">
               {adminNav.map((item) => {
-                const isActive = pathname === item.href;
+                const isActive = isNavActive(pathname, item.href);
                 return (
                   <Link
                     key={item.href}

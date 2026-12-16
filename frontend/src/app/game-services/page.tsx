@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { GameServiceItem } from '@/types';
@@ -131,7 +133,7 @@ export default function GameServicesManagementPage() {
 
   async function handleToggle(item: GameServiceItem) {
     const actionText = item.is_active ? 'غیرفعال‌سازی' : 'فعال‌سازی';
-    if (!confirm(`آیا از ${actionText} خدمت «${item.name}» اطمینان دارید؟`)) {
+    if (!await confirmAction(`آیا از ${actionText} خدمت «${item.name}» اطمینان دارید؟`)) {
       return;
     }
     try {
@@ -149,7 +151,13 @@ export default function GameServicesManagementPage() {
   }
 
   async function handlePermanentDelete(item: GameServiceItem) {
-    if (!confirm(`⚠️ هشدار: آیا از حذف دائمی خدمت «${item.name}» اطمینان دارید؟ این عمل غیرقابل بازگشت است.`)) {
+    if (!await confirmAction({
+      title: 'حذف دائمی خدمت',
+      description: `خدمت «${item.name}» برای همیشه حذف می‌شود و این عملیات قابل بازگشت نیست.`,
+      confirmLabel: 'حذف دائمی',
+      tone: 'danger',
+      requireText: item.name,
+    })) {
       return;
     }
     try {

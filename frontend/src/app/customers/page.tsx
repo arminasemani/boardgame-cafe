@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { Customer, CustomerDetailOut, MembershipLevel } from '@/types';
@@ -131,7 +133,7 @@ export default function CustomersPage() {
 
 
   async function handleRemovePaidLevel(cust: Customer | CustomerDetailOut) {
-    if (!confirm(`آیا از حذف سطح خریدنی مشتری «${cust.name}» و بازگشت او به سطوح خودکار (حضور محور / امتیاز محور) مطمئن هستید؟`)) {
+    if (!await confirmAction(`آیا از حذف سطح خریدنی مشتری «${cust.name}» و بازگشت او به سطوح خودکار (حضور محور / امتیاز محور) مطمئن هستید؟`)) {
       return;
     }
     try {
@@ -226,7 +228,13 @@ export default function CustomersPage() {
   }
 
   async function handleDeleteCustomer(id: number, name: string) {
-    if (!confirm(`آیا از حذف مشتری '${name}' اطمینان دارید؟ کلیه سوابق این مشتری حذف خواهند شد.`)) return;
+    if (!await confirmAction({
+      title: 'حذف مشتری',
+      description: `مشتری «${name}» و کلیه سوابق او حذف خواهند شد.`,
+      confirmLabel: 'حذف مشتری',
+      tone: 'danger',
+      requireText: name,
+    })) return;
     try {
       await api.customers.delete(id);
       showToast(`مشتری '${name}' با موفقیت حذف شد`, 'info');

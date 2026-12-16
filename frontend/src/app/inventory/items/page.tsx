@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
@@ -169,7 +171,7 @@ export default function InventoryItemsPage() {
   }
 
   async function handleDeactivate(item: any) {
-    if (!confirm(`آیا از غیرفعال‌سازی کالای "${item.name}" اطمینان دارید؟ تمام سوابق مالی و تراکنش‌های آن حفظ خواهد شد.`)) {
+    if (!await confirmAction(`آیا از غیرفعال‌سازی کالای "${item.name}" اطمینان دارید؟ تمام سوابق مالی و تراکنش‌های آن حفظ خواهد شد.`)) {
       return;
     }
     try {
@@ -182,7 +184,13 @@ export default function InventoryItemsPage() {
   }
 
   async function handlePermanentDelete(item: any) {
-    if (!confirm(`⚠️ هشدار جدی: آیا از حذف دائمی و کامل کالای "${item.name}" از دیتابیس اطمینان دارید؟\n\nاین کالا از تمامی رسپی‌ها، رسیدها و لیست خرید حذف خواهد شد و این عمل کاملاً غیرقابل بازگشت است.`)) {
+    if (!await confirmAction({
+      title: 'حذف دائمی کالا',
+      description: `کالای «${item.name}» از تمامی رسپی‌ها، رسیدها و لیست خرید حذف می‌شود و این عملیات قابل بازگشت نیست.`,
+      confirmLabel: 'حذف دائمی',
+      tone: 'danger',
+      requireText: item.name,
+    })) {
       return;
     }
     try {

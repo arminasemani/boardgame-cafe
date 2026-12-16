@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
@@ -192,7 +194,7 @@ export default function DashboardPage() {
   }
 
   async function handleStopGame(table: TableVisual) {
-    if (!confirm(`آیا از توقف بازی روی میز شماره ${toPersianDigits(table.table_number)} اطمینان دارید؟ زمان بازی بازیکنان متوقف شده و بردگیم به قفسه بازمی‌گردد اما میز تا تسویه نهایی باز خواهد ماند.`)) {
+    if (!await confirmAction(`آیا از توقف بازی روی میز شماره ${toPersianDigits(table.table_number)} اطمینان دارید؟ زمان بازی بازیکنان متوقف شده و بردگیم به قفسه بازمی‌گردد اما میز تا تسویه نهایی باز خواهد ماند.`)) {
       return;
     }
     try {
@@ -208,10 +210,10 @@ export default function DashboardPage() {
     const confirmMsg = table.current_session_id
       ? `آیا از لغو این نشست و بستن میز شماره ${toPersianDigits(table.table_number)} بدون تسویه حساب اطمینان دارید؟`
       : `آیا از آزادسازی میز شماره ${toPersianDigits(table.table_number)} و حذف سفارشات تسویه‌نشده آن اطمینان دارید؟`;
-    if (!confirm(confirmMsg)) return;
+    if (!await confirmAction(confirmMsg)) return;
 
     const hasOrders = Number(table.unpaid_orders_count || 0) > 0;
-    const notifyKitchen = hasOrders ? confirm('آیا مایل به ارسال فیش لغو سفارش به چاپگرهای آشپزخانه هستید؟') : false;
+    const notifyKitchen = hasOrders ? await confirmAction('آیا مایل به ارسال فیش لغو سفارش به چاپگرهای آشپزخانه هستید؟') : false;
     try {
       let res: any;
       if (table.current_session_id && !notifyKitchen) {

@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { Boardgame, Customer, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
 import { toPersianDigits } from '@/lib/utils';
+import Modal from '@/components/ui/Modal';
 const QrScannerModal = dynamic(() => import('@/components/QrScannerModal'), { ssr: false });
 
 interface StartSessionModalProps {
@@ -142,24 +143,15 @@ export default function StartSessionModal({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-        <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto border border-slate-100">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
-            <div className="flex items-center gap-2">
-              <span className="text-2xl">🎲</span>
-              <div>
-                <h2 className="font-extrabold text-lg text-slate-900">
-                  شروع بازی روی میز {toPersianDigits(table.table_number)}
-                </h2>
-                <p className="text-xs text-slate-500">انتخاب یا اسکن بردگیم، تعداد بازیکنان و مشتری</p>
-              </div>
-            </div>
-            <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-700 rounded-lg">
-              ✕
-            </button>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-5">
+      <Modal
+        open={isOpen}
+        onClose={onClose}
+        title={`شروع بازی روی میز ${toPersianDigits(table.table_number)}`}
+        description="انتخاب یا اسکن بردگیم، تعداد بازیکنان و مشتری"
+        size="md"
+        headerActions={<span className="text-2xl" aria-hidden="true">🎲</span>}
+      >
+        <form onSubmit={handleSubmit} className="space-y-5">
             {/* 1. Select Boardgame with QR Scanner */}
             <div>
               <div className="flex items-center justify-between mb-2">
@@ -406,9 +398,8 @@ export default function StartSessionModal({
                 {loading ? 'در حال ثبت...' : 'شروع بازی و فعال‌سازی میز'}
               </button>
             </div>
-          </form>
-        </div>
-      </div>
+        </form>
+      </Modal>
 
       {/* QR Scanner Submodal */}
       <QrScannerModal

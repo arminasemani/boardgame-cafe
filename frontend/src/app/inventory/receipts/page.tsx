@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { toPersianDigits, useCurrencyMode, currencyLabel, formatNumber, toBase } from '@/lib/utils';
@@ -65,7 +67,13 @@ export default function StockReceiptsPage() {
   }
 
   async function handleDeleteReceipt(id: number, receiptNum: string) {
-    if (!confirm("آیا از حذف فاکتور خرید «" + receiptNum + "» اطمینان دارید؟\nتمام مقادیر اقلام اضافه شده از این فاکتور از موجودی انبار کسر خواهد شد.")) {
+    if (!await confirmAction({
+      title: 'حذف فاکتور خرید',
+      description: `فاکتور خرید «${receiptNum}» حذف می‌شود و مقادیر اقلام اضافه‌شده از موجودی انبار کسر خواهد شد.`,
+      confirmLabel: 'حذف فاکتور',
+      tone: 'danger',
+      requireText: receiptNum,
+    })) {
       return;
     }
     try {

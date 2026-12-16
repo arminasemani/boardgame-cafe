@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { toPersianDigits, useCurrencyMode, currencyLabel, formatNumber, toDisplay, toBase } from '@/lib/utils';
@@ -72,7 +74,7 @@ export default function ShoppingListPage() {
   }
 
   async function handleDeleteEntry(id: number, name: string) {
-    if (!confirm(`آیا از حذف "${name}" از لیست خرید اطمینان دارید؟`)) return;
+    if (!await confirmAction(`آیا از حذف "${name}" از لیست خرید اطمینان دارید؟`)) return;
     try {
       await api.inventory.deleteShoppingListEntry(id);
       showToast('قلم از لیست خرید حذف شد', 'info');

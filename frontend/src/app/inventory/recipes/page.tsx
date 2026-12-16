@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { toPersianDigits, useCurrencyMode, currencyLabel, formatNumber } from '@/lib/utils';
@@ -174,7 +176,7 @@ export default function RecipesPage() {
   }
 
   async function handleDeleteRecipe(recipe: any) {
-    if (!confirm(`آیا از غیرفعال‌سازی رسپی کالای "${recipe.product_persian_name || recipe.name}" اطمینان دارید؟`)) {
+    if (!await confirmAction(`آیا از غیرفعال‌سازی رسپی کالای "${recipe.product_persian_name || recipe.name}" اطمینان دارید؟`)) {
       return;
     }
     try {

@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect, useCallback } from 'react';
 import { api } from '@/lib/api';
 import { showToast } from '@/components/Toast';
@@ -96,7 +98,7 @@ export default function KitchenReceiptHistorySection() {
   }
 
   async function handleResend(item: KitchenReceiptHistoryItem) {
-    if (!confirm(`آیا از ارسال مجدد فیش شماره ${toPersianDigits(item.short_receipt_number)} (بر اساس اسنپ‌شات اصلی) به چاپگر مطمئن هستید؟`)) {
+    if (!await confirmAction(`آیا از ارسال مجدد فیش شماره ${toPersianDigits(item.short_receipt_number)} (بر اساس اسنپ‌شات اصلی) به چاپگر مطمئن هستید؟`)) {
       return;
     }
     setResendingId(item.id);

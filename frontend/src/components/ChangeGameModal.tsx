@@ -1,10 +1,13 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { api } from '@/lib/api';
 import { Boardgame, GameSessionSegment, TableVisual } from '@/types';
 import { showToast } from '@/components/Toast';
+import Modal from '@/components/ui/Modal';
 import { toPersianDigits } from '@/lib/utils';
 const QrScannerModal = dynamic(() => import('@/components/QrScannerModal'), { ssr: false });
 
@@ -82,7 +85,7 @@ export default function ChangeGameModal({
   }
 
   async function handleStopSegment(segId: number, bgName?: string) {
-    if (!confirm(`آیا از پایان بازی «${bgName || 'بردگیم'}» و بازگرداندن آن به قفسه اطمینان دارید؟ میز و سایر بازی‌های فعال باز خواهند ماند.`)) {
+    if (!await confirmAction(`آیا از پایان بازی «${bgName || 'بردگیم'}» و بازگرداندن آن به قفسه اطمینان دارید؟ میز و سایر بازی‌های فعال باز خواهند ماند.`)) {
       return;
     }
 
@@ -175,25 +178,14 @@ export default function ChangeGameModal({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-        <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-100 max-h-[92vh] overflow-y-auto">
-          {/* Header */}
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-            <div className="flex items-center gap-2">
-              <span className="text-2xl">🎲</span>
-              <div>
-                <h2 className="font-extrabold text-base text-slate-900">
-                  مدیریت و تغییر بردگیم میز {toPersianDigits(effectiveTableNumber)}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  بازی‌های فعلی: <span className="font-bold text-amber-900">{effectiveCurrentGameName}</span>
-                </p>
-              </div>
-            </div>
-            <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg">
-              ✕
-            </button>
-          </div>
+      <Modal
+        open={isOpen}
+        onClose={onClose}
+        title={`مدیریت و تغییر بردگیم میز ${toPersianDigits(effectiveTableNumber)}`}
+        description={`بازی‌های فعلی: ${effectiveCurrentGameName}`}
+        size="md"
+        headerActions={<span className="text-2xl" aria-hidden="true">🎲</span>}
+      >
 
           {/* Active Boardgames on Table */}
           {activeSegments.length > 0 && (
@@ -410,8 +402,7 @@ export default function ChangeGameModal({
               </button>
             </div>
           </form>
-        </div>
-      </div>
+      </Modal>
 
       <QrScannerModal
         isOpen={qrScannerOpen}

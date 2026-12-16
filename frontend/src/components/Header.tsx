@@ -6,6 +6,7 @@ import { getStoredUser, clearAuth, getRoleLabel } from '@/lib/auth';
 import { User } from '@/types';
 import { api } from '@/lib/api';
 import { showToast } from '@/components/Toast';
+import { confirmAction } from '@/components/ui/ConfirmDialog';
 import LiveTimer from '@/components/LiveTimer';
 import ThemeToggle from '@/components/ThemeToggle';
 import { useNormalCafeMode } from '@/lib/cafeMode';
@@ -80,6 +81,15 @@ export default function Header() {
 
   async function toggleShift() {
     if (!shiftStatus?.employee_id) return;
+    if (shiftStatus.is_clocked_in) {
+      const confirmed = await confirmAction({
+        title: 'ثبت پایان شیفت',
+        description: 'آیا از ثبت پایان شیفت کاری مطمئن هستید؟',
+        confirmLabel: 'پایان شیفت',
+        tone: 'warning',
+      });
+      if (!confirmed) return;
+    }
     setLoadingShift(true);
     try {
       if (shiftStatus.is_clocked_in) {
@@ -97,7 +107,14 @@ export default function Header() {
     }
   }
 
-  function handleLogout() {
+  async function handleLogout() {
+    const confirmed = await confirmAction({
+      title: 'خروج از حساب کاربری',
+      description: 'آیا از خروج از حساب کاربری مطمئن هستید؟',
+      confirmLabel: 'خروج',
+      tone: 'warning',
+    });
+    if (!confirmed) return;
     clearAuth();
     router.push('/login');
   }
@@ -132,6 +149,7 @@ export default function Header() {
                 : 'bg-[var(--brand-surface)] border-[var(--brand-border)] text-[var(--brand-text)] hover:brightness-[0.98]'
             }`}
             title={shiftStatus.is_clocked_in ? 'کلیک جهت ثبت پایان شیفت' : 'کلیک جهت شروع شیفت'}
+            aria-label={shiftStatus.is_clocked_in ? 'ثبت پایان شیفت کاری' : 'ثبت ورود شیفت کاری'}
           >
             <span
               className={`w-2 h-2 rounded-full ${
@@ -141,7 +159,9 @@ export default function Header() {
             {shiftStatus.is_clocked_in ? (
               <span className="flex items-center gap-1.5">
                 <span>شیفت فعال:</span>
-                <LiveTimer startTime={shiftStatus.active_shift?.start_time} showSeconds={false} />
+                <span aria-live="polite">
+                  <LiveTimer startTime={shiftStatus.active_shift?.start_time} showSeconds={false} />
+                </span>
               </span>
             ) : (
               <span>ثبت ورود شیفت</span>

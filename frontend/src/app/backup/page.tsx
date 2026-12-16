@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { showToast } from '@/components/Toast';
@@ -93,7 +95,13 @@ export default function BackupPage() {
     const confirmMsg = wipeExisting
       ? 'آیا از بازیابی اطلاعات اطمینان دارید؟ تمامی داده‌های فعلی پاک و با محتوای این فایل جایگزین خواهند شد.'
       : 'آیا از بازیابی اطلاعات اطمینان دارید؟';
-    if (!confirm(confirmMsg)) return;
+    if (!await confirmAction({
+      title: 'بازیابی پشتیبان',
+      description: confirmMsg,
+      confirmLabel: wipeExisting ? 'پاک‌سازی و بازیابی' : 'بازیابی',
+      tone: wipeExisting ? 'danger' : 'warning',
+      requireText: wipeExisting ? 'بازیابی' : undefined,
+    })) return;
 
     setImporting(true);
     try {
@@ -121,7 +129,13 @@ export default function BackupPage() {
     const confirmMsg = wipeExisting
       ? 'آیا از بارگذاری و بازیابی این فایل اطمینان دارید؟ تمامی داده‌های فعلی پاک و اطلاعات این فایل جایگزین خواهند شد.'
       : 'آیا از بارگذاری و بازیابی اطلاعات این فایل اطمینان دارید؟';
-    if (!confirm(confirmMsg)) return;
+    if (!await confirmAction({
+      title: 'بازیابی فایل پشتیبان',
+      description: confirmMsg,
+      confirmLabel: wipeExisting ? 'پاک‌سازی و بازیابی' : 'بازیابی',
+      tone: wipeExisting ? 'danger' : 'warning',
+      requireText: wipeExisting ? 'بازیابی' : undefined,
+    })) return;
 
     setUploading(true);
     try {

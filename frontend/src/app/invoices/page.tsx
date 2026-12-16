@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/ConfirmDialog';
+
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { Invoice, InvoicePlayerEntry, CafeTable, Boardgame, Product, PaymentMethod, Customer, GameServiceItem } from '@/types';
@@ -1107,12 +1109,12 @@ function safeIsoString(val?: any): string {
     });
   }
 
-  function handleRemovePlayerRow(index: number) {
+  async function handleRemovePlayerRow(index: number) {
     if (
       editPlayers.length === 1 &&
       editInvoice &&
       !editInvoice.is_non_boardgame &&
-      !confirm(
+      !await confirmAction(
         'با حذف آخرین بازیکن، این فاکتور به «غیر بردگیم» تبدیل می‌شود و فروش کافه آن از سهم تیم بردگیم خارج خواهد شد. ادامه می‌دهید؟'
       )
     ) {
@@ -1284,7 +1286,7 @@ function safeIsoString(val?: any): string {
   }
 
   async function handleDeleteInvoice(inv: Invoice) {
-    if (!confirm(`آیا از انتقال فاکتور شماره ${inv.invoice_number} به سطل زباله اطمینان دارید؟`)) return;
+    if (!await confirmAction(`آیا از انتقال فاکتور شماره ${inv.invoice_number} به سطل زباله اطمینان دارید؟`)) return;
     try {
       await api.invoices.delete(inv.id);
       showToast('فاکتور به سطل زباله (فاکتورهای حذف‌شده) منتقل شد', 'success');
@@ -1295,7 +1297,7 @@ function safeIsoString(val?: any): string {
   }
 
   async function handleRestoreInvoice(inv: Invoice) {
-    if (!confirm(`آیا از بازیابی فاکتور شماره ${inv.invoice_number} اطمینان دارید؟`)) return;
+    if (!await confirmAction(`آیا از بازیابی فاکتور شماره ${inv.invoice_number} اطمینان دارید؟`)) return;
     try {
       await api.invoices.restore(inv.id);
       showToast(`فاکتور ${inv.invoice_number} با موفقیت بازیابی شد`, 'success');
@@ -1306,7 +1308,13 @@ function safeIsoString(val?: any): string {
   }
 
   async function handlePermanentDeleteInvoice(inv: Invoice) {
-    if (!confirm(`⚠️ هشدار قطعی: آیا از حذف کامل و دائمی فاکتور شماره ${inv.invoice_number} به همراه تمام اقلام، پرداخت‌ها، گردش امتیاز و وابستگان آن اطمینان دارید؟ این عملیات به هیچ عنوان قابل بازگشت نیست.`)) return;
+    if (!await confirmAction({
+      title: 'حذف دائمی فاکتور',
+      description: `فاکتور ${inv.invoice_number} به همراه تمام اقلام، پرداخت‌ها، گردش امتیاز و وابستگان آن برای همیشه حذف می‌شود.`,
+      confirmLabel: 'حذف دائمی',
+      tone: 'danger',
+      requireText: inv.invoice_number,
+    })) return;
     try {
       await api.invoices.permanentDelete(inv.id);
       showToast(`فاکتور ${inv.invoice_number} و کلیه وابستگان با موفقیت بصورت دائمی حذف شدند`, 'success');
